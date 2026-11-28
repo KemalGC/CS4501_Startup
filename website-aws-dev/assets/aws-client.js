@@ -18,7 +18,7 @@
     adminConsent: $('allow-admin-review'),
     fileName: $('selected-file-name'), fileSize: $('selected-file-size'),
     clear: $('clear-file'), video: $('local-preview'), run: $('run-analysis'),
-    cancel: $('cancel-upload'), helper: $('run-helper'), feedback: $('upload-feedback'),
+    cancel: $('cancel-upload'), resume: $('resume-analysis'), helper: $('run-helper'), feedback: $('upload-feedback'),
     progress: $('analysis-progress'), progressBar: $('analysis-progress-bar'),
     percentage: $('analysis-percentage'), status: $('analysis-status'),
     detail: $('analysis-detail'), result: $('analysis-result'), download: $('download-report'),
@@ -47,6 +47,9 @@
   let abortController = null;
   let activeVideoId = null;
   let downloadedReportUrl = '';
+  let pausedJobId = '';
+  let lastFileError = '';
+  let signInPending = false;
 
   function clearReport() {
     window.StrokeSenseMediaViewer?.clear();
@@ -68,12 +71,22 @@
     ui.authFeedback.textContent = message;
     ui.authFeedback.dataset.tone = tone;
   }
-  function oauthFailure(code, description) {
-    // OAuth errors are diagnostic text, not trusted markup or a place for tokens.
-    const safe = value => typeof value === 'string'
-      ? value.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240)
-      : '';
-    return [safe(code), safe(description)].filter(Boolean).join(': ');
+  function oauthFailure(code) {
+    // Provider descriptions can contain infrastructure details or arbitrary
+    // query text. Keep the denial visible with guidance and a known reference.
+    const messages = {
+      access_denied: 'Sign-in was cancelled or permission was not granted. Select Continue with Google to try again.',
+      invalid_grant: 'This sign-in attempt expired or could not be verified. Select Continue with Google to try again.',
+      invalid_request: 'Sign-in could not be completed. Try again, or report the problem through Feedback.',
+      invalid_client: 'Sign-in is temporarily unavailable. Please report the problem through Feedback.',
+      unauthorized_client: 'Sign-in is temporarily unavailable. Please report the problem through Feedback.',
+      unsupported_response_type: 'Sign-in is temporarily unavailable. Please report the problem through Feedback.',
+      server_error: 'The sign-in service is temporarily unavailable. Please try again shortly.',
+      temporarily_unavailable: 'The sign-in service is temporarily unavailable. Please try again shortly.'
+    };
+    return typeof code === 'string' && Object.hasOwn(messages, code)
+      ? messages[code] + ' Reference: ' + code + '.'
+      : 'Sign-in could not be completed. Select Continue with Google to try again, or report the problem through Feedback.';
   }
   function limit() { return FREE_VIDEO_BYTES; }
   function formatMB(bytes) { return (bytes / 1_000_000).toFixed(1).replace(/\.0$/, '') + ' MB'; }
@@ -139,103 +152,134 @@
     const auth = readAuth();
     ui.fileLimit.textContent = 'Up to ' + formatMB(limit());
     ui.login.hidden = Boolean(auth);
-    ui.login.disabled = !loginReady;
+    ui.login.disabled = !loginReady || signInPending || busy;
+    ui.login.textContent = signInPending ? 'Opening Google…' : 'Continue with Google';
     ui.logout.hidden = !auth;
+    ui.logout.disabled = busy;
+    ui.adminConsent.disabled = busy;
     ui.account.textContent = auth ? userLabel(auth) :
-      loginReady ? 'Sign in with Google to track your lifetime allowance and private reports.' :
-        'Google sign-in is waiting for the Cognito user pool and OAuth client.';
-    if (!apiBase) {
-      ui.backendStatus.textContent = 'AWS backend is not provisioned — interface preview only';
-      ui.backendDetail.textContent = 'Google sign-in and private CPU uploads require a configured AWS API. No footage is sent while the backend is unavailable.';
-    } else if (!loginReady) {
-      ui.backendStatus.textContent = 'AWS API configured; Google login is not configured';
-      ui.backendDetail.textContent = 'Configure the Cognito domain and public client ID before submitting private analysis jobs.';
+      loginReady ? 'Sign in first, then choose your video. Your reports are private to your account.' :
+        'Sign-in is temporarily unavailable. Please try again later.';
+    if (!backendReady) {
+      ui.backendStatus.textContent = 'Analysis is temporarily unavailable';
+      ui.backendDetail.textContent = 'You can preview a video on this device. Nothing is uploaded until you start an analysis.';
     } else if (!cpuAnalysisEnabled) {
-      ui.backendStatus.textContent = 'AWS connected — Free Analysis is not yet open';
-      ui.backendDetail.textContent = 'CPU analysis is temporarily unavailable. Your video remains on this device until processing is enabled.';
+      ui.backendStatus.textContent = 'Analysis is temporarily paused';
+      ui.backendDetail.textContent = 'You can still preview your video and view previous reports. Please check back later to start a new analysis.';
     } else {
-      ui.backendStatus.textContent = 'AWS analysis available · limited public beta';
-      ui.backendDetail.textContent = 'Up to 5 analysis submissions per day and 50 per month globally, subject to remaining capacity. Each private job runs independently.';
+      ui.backendStatus.textContent = 'Video analysis · limited beta';
+      ui.backendDetail.textContent = 'Up to 5 submissions per day and 50 per month across all accounts. If the shared limit is reached, please try again later.';
     }
     const tooLarge = file && file.size > limit();
-    const ready = Boolean(backendReady && auth && file && !tooLarge && !busy && cpuAnalysisEnabled);
+    const ready = Boolean(backendReady && auth && file && !tooLarge && !busy && !pausedJobId && cpuAnalysisEnabled);
     ui.input.disabled = busy;
     ui.clear.disabled = busy;
+    ui.dropzone.setAttribute?.('aria-disabled', String(busy));
+    ui.dropzone.tabIndex = busy ? -1 : 0;
     ui.run.disabled = !ready;
-    ui.run.textContent = busy ? 'Analysis in progress…' : 'Start Free CPU Analysis';
-    if (tooLarge) {
-      ui.helper.textContent = 'The selected video exceeds the ' + formatMB(limit()) + ' per-video limit.';
-    } else if (!cpuAnalysisEnabled) {
-      ui.helper.textContent = 'Free Analysis is temporarily closed. The AWS site is public, but processing must pass the cost and capacity checks first.';
+    ui.run.textContent = busy ? 'Analysis in progress…' : 'Start analysis';
+    if (ui.resume) {
+      ui.resume.hidden = !pausedJobId || busy;
+      ui.resume.disabled = !auth || !backendReady;
+    }
+    if (busy) {
+      ui.helper.textContent = 'Keep this tab open while your video uploads. Once processing starts, you can return to My Analyses to check progress.';
+    } else if (pausedJobId) {
+      ui.helper.textContent = auth
+        ? 'Your analysis may still be running. Check its status below; you do not need to upload the video again.'
+        : 'Sign in again to check your existing analysis. You do not need to upload the video again.';
+    } else if (lastFileError) {
+      ui.helper.textContent = lastFileError;
     } else if (!backendReady) {
-      ui.helper.textContent = 'Local video checks work now. AWS analysis unlocks after the backend and Cognito are provisioned.';
+      ui.helper.textContent = 'Analysis is temporarily unavailable. Your video has not been uploaded.';
+    } else if (!cpuAnalysisEnabled) {
+      ui.helper.textContent = 'New analyses are temporarily paused. Your video stays on this device until you start.';
     } else if (!auth) {
-      ui.helper.textContent = 'Sign in with Google to upload and start an analysis.';
-    } else if (busy) {
-      ui.helper.textContent = 'Your upload or analysis is in progress. The stages below show what AWS has confirmed.';
+      ui.helper.textContent = file
+        ? 'Sign in with Google to continue. You will need to choose this video again after signing in.'
+        : 'Start by signing in with Google, then choose a video up to 100 MB.';
+    } else if (!file) {
+      ui.helper.textContent = 'Choose a rowing video up to 100 MB to enable analysis.';
+    } else if (tooLarge) {
+      ui.helper.textContent = 'Choose a shorter or smaller video. The per-video limit is ' + formatMB(limit()) + '.';
     } else {
-      ui.helper.textContent = 'Ready to submit a private CPU analysis job to AWS Batch.';
+      ui.helper.textContent = 'Your video is ready. Select Start analysis to upload it privately and create your report.';
     }
   }
 
   function setFile(nextFile) {
     // Do not replace the file halfway through a multipart upload.
     if (busy) return;
+    ui.video.pause?.();
     if (localVideoUrl) URL.revokeObjectURL(localVideoUrl);
-    file = nextFile || null;
+    localVideoUrl = '';
+    file = null;
+    lastFileError = '';
     clearReport();
-    ui.progress.hidden = true;
-    ui.video.hidden = !file;
-    ui.fileReview.hidden = !file;
-    if (!file) {
-      ui.video.removeAttribute('src');
+    if (!pausedJobId) ui.progress.hidden = true;
+    ui.video.hidden = true;
+    ui.video.removeAttribute('src');
+    ui.video.load?.();
+    ui.fileReview.hidden = !nextFile;
+    if (!nextFile) {
       ui.input.value = '';
       feedback('');
       render();
       return;
     }
-    const accepted = /\.(mp4|mov|webm)$/i.test(file.name) && file.size > 0;
-    ui.fileName.textContent = file.name;
-    ui.fileSize.textContent = formatMB(file.size) + ' · ' + (accepted ? 'Supported file extension' : 'Unsupported or empty file');
-    localVideoUrl = URL.createObjectURL(file);
-    ui.video.src = localVideoUrl;
-    if (!accepted) {
-      feedback('Select a nonempty MP4, MOV, or WebM file.', 'error');
-      file = null;
-    } else if (file.size > limit()) {
-      feedback('This video is larger than the ' + formatMB(limit()) + ' per-video limit.', 'error');
+    ui.fileName.textContent = nextFile.name;
+    ui.fileSize.textContent = formatMB(nextFile.size);
+    if (!/\.(mp4|mov|webm)$/i.test(nextFile.name) || nextFile.size <= 0) {
+      lastFileError = 'Choose a nonempty MP4, MOV, or WebM video.';
+    } else if (nextFile.size > limit()) {
+      lastFileError = 'This video is ' + formatMB(nextFile.size) + '. Trim or compress it to ' + formatMB(limit()) + ' or less.';
+    }
+    if (lastFileError) {
+      ui.input.value = '';
+      feedback(lastFileError, 'error');
     } else {
-      feedback('Local file check passed. No video has been uploaded.', 'success');
+      file = nextFile;
+      localVideoUrl = URL.createObjectURL(file);
+      ui.video.src = localVideoUrl;
+      ui.video.hidden = false;
+      feedback('Video selected. Nothing has been uploaded yet.', 'success');
     }
     render();
-    window.StrokeSenseRecentAnalyses?.refresh();
   }
 
   const base64url = bytes => btoa(String.fromCharCode(...bytes))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
   async function signIn(returnTo = '') {
-    if (!loginReady) return;
-    const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
-    const challenge = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
-    const state = base64url(crypto.getRandomValues(new Uint8Array(16)));
+    if (!loginReady || signInPending || busy) return;
+    signInPending = true;
+    render();
     try {
-      sessionStorage.setItem(PKCE_KEY, JSON.stringify({
-        verifier, state, createdAt: Date.now(),
-        returnTo: returnTo === LIBRARY_RETURN_PATH ? LIBRARY_RETURN_PATH : ''
-      }));
+      const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
+      const challenge = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
+      const state = base64url(crypto.getRandomValues(new Uint8Array(16)));
+      try {
+        sessionStorage.setItem(PKCE_KEY, JSON.stringify({
+          verifier, state, createdAt: Date.now(),
+          returnTo: returnTo === LIBRARY_RETURN_PATH ? LIBRARY_RETURN_PATH : ''
+        }));
+      }
+      catch (_) { throw Error('Allow browser storage for this site, then try signing in again.'); }
+      const url = new URL(cognitoDomain + '/oauth2/authorize');
+      url.searchParams.set('client_id', clientId);
+      url.searchParams.set('response_type', 'code');
+      url.searchParams.set('scope', 'openid email profile');
+      url.searchParams.set('redirect_uri', redirectUri);
+      url.searchParams.set('identity_provider', 'Google');
+      url.searchParams.set('code_challenge_method', 'S256');
+      url.searchParams.set('code_challenge', challenge);
+      url.searchParams.set('state', state);
+      window.location.assign(url.toString());
+    } catch (error) {
+      signInPending = false;
+      signInFeedback('Unable to open Google sign-in. ' + (error?.message || 'Please try again.'), 'error');
+      render();
     }
-    catch (_) { signInFeedback('Browser storage is required to complete Google sign-in.', 'error'); return; }
-    const url = new URL(cognitoDomain + '/oauth2/authorize');
-    url.searchParams.set('client_id', clientId);
-    url.searchParams.set('response_type', 'code');
-    url.searchParams.set('scope', 'openid email profile');
-    url.searchParams.set('redirect_uri', redirectUri);
-    url.searchParams.set('identity_provider', 'Google');
-    url.searchParams.set('code_challenge_method', 'S256');
-    url.searchParams.set('code_challenge', challenge);
-    url.searchParams.set('state', state);
-    window.location.assign(url.toString());
   }
 
   async function finishSignIn() {
@@ -246,14 +290,14 @@
     history.replaceState(null, '', redirectUri + window.location.hash);
     if (error) {
       try { sessionStorage.removeItem(PKCE_KEY); } catch (_) {}
-      signInFeedback('Google sign-in was rejected: ' + oauthFailure(error, params.get('error_description')), 'error');
+      signInFeedback('Google sign-in was rejected: ' + oauthFailure(error), 'error');
       return;
     }
     let pending;
     try { pending = JSON.parse(sessionStorage.getItem(PKCE_KEY) || 'null'); sessionStorage.removeItem(PKCE_KEY); }
     catch (_) { pending = null; }
     if (!pending || !pending.verifier || params.get('state') !== pending.state || Date.now() - pending.createdAt > 600_000) {
-      signInFeedback('Sign-in session verification failed. Please retry Google login.', 'error');
+      signInFeedback('This sign-in attempt expired or could not be verified. Select Continue with Google to try again.', 'error');
       return;
     }
     try {
@@ -267,8 +311,9 @@
       });
       const result = await response.json();
       if (!response.ok || !result.access_token) {
-        throw Error(oauthFailure(result.error, result.error_description) ||
-          'Cognito token exchange failed (HTTP ' + response.status + ').');
+        const denied = Error('Sign-in could not be completed.');
+        denied.oauthCode = result.error;
+        throw denied;
       }
       sessionStorage.setItem(AUTH_KEY, JSON.stringify({
         accessToken: result.access_token, idToken: result.id_token || '',
@@ -284,7 +329,7 @@
       }
     } catch (error) {
       signInFeedback('Unable to complete Google sign-in: ' +
-        (oauthFailure(error && error.message) || 'check the Cognito callback and public client configuration.'), 'error');
+        oauthFailure(error?.oauthCode), 'error');
     }
     render();
   }
@@ -292,7 +337,7 @@
   async function api(path, { method = 'GET', body, signal } = {}) {
     const auth = readAuth();
     if (!auth) throw Error('Your sign-in expired. Sign in with Google again.');
-    if (!apiBase) throw Error('The AWS API is not configured yet.');
+    if (!apiBase) throw Error('Analysis is temporarily unavailable. Please try again later.');
     const response = await fetch(apiBase + path, {
       method, signal, credentials: 'omit',
       headers: { Authorization: 'Bearer ' + auth.accessToken, ...(body ? { 'Content-Type': 'application/json' } : {}) },
@@ -301,10 +346,35 @@
     let payload;
     try { payload = await response.json(); } catch (_) { payload = {}; }
     if (!response.ok) {
-      const error = Error(typeof payload.message === 'string' ? payload.message :
-      typeof payload.error?.message === 'string' ? payload.error.message :
-        typeof payload.error === 'string' ? payload.error : 'AWS request failed (' + response.status + ').');
-      error.code = payload.error?.code || '';
+      const code = payload.error?.code || '';
+      const messages = {
+        unauthorized: 'Your sign-in expired. Sign in with Google again.',
+        backend_not_configured: 'Analysis is temporarily unavailable. Please try again later.',
+        compute_not_configured: 'Analysis is temporarily unavailable. Please try again later.',
+        free_quota_exhausted: 'This video exceeds your remaining 300 MB lifetime allowance. Try a smaller video if you have allowance left.',
+        analysis_limit_reached: 'The shared daily or monthly analysis limit has been reached. Please try again later.',
+        video_too_large: 'This video exceeds the 100 MB limit. Trim or compress it before trying again.',
+        unsupported_media_type: 'Choose an MP4, MOV, or WebM video.',
+        invalid_filename: 'Rename this video using 128 characters or fewer, then try again.',
+        upload_expired: 'This upload expired. Please select the video and try again.',
+        submission_uncertain: 'We could not confirm the submission. Check this analysis status before uploading the video again.',
+        report_expired: 'This report has expired. Online reports are available for 3 days.',
+        report_unavailable: 'This report is not available yet. Check the analysis status again shortly.',
+        not_found: 'This analysis is unavailable. Open My Analyses to find your existing videos.'
+      };
+      const fallback = response.status === 401 ? messages.unauthorized :
+        response.status === 403 ? 'This account cannot access the requested analysis. Open My Analyses for your own videos.' :
+        response.status === 429 ? 'Too many requests. Wait a moment, then try again.' :
+        'We could not complete this request. Please try again, or report the problem through Feedback.';
+      const error = Error(messages[code] || fallback);
+      error.code = code;
+      error.status = response.status;
+      if (response.status === 401) {
+        // Let the owner sign in again without losing the existing job ID.
+        // clearAuth() is reserved for explicit sign-out because it forgets jobs.
+        try { sessionStorage.removeItem(AUTH_KEY); } catch (_) {}
+        window.StrokeSenseRecentAnalyses?.signedOut();
+      }
       throw error;
     }
     return payload;
@@ -326,7 +396,7 @@
     } else {
       ui.percentage.textContent = 'Working…';
       ui.progressBar.removeAttribute('value');
-      ui.progressBar.setAttribute('aria-label', 'AWS job active; exact progress is unavailable');
+      ui.progressBar.setAttribute('aria-label', 'Analysis is in progress; exact progress is unavailable');
     }
     ui.detail.textContent = detail;
     const stageIndex = stage === 'complete' ? stageOrder.length : stageOrder.indexOf(stage);
@@ -351,7 +421,7 @@
     if (!Number.isSafeInteger(partSize) || partSize < 5 * 1024 * 1024 ||
         !Number.isSafeInteger(partCount) || partCount < 1 || partCount > 10000 ||
         partCount !== Math.ceil(sourceFile.size / partSize)) {
-      throw Error('The AWS backend returned invalid multipart upload configuration.');
+      throw Error('The upload could not be prepared. Please try again.');
     }
     const parts = [];
     let nextPart = 1;
@@ -370,9 +440,9 @@
         const response = await fetch(target.toString(), {
           method: 'PUT', body: sourceFile.slice(start, end), signal
         });
-        if (!response.ok) throw Error('An S3 upload part failed (' + response.status + ').');
+        if (!response.ok) throw Error('Part of the video could not be uploaded. Check your connection and try again.');
         const etag = response.headers.get('ETag');
-        if (!etag) throw Error('S3 upload response did not expose ETag. Check bucket CORS.');
+        if (!etag) throw Error('The upload could not be verified. Please try again or report the problem through Feedback.');
         parts.push({ part_number: partNumber, etag });
         uploadedBytes += end - start;
         progress('Uploading to private storage', uploadedBytes / sourceFile.size * 100,
@@ -393,7 +463,8 @@
       const job = await api('/analysis/jobs/' + encodeURIComponent(jobId), { signal });
       const state = String(job.status || '').toLowerCase();
       if (['completed', 'succeeded', 'finished'].includes(state)) {
-        progress('Preparing your report', null, 'AWS completed the analysis. Retrieving your private report.', 'report');
+        pausedJobId = '';
+        progress('Preparing your report', null, 'Your analysis is complete. Opening your private report.', 'report');
         const report = await api('/reports/' + encodeURIComponent(jobId), { signal });
         if (!report.download_url || new URL(report.download_url).protocol !== 'https:') {
           throw Error('The report is complete but a secure download URL is unavailable.');
@@ -438,47 +509,54 @@
           ui.reportPreview.hidden = true;
           ui.reportFrame.removeAttribute('srcdoc');
         }
-        feedback('Your report is ready. Keep the downloaded HTML file; the online copy expires in 3 days.', 'success');
+        feedback('Your report is ready. Download a copy to keep it; the online copy expires in 3 days.', 'success');
         progress('Report ready', 100, 'Your analysis is complete. You can view or download your report below.', 'complete');
         window.StrokeSenseRecentAnalyses?.notifyCompleted(jobId);
         return;
       }
       if (['failed', 'cancelled', 'error'].includes(state)) {
         forgetActiveJob(jobId);
-        throw Error('Analysis ' + state + '. Your reserved allowance will be returned by the backend.');
+        pausedJobId = '';
+        throw Error('Analysis ' + state + '. Your reserved upload allowance will be returned automatically.');
       }
       // The status endpoint does not expose measured frame/processing progress.
       // Show the actual Batch lifecycle, with an indeterminate progress bar.
       const stages = {
-        submitted: ['Job submitted', 'AWS accepted your analysis. Waiting for it to enter the processing queue.'],
-        pending: ['Waiting for AWS', 'AWS is scheduling your private analysis job.'],
-        runnable: ['Queued for processing', 'Waiting for available AWS CPU capacity.'],
-        starting: ['Starting AWS worker', 'An analysis container is starting and loading the model.'],
-        running: ['Processing video on AWS', 'Your video is being processed. This may take several minutes; an exact percentage is not available.']
+        submitted: ['Analysis submitted', 'Your video is uploaded and waiting to enter the processing queue.'],
+        pending: ['Waiting to start', 'Your video is uploaded. We are scheduling your analysis.'],
+        runnable: ['Queued for processing', 'Your video is waiting for an available analysis slot. No action is needed.'],
+        starting: ['Preparing your analysis', 'We are preparing to analyze your video. No action is needed.'],
+        running: ['Analyzing your video', 'This may take several minutes. You can return to My Analyses to check progress.']
       };
-      const [label, detail] = stages[state] || ['Checking AWS job', 'Waiting for the latest status from AWS Batch.'];
-      progress(label, null, detail + ' Status: ' + (state || 'unknown') + '. Checking every 5 seconds.', 'analysis');
+      const [label, detail] = stages[state] || ['Checking analysis status', 'Waiting for the latest update on your video.'];
+      progress(label, null, detail + ' Updates automatically.', 'analysis');
       await new Promise((resolve, reject) => {
-        const timer = setTimeout(resolve, 5000);
-        signal.addEventListener('abort', () => { clearTimeout(timer); reject(Error('Cancelled.')); }, { once: true });
+        let timer;
+        const onAbort = () => { clearTimeout(timer); reject(Error('Status check stopped.')); };
+        signal.addEventListener('abort', onAbort, { once: true });
+        timer = setTimeout(() => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        }, 5000);
       });
     }
-    throw Error('Analysis is still pending. Refresh this tab later to resume checking your private job.');
+    throw Error('Your analysis is taking longer than expected. Select Check analysis status to continue checking the same video.');
   }
 
   async function startAnalysis() {
-    if (busy || !backendReady || !readAuth() || !file || file.size > limit()) return;
+    if (busy || pausedJobId || !backendReady || !readAuth() || !file || file.size > limit()) { render(); return; }
     if (!cpuAnalysisEnabled) return;
     busy = true;
     activeVideoId = null;
     let jobSubmitted = false;
+    let submissionAttempted = false;
     abortController = new AbortController();
     clearReport();
     feedback('');
     ui.cancel.hidden = false;
     render();
     try {
-      progress('Preparing secure upload', null, 'Checking your allowance and reserving private S3 storage.', 'upload');
+      progress('Preparing secure upload', null, 'Checking your remaining allowance and preparing a private upload.', 'upload');
       const sourceFile = file;
       const upload = await api('/uploads/start', {
         method: 'POST', body: {
@@ -490,38 +568,50 @@
       activeVideoId = upload.video_id;
       window.StrokeSenseRecentAnalyses?.notifySubmitted(upload.video_id, sourceFile.name, 'uploading');
       const parts = await uploadMultipart(upload, abortController.signal, sourceFile);
-      progress('Verifying uploaded video', null, 'All parts transferred. Confirming your file in private S3 storage.', 'upload');
+      progress('Verifying uploaded video', null, 'All parts transferred. Verifying your video before analysis.', 'upload');
       await api('/uploads/complete', {
         method: 'POST', body: { video_id: upload.video_id, parts }, signal: abortController.signal
       });
-      feedback('Video uploaded privately. Submitting it to AWS for analysis…', 'success');
-      progress('Submitting analysis', null, 'Scheduling an independent AWS processing job.', 'analysis');
+      feedback('Video uploaded privately. Starting your analysis…', 'success');
+      progress('Submitting analysis', null, 'Your video is uploaded. Placing it in the analysis queue.', 'analysis');
+      // Persist before the request: closing the tab or losing its response
+      // must reconnect to this upload ID, never invite a duplicate submission.
+      submissionAttempted = true;
+      rememberActiveJob(upload.video_id);
       const job = await api('/analysis/jobs', {
         method: 'POST', body: { video_id: upload.video_id }, signal: abortController.signal
       });
       jobSubmitted = true;
+      submissionAttempted = false;
       rememberActiveJob(job.job_id);
       window.StrokeSenseRecentAnalyses?.notifySubmitted(job.job_id, sourceFile.name);
       activeVideoId = null;
       ui.cancel.hidden = true;
-      feedback('Video uploaded. Your private AWS analysis job is underway.', 'success');
+      feedback('Your video is uploaded and queued. You can return to My Analyses to check progress.', 'success');
       await waitForAnalysis(job.job_id, abortController.signal);
     } catch (error) {
-      // A timeout after Batch submission may still have launched the worker.
-      // Preserve this video ID for ownership-scoped status checks, not a retry.
-      if (error?.code === 'submission_uncertain' && activeVideoId) {
+      // Losing the submit response (including cancellation) does not prove
+      // that processing never started. Preserve the ID and check its status.
+      const uncertainSubmission = submissionAttempted &&
+        (!error?.status || error.status >= 500 || error.code === 'invalid_state');
+      if (activeVideoId && (error?.code === 'submission_uncertain' || uncertainSubmission)) {
         rememberActiveJob(activeVideoId);
         jobSubmitted = true;
       }
       // Once a job was submitted, only its server-side lifecycle can refund it.
       if (activeVideoId && !jobSubmitted) {
+        forgetActiveJob(activeVideoId);
         try { await api('/uploads/abort', { method: 'POST', body: { video_id: activeVideoId } }); }
         catch (_) { /* The backend also reclaims abandoned reservations. */ }
         window.StrokeSenseRecentAnalyses?.notifyAborted(activeVideoId);
       }
-      feedback(error && error.message ? error.message : 'The upload could not be completed.', 'error');
-      stopProgress(jobSubmitted ? 'Status check paused' : 'Unable to start analysis',
-        jobSubmitted ? 'Refresh this tab later to resume checking the same private job.' : 'No analysis was started.',
+      if (jobSubmitted && readActiveJobId()) pausedJobId = readActiveJobId();
+      const cancelled = !jobSubmitted && abortController.signal.aborted;
+      feedback(cancelled ? 'Upload cancelled. Your video was not submitted for analysis.' :
+        error?.message || 'The upload could not be completed. Check your connection and try again.', cancelled ? '' : 'error');
+      stopProgress(cancelled ? 'Upload cancelled' : pausedJobId ? 'Status check paused' : 'Analysis stopped',
+        pausedJobId ? 'Use Check analysis status to reconnect to the same video without uploading it again.' :
+          'No analysis is currently being checked. You can choose a video and try again.',
         jobSubmitted ? 'analysis' : 'upload');
     } finally {
       busy = false;
@@ -540,13 +630,22 @@
     abortController = new AbortController();
     ui.cancel.hidden = true;
     clearReport();
+    feedback('');
     render();
-    progress('Checking saved AWS job', null, 'Resuming private job ' + jobId.slice(0, 8) + '…', 'analysis');
+    progress('Checking your analysis', null, 'Reconnecting to your saved analysis. Your video will not be uploaded again.', 'analysis');
     try {
       await waitForAnalysis(jobId, abortController.signal, { autoDownload: false });
     } catch (error) {
-      feedback(error && error.message ? error.message : 'Could not check the saved job.', 'error');
-      stopProgress('Status check paused', 'Refresh this tab later to check the same private job.', 'analysis');
+      // An expired/deleted/forbidden report cannot be recovered by polling.
+      if ([403, 404, 410].includes(error?.status)) {
+        forgetActiveJob(jobId);
+        pausedJobId = '';
+      } else {
+        pausedJobId = readActiveJobId();
+      }
+      feedback(error?.message || 'Could not check your analysis. Check your connection and try again.', 'error');
+      stopProgress(pausedJobId ? 'Status check paused' : 'Analysis unavailable',
+        pausedJobId ? 'Select Check analysis status to reconnect without uploading again.' : 'Open My Analyses to find your other videos.', 'analysis');
     } finally {
       busy = false;
       abortController = null;
@@ -555,18 +654,48 @@
   }
 
   ui.login.addEventListener('click', () => signIn());
-  ui.logout.addEventListener('click', () => { clearAuth(); signInFeedback('Signed out of this preview.'); render(); });
+  ui.logout.addEventListener('click', () => {
+    if (busy) return;
+    clearAuth();
+    pausedJobId = '';
+    ui.progress.hidden = true;
+    signInFeedback('Signed out. Your saved analyses remain in your account.');
+    render();
+  });
   ui.input.addEventListener('change', () => setFile(ui.input.files[0]));
   ui.clear.addEventListener('click', () => setFile(null));
+  ui.dropzone.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (!busy) ui.input.click();
+    }
+  });
   ui.dropzone.addEventListener('dragover', event => { event.preventDefault(); ui.dropzone.classList.add('is-dragover'); });
   ui.dropzone.addEventListener('dragleave', () => ui.dropzone.classList.remove('is-dragover'));
   ui.dropzone.addEventListener('drop', event => {
     event.preventDefault();
     ui.dropzone.classList.remove('is-dragover');
+    if (busy) return;
+    if (event.dataTransfer.files.length > 1) {
+      feedback('Choose one video at a time. No files were added.', 'error');
+      return;
+    }
     if (event.dataTransfer.files.length) setFile(event.dataTransfer.files[0]);
   });
   ui.cancel.addEventListener('click', () => abortController?.abort());
   ui.run.addEventListener('click', startAnalysis);
+  ui.resume?.addEventListener('click', resumeAnalysis);
+  ui.video.addEventListener('error', () => {
+    if (file && !busy) feedback('This browser cannot preview the video. You can still analyze it, or choose an MP4 with H.264 video for a browser preview.');
+  });
+  window.addEventListener?.('pageshow', () => {
+    // Returning from a cancelled sign-in via Back can restore this page from
+    // the browser cache, including its disabled "Opening Google" button.
+    if (signInPending) {
+      signInPending = false;
+      render();
+    }
+  });
   acceptLinkedJob();
   const returnToLibrary = acceptLibraryLoginRequest();
   render();

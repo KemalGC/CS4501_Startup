@@ -161,7 +161,7 @@
         String(job.status || '').toLowerCase() !== 'succeeded') return;
     const auth = readAuth();
     if (!auth) { signedOut('Your sign-in expired. Sign in again to watch your annotated video.'); return; }
-    if (!apiBase) { setNotice('AWS API is not configured.', 'error'); return; }
+    if (!apiBase) { setNotice('Video access is temporarily unavailable. Please try again later.', 'error'); return; }
     viewing = true;
     clearVideo();
     const generation = viewerGeneration;
@@ -272,7 +272,7 @@
     )) return;
     const auth = readAuth();
     if (!auth) { signedOut('Please sign in again to delete this analysis.'); return; }
-    if (!apiBase) { setNotice('AWS API is not configured.', 'error'); return; }
+    if (!apiBase) { setNotice('Your library is temporarily unavailable. Please try again later.', 'error'); return; }
     button.disabled = true;
     button.textContent = 'Deleting…';
     const controller = new AbortController();
@@ -293,8 +293,9 @@
         return;
       }
       if (!response.ok) {
-        const error = await response.json().catch(() => ({}));
-        throw Error(error?.error?.message || 'Unable to delete this analysis.');
+        throw Error(response.status === 409
+          ? 'This analysis is still running. Refresh your library and try again after it finishes.'
+          : 'Unable to delete this analysis. Please refresh your library and try again.');
       }
       const result = await response.json();
       if (!result || result.job_id !== job.job_id ||
@@ -305,7 +306,7 @@
       await loadHistory(true);
       setNotice(result.status === 'deleted'
         ? 'Analysis deleted. The original upload, report, and annotated video have been removed.'
-        : 'Analysis removed from the library. AWS is finishing media cleanup.', 'success');
+        : 'Analysis removed from the library. Its media files are being deleted.', 'success');
     } catch (error) {
       setNotice(error && error.name === 'AbortError'
         ? 'Deletion timed out. Refresh your library to verify whether it was removed.'
@@ -412,7 +413,7 @@
     ui.signIn.hidden = true;
     ui.refresh.hidden = false;
     if (!apiBase) {
-      setNotice('Your analysis history is temporarily unavailable because the AWS API is not configured.', 'error');
+      setNotice('Your analysis history is temporarily unavailable. Please try again later.', 'error');
       return;
     }
 
@@ -472,7 +473,7 @@
       ui.more.hidden = !nextCursor;
       ui.list.hidden = itemCount === 0;
       setNotice(itemCount
-        ? `Showing ${itemCount} of your analyses. Only you can access your reports after signing in.`
+        ? `Showing ${itemCount} of your analyses. Your history is private to your account.`
         : 'No analyses yet. Upload a rowing video in the analyzer to get started.');
     } catch (error) {
       setNotice(error && error.name === 'AbortError'

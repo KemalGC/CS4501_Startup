@@ -1,30 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 
 const root = new URL('../', import.meta.url);
 const read = relative => readFileSync(new URL(relative, root), 'utf8');
 
-test('AWS analyzer exposes only the free CPU plan', () => {
+const publicText = html => html
+  .replace(/<!--[^]*?-->/g, '')
+  .replace(/<(script|style)\b[^]*?<\/\1>/gi, '')
+  .replace(/<[^>]+>/g, ' ');
+
+test('analyzer presents one free analysis flow without infrastructure branding', () => {
   const html = read('demos/index.html');
   const home = read('index.html');
-  assert.match(html, /FREE CPU ANALYSIS/);
-  assert.match(html, /AWS Batch · Fargate CPU/);
-  assert.match(html, /100 MB maximum per video/);
-  assert.match(html, /Reports available for 3 days/);
+  assert.match(html, /100 MB/);
+  assert.match(html, /300 MB/);
+  assert.match(html, /3 days/);
   assert.match(html, /id="google-login"/);
   assert.match(html, /id="run-analysis"/);
   assert.match(html, /id="download-report"/);
   assert.match(html, /id="report-frame"/);
-  assert.doesNotMatch(html, /id="tier-paid"|name="analysis-tier"|GPU|Deep Analysis|Premium/i);
-  assert.doesNotMatch(home, /GPU|Deep Analysis|paid reports/i);
+  assert.doesNotMatch(html, /id="tier-paid"|name="analysis-tier"/i);
+  assert.doesNotMatch(publicText(html + home), /\b(?:CPU|AWS|GPU|Cognito|Fargate|Amazon S3)\b|Deep Analysis|Premium/i);
+  for (const page of ['index.html', 'demos/index.html', 'library/index.html', 'admin/index.html', 'feedback/index.html', 'study/index.html']) {
+    const source = read(page);
+    const accessibleCopy = [...source.matchAll(/\b(?:aria-label|title|alt|content)="([^"]*)"/g)]
+      .map(match => match[1]).filter(value => !/^https?:/i.test(value)).join(' ');
+    assert.doesNotMatch(publicText(source) + accessibleCopy, /\b(?:CPU|AWS|GPU|Cognito|Fargate|Amazon S3)\b/i, page);
+  }
 });
 
 test('AWS browser client can only start a free CPU job', () => {
   const client = read('assets/aws-client.js');
   assert.match(client, /const cpuAnalysisEnabled = config\.cpuAnalysisEnabled === true/);
-  assert.match(client, /const ready = Boolean\(backendReady && auth && file && !tooLarge && !busy && cpuAnalysisEnabled\)/);
+  assert.match(client, /const ready = Boolean\(backendReady && auth && file && !tooLarge && !busy && !pausedJobId && cpuAnalysisEnabled\)/);
   assert.match(client, /if \(!cpuAnalysisEnabled\) return;/);
   assert.match(client, /size_bytes: sourceFile\.size, tier: 'free'/);
   assert.match(client, /api\('\/uploads\/start'/);

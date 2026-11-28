@@ -34,14 +34,31 @@
     const menu = document.querySelector('[data-menu-toggle]');
     const mobile = document.getElementById('mobile-nav');
     if (menu && mobile) {
+      function closeMenu(restoreFocus = false) {
+        menu.setAttribute('aria-expanded', 'false');
+        mobile.classList.remove('is-open');
+        if (restoreFocus) menu.focus();
+      }
       menu.addEventListener('click', () => {
         const open = menu.getAttribute('aria-expanded') !== 'true';
         menu.setAttribute('aria-expanded', String(open));
         mobile.classList.toggle('is-open', open);
       });
       for (const link of mobile.querySelectorAll('a')) {
-        link.addEventListener('click', () => { menu.setAttribute('aria-expanded', 'false'); mobile.classList.remove('is-open'); });
+        link.addEventListener('click', () => closeMenu());
       }
+      document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && menu.getAttribute('aria-expanded') === 'true') {
+          event.preventDefault();
+          closeMenu(true);
+        }
+      });
+      document.addEventListener('click', event => {
+        if (!mobile.contains(event.target) && !menu.contains(event.target)) closeMenu();
+      });
+      window.matchMedia('(min-width: 821px)').addEventListener('change', event => {
+        if (event.matches) closeMenu();
+      });
     }
 
   });

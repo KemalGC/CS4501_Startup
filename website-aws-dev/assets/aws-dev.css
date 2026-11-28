@@ -21,8 +21,8 @@
 .aws-button-primary { color: white; background: #0a4875; border-color: #0a4875; }
 .aws-button-primary:hover:not(:disabled) { background: #0d5e96; }
 .aws-button-outline { color: var(--ink); border-color: var(--line); background: var(--soft); }
-.aws-tier-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; }
-.aws-tier-card { position: relative; display: flex; flex-direction: column; gap: 10px; padding: clamp(22px,3.4vw,34px); cursor: pointer; background: var(--surface); border: 2px solid var(--line); border-radius: 25px; transition: border-color .2s, box-shadow .2s; }
+.aws-tier-grid { display: grid; grid-template-columns: minmax(0,1fr); max-width: 760px; gap: 20px; }
+.aws-tier-card { position: relative; display: flex; flex-direction: column; gap: 10px; padding: clamp(22px,3.4vw,34px); cursor: default; background: var(--surface); border: 2px solid var(--line); border-radius: 25px; transition: border-color .2s, box-shadow .2s; }
 .aws-tier-card.is-selected { border-color: #1e77ab; box-shadow: 0 14px 35px #0755861c; }
 .aws-tier-card input { position: absolute; right: 26px; top: 29px; width: 19px; height: 19px; accent-color: #1476b0; }
 .aws-tier-label,.studio-label { color: var(--coral-text); font-size: 13px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }

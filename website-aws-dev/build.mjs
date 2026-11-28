@@ -16,8 +16,7 @@ const config = {
   apiBaseUrl: process.env.STROKESENSE_AWS_API_URL || '',
   cognitoDomain: process.env.STROKESENSE_COGNITO_DOMAIN || '',
   cognitoClientId: process.env.STROKESENSE_COGNITO_CLIENT_ID || '',
-  cpuAnalysisEnabled: process.env.STROKESENSE_ENABLE_CPU_ANALYSIS === 'true',
-  deepAnalysisEnabled: process.env.STROKESENSE_ENABLE_DEEP_ANALYSIS === 'true'
+  cpuAnalysisEnabled: process.env.STROKESENSE_ENABLE_CPU_ANALYSIS === 'true'
 };
 for (const [key, value] of Object.entries(config)) {
   if (typeof value === 'string' && value && !/^https:\/\//.test(value) && key !== 'cognitoClientId') {

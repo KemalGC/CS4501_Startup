@@ -115,7 +115,7 @@
     ui.account.textContent = 'Not signed in';
     ui.signIn.hidden = false;
     ui.refresh.hidden = true;
-    notice(message || 'Sign in using an authorized staff account. Account ownership is verified by AWS.');
+    notice(message || 'Sign in using an authorized staff account to review videos shared with you.');
   }
 
   function forbidden() {
@@ -148,11 +148,11 @@
     }
     if (typeof job.analysis_wall_ms === 'number') {
       const elapsed = duration(job.analysis_wall_ms / 1000);
-      if (elapsed) details.appendChild(detail('Analysis wall time', elapsed));
+      if (elapsed) details.appendChild(detail('Analysis time', elapsed));
     }
     if (typeof job.cpu_time_ms === 'number') {
       const cpu = duration(job.cpu_time_ms / 1000);
-      if (cpu) details.appendChild(detail('CPU time', cpu));
+      if (cpu) details.appendChild(detail('Processing time', cpu));
     }
     if (typeof job.queue_wait_ms === 'number') {
       const queued = duration(job.queue_wait_ms / 1000);
@@ -160,7 +160,7 @@
     }
     if (typeof job.batch_run_ms === 'number') {
       const run = duration(job.batch_run_ms / 1000);
-      if (run) details.appendChild(detail('Batch run', run));
+      if (run) details.appendChild(detail('Run duration', run));
     }
     if (job.video_expires_at) details.appendChild(detail('Video retained until', displayDate(job.video_expires_at)));
     card.appendChild(details);
@@ -198,7 +198,7 @@
     if (viewing || !job || job.allow_admin_review !== true || !JOB_ID.test(job.job_id)) return;
     const auth = readAuth();
     if (!auth) { signedOut('Staff sign-in expired. Sign in again to request video access.'); return; }
-    if (!apiBase) { videoNotice('AWS API is not configured.', 'error'); return; }
+    if (!apiBase) { videoNotice('Video access is temporarily unavailable. Please try again later.', 'error'); return; }
     viewing = true;
     clearVideo();
     const generation = viewerGeneration;
@@ -230,7 +230,7 @@
         notice('Video is unavailable or owner consent was withdrawn. Refresh the review list.', 'error');
         return;
       }
-      if (!response.ok) throw Error('AWS could not issue a temporary video link.');
+      if (!response.ok) throw Error('A temporary video link could not be created. Please try again.');
       const data = await response.json();
       if (generation !== viewerGeneration) return;
       const videoUrl = validVideoUrl(data && data.video_url);
@@ -263,10 +263,10 @@
     if (loading) return;
     const auth = readAuth();
     if (!auth) { signedOut(); return; }
-    ui.account.textContent = 'Signed in · staff authorization checked by AWS';
+    ui.account.textContent = 'Signed in · checking staff access';
     ui.signIn.hidden = true;
     ui.refresh.hidden = false;
-    if (!apiBase) { notice('AWS API is not configured.', 'error'); return; }
+    if (!apiBase) { notice('Staff review is temporarily unavailable. Please try again later.', 'error'); return; }
 
     if (reset) { clearList(); clearVideo(); }
     loading = true;
@@ -291,7 +291,7 @@
       if (response.status === 403) { forbidden(); return; }
       if (response.status === 404) {
         clearList();
-        notice('Staff review is not yet available in the AWS backend.', 'error');
+        notice('Staff review is not yet available. Please try again later.', 'error');
         return;
       }
       if (!response.ok) throw Error('Could not load the consented review list.');

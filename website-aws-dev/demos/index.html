@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#001e4a">
-  <meta name="description" content="StrokeSense AWS development: private CPU-powered rowing video analysis with Google sign-in.">
+  <meta name="description" content="Analyze a rowing video, review annotated footage, and save your private coaching report with StrokeSense.">
   <title>Analyzer — StrokeSense</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -22,59 +22,66 @@
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
-  <header class="site-header">
+  <header class="site-header solid">
     <div class="container header-inner">
-      <a class="brand" href="/" aria-label="StrokeSense AWS development home"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M2 10c5-6 10-6 15 0s10 6 16 0M2 18c5-6 10-6 15 0s10 6 16 0M2 26c5-6 10-6 15 0s10 6 16 0" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg><span>Stroke<span>Sense</span></span></a>
-      <nav class="main-nav" aria-label="Primary navigation"><a href="/">Home</a><a href="/#features">Features</a><a href="/#how-it-works">How it works</a><a href="/demos/" aria-current="page">Analyzer</a><a href="/library/">My Analyses</a><a href="/feedback/">Feedback</a></nav>
-      <div class="header-actions"><button class="theme-toggle" data-theme-toggle type="button" aria-label="Switch to dark mode" aria-pressed="false"><span class="theme-icon" aria-hidden="true">☾</span><span class="theme-label">Dark mode</span></button><a class="pill pill-coral" href="/demos/#analysis-studio">Try analyzer <span aria-hidden="true">↗</span></a><button class="menu-toggle" data-menu-toggle type="button" aria-label="Toggle navigation" aria-controls="mobile-nav" aria-expanded="false">☰</button></div>
+      <a class="brand" href="/" aria-label="StrokeSense home"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M2 10c5-6 10-6 15 0s10 6 16 0M2 18c5-6 10-6 15 0s10 6 16 0M2 26c5-6 10-6 15 0s10 6 16 0" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg><span>Stroke<span>Sense</span></span></a>
+      <nav class="main-nav" aria-label="Primary navigation"><a href="/">Home</a><a href="/#how-it-works">How it works</a><a href="/demos/" aria-current="page">Analyzer</a><a href="/library/">My Analyses</a><a href="/feedback/">Feedback</a></nav>
+      <div class="header-actions"><button class="theme-toggle" data-theme-toggle type="button" aria-label="Switch to dark mode" aria-pressed="false"><span class="theme-icon" aria-hidden="true">☾</span><span class="theme-label">Dark mode</span></button><a class="pill pill-coral" href="/demos/#analysis-studio">Analyze a video</a><button class="menu-toggle" data-menu-toggle type="button" aria-label="Toggle navigation" aria-controls="mobile-nav" aria-expanded="false">☰</button></div>
     </div>
-    <nav id="mobile-nav" class="mobile-nav" aria-label="Mobile navigation"><a href="/">Home</a><a href="/#features">Features</a><a href="/#how-it-works">How it works</a><a href="/demos/" aria-current="page">Analyzer</a><a href="/library/">My Analyses</a><a href="/feedback/">Feedback</a></nav>
+    <nav id="mobile-nav" class="mobile-nav" aria-label="Mobile navigation"><a href="/">Home</a><a href="/#how-it-works">How it works</a><a href="/demos/" aria-current="page">Analyzer</a><a href="/library/">My Analyses</a><a href="/feedback/">Feedback</a></nav>
   </header>
 
   <main id="main">
+    <noscript><p class="container studio-noscript">Please enable JavaScript to sign in, upload a video, and view your reports.</p></noscript>
     <section class="interior-hero aws-hero" aria-labelledby="demo-heading">
-      <div class="container"><span class="eyebrow">AWS development environment · aws-dev</span><h1 id="demo-heading">Test the next <span class="accent">StrokeSense.</span></h1><p>Analyze your rowing footage with AWS CPU compute. Sign in with Google, upload a video, and review your private coaching report. This site is separate from the Render demo.</p></div>
+      <div class="container"><span class="eyebrow">Your video. A clearer view.</span><h1 id="demo-heading">Review your <span class="accent">rowing.</span></h1><p>Choose a clip to explore stroke timing, annotated footage, and technique feedback. Sign in to start and keep your results together.</p><a class="studio-text-link" href="/library/">Looking for a previous report? Open My Analyses</a></div>
     </section>
     <section class="page-section" id="analysis-studio" aria-labelledby="studio-heading">
       <div class="container aws-workspace">
         <div class="aws-environment-banner" role="status" aria-live="polite">
-          <span class="aws-dev-badge">AWS DEV</span>
-          <div><strong id="backend-status">Checking AWS configuration</strong><p id="backend-detail">No AWS resources will start from this preview unless the backend is configured and a signed-in user requests analysis.</p></div>
+          <span class="aws-dev-badge">Analysis</span>
+          <div><strong id="backend-status">Checking analysis availability…</strong><p id="backend-detail">Your video stays on your device until you choose Start analysis.</p></div>
         </div>
 
-        <div class="aws-workspace-heading"><div><span class="eyebrow">StrokeSense studio</span><h2 id="studio-heading" class="section-heading">Video analysis <span class="accent">workspace.</span></h2></div><p>Sign in with Google, select your rowing video, and submit a private CPU analysis when the AWS backend is available.</p></div>
+        <div class="aws-workspace-heading"><h2 id="studio-heading">Your workspace</h2><a class="studio-text-link" href="#recent-analyses-heading">Jump to previous analyses</a></div>
 
+        <div class="studio-setup">
         <section class="aws-auth-panel" aria-labelledby="account-heading">
-          <div><span class="studio-label">01 · Your account</span><h3 id="account-heading">Sign in to save your allowance and reports.</h3><p id="account-status">Google sign-in will be enabled once the Cognito configuration is connected.</p><p id="auth-feedback" class="aws-feedback" role="status" aria-live="polite"></p></div>
+          <div><span class="studio-label">1 · Sign in</span><h3 id="account-heading">Keep your analyses in one place.</h3><p id="account-status">Sign in with Google to start an analysis and see your private reports.</p><p id="auth-feedback" class="aws-feedback" role="status" aria-live="polite"></p></div>
           <div class="aws-auth-actions"><button id="google-login" class="aws-button aws-button-primary" type="button" disabled>Continue with Google</button><button id="google-logout" class="aws-button aws-button-outline" type="button" hidden>Sign out</button></div>
         </section>
 
-        <div class="aws-tier-grid" aria-label="Free CPU analysis">
-          <article class="aws-tier-card is-selected"><span class="aws-tier-label">FREE CPU ANALYSIS</span><strong>Free Analysis</strong><span class="aws-tier-compute">AWS Batch · Fargate CPU</span><p>Stroke timing, technique cues, and a private coaching report.</p><ul><li>300 MB total per account, for life</li><li>100 MB maximum per video</li><li>Reports available for 3 days</li><li>Failed analyses return your allowance</li></ul><span id="free-allowance" class="aws-tier-footer">Sign in to track your allowance</span></article>
-          
+        <aside class="studio-limits" aria-label="Free analysis limits">
+          <div><strong>Free analysis</strong><span>100 MB maximum per video</span></div>
+          <div><strong>300 MB total</strong><span>Lifetime allowance per account</span></div>
+          <div><strong>Save within 3 days</strong><span>Reports expire after that</span></div>
+          <p id="free-allowance" class="studio-allowance">Remaining allowance is checked when you start an analysis. Failed analyses return the allowance used.</p>
+        </aside>
         </div>
 
         <section class="aws-upload-panel" aria-labelledby="upload-heading">
-          <div class="aws-section-heading"><div><span class="studio-label">02 · Footage</span><h3 id="upload-heading">Upload your rowing video</h3></div><span class="aws-allowed-size" id="file-limit">Up to 100 MB</span></div>
-          <label for="video-upload" class="aws-dropzone" id="dropzone"><span class="aws-upload-symbol" aria-hidden="true">↑</span><strong>Choose an MP4, MOV, or WebM recording</strong><span>Or drag a video here. Files are checked locally before any upload.</span></label>
-          <input id="video-upload" type="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm" hidden>
+          <div class="aws-section-heading"><div><span class="studio-label">2 · Choose a video</span><h3 id="upload-heading">Select your rowing footage</h3></div><span class="aws-allowed-size" id="file-limit">Up to 100 MB</span></div>
+          <label for="video-upload" class="aws-dropzone" id="dropzone" role="button" tabindex="0" aria-controls="video-upload" aria-describedby="file-requirements"><span class="aws-upload-symbol" aria-hidden="true">+</span><strong>Choose a video</strong><span>Browse your files or drag one here</span></label>
+          <p id="file-requirements" class="studio-file-help">MP4, MOV, or WebM · Up to 100 MB. Previewing a file does not upload it.</p>
+          <input id="video-upload" type="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm" aria-describedby="file-requirements" hidden>
+          <details class="studio-help"><summary>Tips for a useful recording</summary><ul><li>Choose a short, steady clip with the rowers visible throughout several strokes.</li><li>A clear side view and good lighting make movement easier to review.</li><li>If your file is over 100 MB, trim it or export a smaller copy before choosing it here.</li></ul></details>
           <div id="file-review" class="aws-file-review" hidden><div><strong id="selected-file-name"></strong><p id="selected-file-size"></p></div><button id="clear-file" class="aws-button aws-button-outline" type="button">Remove</button></div>
           <video id="local-preview" class="aws-video-preview" controls playsinline preload="metadata" hidden aria-label="Selected rowing video preview"></video>
-          <p class="aws-privacy-note">Selecting a video previews it locally. When you start Free Analysis, it uploads to private Amazon S3 for AWS CPU processing. Your report is retained for 3 days.</p>
+          <p class="aws-privacy-note">When you choose Start analysis, your video is uploaded for private processing. Reports are available for 3 days. <a href="/#privacy-and-limits">Read about privacy and limits</a>.</p>
           <label class="aws-admin-review-choice" for="allow-admin-review">
             <input id="allow-admin-review" type="checkbox" name="allow_admin_review" value="true">
-            <span><strong>Allow StrokeSense administrator to review my uploaded video and analysis</strong><span>Optional and off by default. Your video and report stay private to your account unless you choose to share them for review. You can run an analysis without enabling this.</span></span>
+            <span><strong>Share this video and analysis with a StrokeSense administrator (optional)</strong><span>Optional and off by default. Your video and report stay private to your account unless you choose to share them for review. You can run an analysis without enabling this.</span></span>
           </label>
         </section>
 
         <section class="aws-action-panel" aria-labelledby="run-heading">
-          <div class="aws-section-heading"><div><span class="studio-label">03 · Analysis</span><h3 id="run-heading">Run the analysis</h3></div></div>
-          <p id="run-helper">Sign in with Google, select a video up to 100 MB, and start Free CPU Analysis.</p>
-          <div class="aws-run-buttons"><button id="run-analysis" class="aws-button aws-button-primary aws-run-button" type="button" disabled>Start Free CPU Analysis</button><button id="cancel-upload" class="aws-button aws-button-outline" type="button" hidden>Cancel upload</button></div>
+          <div class="aws-section-heading"><div><span class="studio-label">3 · Start and review</span><h3 id="run-heading">Ready to analyze?</h3></div></div>
+          <p id="run-helper">Sign in and choose a video to start. Administrator review is optional.</p>
+          <div class="aws-run-buttons"><button id="run-analysis" class="aws-button aws-button-primary aws-run-button" type="button" disabled>Start analysis</button><button id="cancel-upload" class="aws-button aws-button-outline" type="button" hidden>Cancel upload</button><button id="resume-analysis" class="aws-button aws-button-outline" type="button" hidden>Check analysis status</button></div>
           <div id="analysis-progress" class="aws-progress-wrap" hidden>
             <div class="aws-progress-stages" aria-label="Analysis steps">
               <span id="analysis-stage-upload">1 · Upload</span>
-              <span id="analysis-stage-analysis">2 · AWS processing</span>
+              <span id="analysis-stage-analysis">2 · Analyze</span>
               <span id="analysis-stage-report">3 · Report</span>
             </div>
             <div class="aws-progress-line"><strong id="analysis-status" aria-live="polite">Waiting</strong><span id="analysis-percentage">0%</span></div>
@@ -85,11 +92,16 @@
           <div id="analysis-result" class="aws-result" hidden>
             <h3>Analysis complete</h3>
             <p>Your private report is available for 3 days. Download a copy before it expires.</p>
-            <a id="download-report" class="aws-button aws-button-primary" href="#" rel="noopener noreferrer" target="_blank">Download report (JSON)</a>
+            <a id="download-report" class="aws-button aws-button-primary" href="#" rel="noopener noreferrer" target="_blank">Download report data (JSON)</a>
+            <div id="report-preview" class="aws-report-preview" hidden>
+              <h4>Technique report</h4>
+              <p>Automated coaching cues are preliminary and have not been verified by a rowing coach. Use them alongside your footage and a coach’s feedback.</p>
+              <iframe id="report-frame" title="StrokeSense private technique report" sandbox="allow-same-origin" scrolling="no" referrerpolicy="no-referrer" loading="lazy"></iframe>
+            </div>
             <section id="report-media" class="aws-report-media" aria-labelledby="report-media-heading" hidden>
               <div class="aws-report-media-title"><div><span class="studio-label">Frame review</span><h4 id="report-media-heading">Your rowers, frame by frame</h4></div><p id="rower-media-source">Choose a rower to browse its analyzed frames.</p></div>
               <div id="rower-media-tabs" class="aws-rower-tabs" role="group" aria-label="Choose a model-tracked rower"></div>
-              <div class="aws-media-rower-heading"><h5 id="rower-media-current">Selected rower</h5><span>Scroll to explore frames →</span></div>
+              <div class="aws-media-rower-heading"><h5 id="rower-media-current">Selected rower</h5><span>Scroll horizontally to explore frames</span></div>
               <div id="rower-media-scroll" class="aws-rower-frame-scroll" role="region" aria-label="Selected rower image gallery" tabindex="0"></div>
               <div class="aws-annotated-video-panel">
                 <h4>Annotated video playback</h4>
@@ -98,29 +110,25 @@
                 <div class="aws-history-actions"><button id="annotated-video-refresh" class="aws-button aws-button-outline" type="button" hidden>Refresh video access</button><a id="annotated-video-link" class="aws-button aws-button-outline" href="#" rel="noopener noreferrer" referrerpolicy="no-referrer" target="_blank" hidden>Open / download annotated video</a></div>
               </div>
             </section>
-            <div id="report-preview" class="aws-report-preview" hidden>
-              <h4>Technique report</h4>
-              <p>CPU-measured coaching cues are preliminary and have not been verified by a rowing coach.</p>
-              <iframe id="report-frame" title="StrokeSense private technique report" sandbox="allow-same-origin" scrolling="no" referrerpolicy="no-referrer" loading="lazy"></iframe>
-            </div>
+
           </div>
         </section>
         <section class="aws-history-panel" aria-labelledby="recent-analyses-heading">
           <div class="aws-history-heading">
             <div>
-              <span class="studio-label">04 · Your library</span>
+              <span class="studio-label">Your library</span>
               <h3 id="recent-analyses-heading">Previous analyses</h3>
               <p>Each submitted video is added to your private analysis library. Expand a completed session to revisit its coaching report, or open its annotated video.</p>
             </div>
-            <button id="recent-analyses-refresh" class="aws-button aws-button-outline" type="button">Refresh history</button>
+            <div class="aws-history-actions"><a id="recent-analyses-sign-in" class="aws-button aws-button-outline" href="#account-heading">Sign in to view history</a><button id="recent-analyses-refresh" class="aws-button aws-button-outline" type="button" hidden>Refresh history</button></div>
           </div>
           <p id="recent-analyses-notice" class="aws-feedback" role="status" aria-live="polite">Sign in to view previous analyses.</p>
           <div id="recent-analyses-list" class="aws-recent-list" hidden></div>
-          <a class="pill pill-navy" href="/library/">View full My Analyses library</a>
+          <a class="pill pill-navy" href="/library/">View all my analyses</a>
         </section>
       </div>
     </section>
   </main>
-  <footer class="site-footer"><div class="container"><div class="footer-inner"><div><a class="brand" href="/"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M2 10c5-6 10-6 15 0s10 6 16 0M2 18c5-6 10-6 15 0s10 6 16 0M2 26c5-6 10-6 15 0s10 6 16 0" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg><span>Stroke<span>Sense</span></span></a><p>AWS development preview for rowing video analysis.</p></div><nav class="footer-nav"><a href="/">Home</a><a href="/demos/">Analyzer</a><a href="/library/">My Analyses</a><a href="/feedback/">Feedback</a><a href="https://strokesense-review.vercel.app/">Current live site</a></nav></div><div class="footer-bottom"><span>© 2026 StrokeSense · Experimental coaching feedback</span><span>This preview is separate from production.</span></div></div></footer>
+  <footer class="site-footer"><div class="container"><div class="footer-inner"><div><a class="brand" href="/"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M2 10c5-6 10-6 15 0s10 6 16 0M2 18c5-6 10-6 15 0s10 6 16 0M2 26c5-6 10-6 15 0s10 6 16 0" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg><span>Stroke<span>Sense</span></span></a><p>Rowing video analysis and private coaching reports.</p></div><nav class="footer-nav"><a href="/">Home</a><a href="/demos/">Analyzer</a><a href="/library/">My Analyses</a><a href="/feedback/">Feedback</a><a href="/#privacy-and-limits">Help &amp; privacy</a></nav></div><div class="footer-bottom"><span>© 2026 StrokeSense · Experimental coaching feedback</span><span>Review automated feedback with a coach.</span></div></div></footer>
 </body>
 </html>

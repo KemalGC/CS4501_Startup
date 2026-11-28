@@ -9,7 +9,8 @@
   const ui = {
     list: $('recent-analyses-list'),
     notice: $('recent-analyses-notice'),
-    refresh: $('recent-analyses-refresh')
+    refresh: $('recent-analyses-refresh'),
+    signIn: $('recent-analyses-sign-in')
   };
   if (!ui.list || !ui.notice || !ui.refresh) return;
 
@@ -228,6 +229,8 @@
     submittedJobs.clear();
     ui.list.replaceChildren();
     ui.list.hidden = true;
+    ui.refresh.hidden = true;
+    if (ui.signIn) ui.signIn.hidden = false;
     notice('Sign in with Google to view your private analysis history.');
   }
 
@@ -235,7 +238,9 @@
     if (loading) { refreshQueued = true; return; }
     const auth = readAuth();
     if (!auth) { signedOut(); return; }
-    if (!apiBase) { notice('The private history service is not configured.', 'error'); return; }
+    ui.refresh.hidden = false;
+    if (ui.signIn) ui.signIn.hidden = true;
+    if (!apiBase) { notice('Your analysis history is temporarily unavailable. Please try again later.', 'error'); return; }
     loading = true;
     ui.refresh.disabled = true;
     notice('Loading your private analysis history…');

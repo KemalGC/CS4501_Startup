@@ -309,5 +309,5 @@ test('queued S3 cleanup is reported accurately and the item disappears', async (
   await page.settle();
   await page.settle();
   assert.equal(page.requests.length, 3);
-  assert.match(page.elements.get('library-notice').textContent, /finishing media cleanup/);
+  assert.match(page.elements.get('library-notice').textContent, /media files are being deleted/);
 });

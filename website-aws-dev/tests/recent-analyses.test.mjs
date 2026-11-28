@@ -42,7 +42,8 @@ function page({ signedIn = true, responses = [] } = {}) {
   const elements = new Map([
     ['recent-analyses-list', new FakeElement()],
     ['recent-analyses-notice', new FakeElement()],
-    ['recent-analyses-refresh', new FakeElement('button')]
+    ['recent-analyses-refresh', new FakeElement('button')],
+    ['recent-analyses-sign-in', new FakeElement('a')]
   ]);
   const requests = [];
   const globalWindow = { STROKESENSE_AWS_CONFIG: { apiBaseUrl: apiBase } };
@@ -90,6 +91,8 @@ test('signed-out user never fetches other people\'s analysis history', async () 
   await browser.settle();
   assert.equal(browser.requests.length, 0);
   assert.equal(browser.elements.get('recent-analyses-list').hidden, true);
+  assert.equal(browser.elements.get('recent-analyses-refresh').hidden, true);
+  assert.equal(browser.elements.get('recent-analyses-sign-in').hidden, false);
 });
 
 test('previous report expands into a validated owner-authorized sandboxed iframe', async () => {

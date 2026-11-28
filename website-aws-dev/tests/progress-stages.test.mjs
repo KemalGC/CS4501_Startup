@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 const client = readFileSync(new URL('../assets/aws-client.js', import.meta.url), 'utf8');
 const dashboard = readFileSync(new URL('../demos/index.html', import.meta.url), 'utf8');
 
-test('progress panel separates uploading, AWS processing, and report readiness', () => {
+test('progress panel separates uploading, video processing, and report readiness', () => {
   for (const id of ['analysis-stage-upload', 'analysis-stage-analysis', 'analysis-stage-report']) {
     assert.match(dashboard, new RegExp(`id="${id}"`));
   }
@@ -100,12 +100,12 @@ test('progress panel separates uploading, AWS processing, and report readiness',
   Object.defineProperty(video, 'name', { value: 'rowing.mp4' });
   element('video-upload').files = [video];
   handlers.get('video-upload:change')();
-  assert.match(element('upload-feedback').textContent, /Local file check passed/);
+  assert.match(element('upload-feedback').textContent, /Video selected\. Nothing has been uploaded yet/);
   return handlers.get('run-analysis:click')().then(() => {
     const uploaded = snapshots.filter(item => item.label === 'Uploading to private storage');
     assert.equal(uploaded.at(-1).percentage, '100%');
     assert.match(uploaded.at(-1).detail, /2 of 2 parts uploaded/);
-    for (const state of ['Queued for processing', 'Starting AWS worker', 'Processing video on AWS']) {
+    for (const state of ['Queued for processing', 'Preparing your analysis', 'Analyzing your video']) {
       const item = snapshots.find(snapshot => snapshot.label === state);
       assert.ok(item, `missing stage: ${state}`);
       assert.equal(item.percentage, 'Working…');

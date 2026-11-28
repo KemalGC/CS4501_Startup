@@ -113,7 +113,7 @@ test('only opted-in records render with analysis timing and no owner identifiers
   assert.equal(cards.length, 1);
   const nodes = walk(cards[0]);
   assert.equal(nodes.find(element => element.tagName === 'h3').textContent, '<img src=x onerror=alert(1)>.mp4');
-  assert.match(cards[0].textContent, /Analysis wall time3:00/);
+  assert.match(cards[0].textContent, /Analysis time3:00/);
   assert.match(cards[0].textContent, /Queue wait15 sec/);
   assert.equal(page.requests[0].options.headers.Authorization, 'Bearer privileged-test-access');
   assert.equal(new URL(page.requests[0].url).pathname, '/admin/jobs');

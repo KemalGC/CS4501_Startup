@@ -9,7 +9,7 @@ const pages = [
   ['feedback/index.html', 'Feedback']
 ];
 const expected = [
-  ['/', 'Home'], ['/#features', 'Features'],
+  ['/', 'Home'],
   ['/#how-it-works', 'How it works'], ['/demos/', 'Analyzer'],
   ['/library/', 'My Analyses'], ['/feedback/', 'Feedback']
 ];
@@ -33,7 +33,7 @@ test('top navigation, mobile navigation, and analyzer CTA remain identical acros
     assert.equal((mobile.match(/aria-current="page"/g) || []).length, 1);
     assert.match(desktop, new RegExp('<a href="[^"]+" aria-current="page">' + active + '<\\/a>'));
     assert.match(mobile, new RegExp('<a href="[^"]+" aria-current="page">' + active + '<\\/a>'));
-    assert.match(html, /<a class="pill pill-coral" href="\/demos\/#analysis-studio">Try analyzer/);
+    assert.match(html, /<a class="pill pill-coral" href="\/demos\/#analysis-studio">Analyze a video/);
     assert.doesNotMatch(desktop, /AWS analyzer|Live website/);
   }
 });

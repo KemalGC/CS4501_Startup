@@ -54,7 +54,7 @@ function browserWithOAuthResponse(query, { pending, tokenResponse } = {}) {
   };
 }
 
-test('Cognito callback error displays a bounded diagnostic and clears pending PKCE state', async () => {
+test('Google callback denial displays recovery guidance and a known reference without provider details', async () => {
   const description = encodeURIComponent('Invalid callback URL.\nPlease check Cognito settings.');
   const app = browserWithOAuthResponse(`?error=invalid_request&error_description=${description}`, {
     pending: { verifier: 'abc', state: 'xyz', createdAt: Date.now() }
@@ -62,12 +62,14 @@ test('Cognito callback error displays a bounded diagnostic and clears pending PK
   await app.settle();
   assert.equal(app.replacedUrls[0], 'https://strokesense-aws-dev.vercel.app/demos/');
   assert.equal(app.storage.has('strokesense-aws-dev-pkce'), false);
-  assert.match(app.elements.get('auth-feedback').textContent, /invalid_request: Invalid callback URL\. Please check Cognito settings/);
+  assert.match(app.elements.get('auth-feedback').textContent, /Try again, or report the problem through Feedback/);
+  assert.match(app.elements.get('auth-feedback').textContent, /Reference: invalid_request/);
+  assert.doesNotMatch(app.elements.get('auth-feedback').textContent, /Invalid callback|Cognito|settings/);
   assert.equal(app.elements.get('auth-feedback').dataset.tone, 'error');
   assert.equal(app.requests.length, 0);
 });
 
-test('token exchange failure exposes Cognito error code without exposing the authorization code', async () => {
+test('token exchange denial displays a known reference without authorization codes or provider descriptions', async () => {
   const app = browserWithOAuthResponse('?code=sensitive-code&state=known-state', {
     pending: { verifier: 'test-verifier', state: 'known-state', createdAt: Date.now() },
     tokenResponse: {
@@ -77,7 +79,9 @@ test('token exchange failure exposes Cognito error code without exposing the aut
   });
   await app.settle();
   const message = app.elements.get('auth-feedback').textContent;
-  assert.match(message, /invalid_grant: Code verifier did not match/);
+  assert.match(message, /expired or could not be verified/);
+  assert.match(message, /Reference: invalid_grant/);
+  assert.doesNotMatch(message, /Code verifier/);
   assert.doesNotMatch(message, /sensitive-code/);
   assert.equal(app.requests.length, 1);
   assert.equal(app.requests[0].url, 'https://example.auth.us-east-1.amazoncognito.com/oauth2/token');
@@ -107,4 +111,16 @@ test('private history deep link stores only a valid job ID and clears the URL qu
   await invalid.settle();
   assert.equal(invalid.storage.has('strokesense-aws-dev-active-job'), false);
   assert.equal(invalid.requests.length, 0);
+});
+
+
+test('untrusted OAuth details never become infrastructure instructions or raw error text', async () => {
+  const details = encodeURIComponent('AWS CPU S3 Cognito Fargate: configure secrets and callback');
+  const app = browserWithOAuthResponse('?error=unknown_code&error_description=' + details);
+  await app.settle();
+  const message = app.elements.get('auth-feedback').textContent;
+  assert.match(message, /Sign-in could not be completed/);
+  assert.doesNotMatch(message, /AWS|CPU|S3|Cognito|Fargate|secrets|callback|unknown_code/);
+  assert.equal(app.elements.get('auth-feedback').dataset.tone, 'error');
+  assert.equal(app.storage.has('strokesense-aws-dev-auth'), false);
 });

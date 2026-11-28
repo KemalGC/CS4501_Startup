@@ -4,7 +4,6 @@
 
   const config = window.STROKESENSE_AWS_CONFIG || {};
   const FREE_VIDEO_BYTES = 100_000_000;
-  const PAID_VIDEO_BYTES = 750_000_000;
   const AUTH_KEY = 'strokesense-aws-dev-auth';
   const PKCE_KEY = 'strokesense-aws-dev-pkce';
   const ACTIVE_JOB_KEY = 'strokesense-aws-dev-active-job';
@@ -14,7 +13,7 @@
     backendStatus: $('backend-status'), backendDetail: $('backend-detail'),
     login: $('google-login'), logout: $('google-logout'), account: $('account-status'),
     authFeedback: $('auth-feedback'),
-    tierFree: $('tier-free'), tierPaid: $('tier-paid'), fileLimit: $('file-limit'),
+    fileLimit: $('file-limit'),
     input: $('video-upload'), dropzone: $('dropzone'), fileReview: $('file-review'),
     adminConsent: $('allow-admin-review'),
     fileName: $('selected-file-name'), fileSize: $('selected-file-size'),
@@ -41,7 +40,6 @@
   const loginReady = Boolean(cognitoDomain && clientId);
   const backendReady = Boolean(loginReady && apiBase);
   const cpuAnalysisEnabled = config.cpuAnalysisEnabled === true;
-  const deepAnalysisEnabled = config.deepAnalysisEnabled === true;
   const redirectUri = window.location.origin + '/demos/';
   let file = null;
   let localVideoUrl = '';
@@ -77,8 +75,7 @@
       : '';
     return [safe(code), safe(description)].filter(Boolean).join(': ');
   }
-  function tier() { return ui.tierPaid.checked ? 'paid' : 'free'; }
-  function limit() { return tier() === 'paid' ? PAID_VIDEO_BYTES : FREE_VIDEO_BYTES; }
+  function limit() { return FREE_VIDEO_BYTES; }
   function formatMB(bytes) { return (bytes / 1_000_000).toFixed(1).replace(/\.0$/, '') + ' MB'; }
 
   function readAuth() {
@@ -140,10 +137,6 @@
 
   function render() {
     const auth = readAuth();
-    const selectedTier = tier();
-    document.querySelectorAll('.aws-tier-card').forEach(card => {
-      card.classList.toggle('is-selected', card.querySelector('input').checked);
-    });
     ui.fileLimit.textContent = 'Up to ' + formatMB(limit());
     ui.login.hidden = Boolean(auth);
     ui.login.disabled = !loginReady;
@@ -153,29 +146,26 @@
         'Google sign-in is waiting for the Cognito user pool and OAuth client.';
     if (!apiBase) {
       ui.backendStatus.textContent = 'AWS backend is not provisioned — interface preview only';
-      ui.backendDetail.textContent = 'Choose a tier and check local video limits. The preview cannot upload or analyze files until you explicitly approve AWS provisioning.';
+      ui.backendDetail.textContent = 'Google sign-in and private CPU uploads require a configured AWS API. No footage is sent while the backend is unavailable.';
     } else if (!loginReady) {
       ui.backendStatus.textContent = 'AWS API configured; Google login is not configured';
       ui.backendDetail.textContent = 'Configure the Cognito domain and public client ID before submitting private analysis jobs.';
     } else if (!cpuAnalysisEnabled) {
       ui.backendStatus.textContent = 'AWS connected — Free Analysis is not yet open';
-      ui.backendDetail.textContent = 'Google sign-in and the feedback form are available. Public CPU analysis will open after cost limits and AWS capacity are verified.';
+      ui.backendDetail.textContent = 'CPU analysis is temporarily unavailable. Your video remains on this device until processing is enabled.';
     } else {
       ui.backendStatus.textContent = 'AWS analysis available · limited public beta';
       ui.backendDetail.textContent = 'Up to 5 analysis submissions per day and 50 per month globally, subject to remaining capacity. Each private job runs independently.';
     }
     const tooLarge = file && file.size > limit();
-    const ready = backendReady && auth && file && !tooLarge && !busy &&
-      (selectedTier === 'free' ? cpuAnalysisEnabled : deepAnalysisEnabled);
+    const ready = Boolean(backendReady && auth && file && !tooLarge && !busy && cpuAnalysisEnabled);
     ui.input.disabled = busy;
     ui.clear.disabled = busy;
     ui.run.disabled = !ready;
-    ui.run.textContent = busy ? 'Analysis in progress…' : selectedTier === 'paid' ? 'Start Deep Analysis' : 'Start Free Analysis';
+    ui.run.textContent = busy ? 'Analysis in progress…' : 'Start Free CPU Analysis';
     if (tooLarge) {
       ui.helper.textContent = 'The selected video exceeds the ' + formatMB(limit()) + ' per-video limit.';
-    } else if (selectedTier === 'paid' && !deepAnalysisEnabled) {
-      ui.helper.textContent = 'Deep Analysis credit purchases and GPU processing remain disabled until billing and compute are approved.';
-    } else if (selectedTier === 'free' && !cpuAnalysisEnabled) {
+    } else if (!cpuAnalysisEnabled) {
       ui.helper.textContent = 'Free Analysis is temporarily closed. The AWS site is public, but processing must pass the cost and capacity checks first.';
     } else if (!backendReady) {
       ui.helper.textContent = 'Local video checks work now. AWS analysis unlocks after the backend and Cognito are provisioned.';
@@ -184,7 +174,7 @@
     } else if (busy) {
       ui.helper.textContent = 'Your upload or analysis is in progress. The stages below show what AWS has confirmed.';
     } else {
-      ui.helper.textContent = 'Ready to submit a private ' + selectedTier + ' analysis job.';
+      ui.helper.textContent = 'Ready to submit a private CPU analysis job to AWS Batch.';
     }
   }
 
@@ -213,7 +203,7 @@
       feedback('Select a nonempty MP4, MOV, or WebM file.', 'error');
       file = null;
     } else if (file.size > limit()) {
-      feedback('This video is larger than the ' + formatMB(limit()) + ' limit for this tier.', 'error');
+      feedback('This video is larger than the ' + formatMB(limit()) + ' per-video limit.', 'error');
     } else {
       feedback('Local file check passed. No video has been uploaded.', 'success');
     }
@@ -478,8 +468,7 @@
 
   async function startAnalysis() {
     if (busy || !backendReady || !readAuth() || !file || file.size > limit()) return;
-    if (tier() === 'free' && !cpuAnalysisEnabled) return;
-    if (tier() === 'paid' && !deepAnalysisEnabled) return;
+    if (!cpuAnalysisEnabled) return;
     busy = true;
     activeVideoId = null;
     let jobSubmitted = false;
@@ -494,7 +483,7 @@
       const upload = await api('/uploads/start', {
         method: 'POST', body: {
           filename: sourceFile.name, content_type: sourceFile.type || 'application/octet-stream',
-          size_bytes: sourceFile.size, tier: tier(),
+          size_bytes: sourceFile.size, tier: 'free',
           allow_admin_review: ui.adminConsent.checked === true
         }, signal: abortController.signal
       });
@@ -567,8 +556,6 @@
 
   ui.login.addEventListener('click', () => signIn());
   ui.logout.addEventListener('click', () => { clearAuth(); signInFeedback('Signed out of this preview.'); render(); });
-  ui.tierFree.addEventListener('change', render);
-  ui.tierPaid.addEventListener('change', render);
   ui.input.addEventListener('change', () => setFile(ui.input.files[0]));
   ui.clear.addEventListener('click', () => setFile(null));
   ui.dropzone.addEventListener('dragover', event => { event.preventDefault(); ui.dropzone.classList.add('is-dragover'); });

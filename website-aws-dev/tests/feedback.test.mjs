@@ -75,6 +75,17 @@ test('feedback page explains weekly eligibility and provides a sign-in return pa
   assert.match(oldStudy, /http-equiv="refresh" content="0; url=\/feedback\/"/);
 });
 
+test('feedback reuses the existing session instead of prompting a second sign-in', async () => {
+  assert.match(page, /id="feedback-sign-in"[^>]*hidden/);
+  assert.doesNotMatch(page, /comment is optional\. Sign in to send/);
+  assert.match(client, /signIn\.hidden = signedIn \|\| checking/);
+  const app = harness({ signedIn: true });
+  await app.ready();
+  assert.equal(app.signIn.hidden, true);
+  assert.equal(app.submit.disabled, false);
+  assert.equal(app.requests[0].options.headers.Authorization, 'Bearer verified-access-token');
+});
+
 test('accepted feedback starts the returned cooldown and disables repeat submission', async () => {
   const app = harness({ rating: '4', comment: '   Great interface   ' });
   await app.ready();

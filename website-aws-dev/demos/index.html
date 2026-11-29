@@ -22,6 +22,7 @@
   <script src="/assets/report-frame.js" defer></script>
   <script src="/assets/aws-client.js" defer></script>
   <script src="/assets/sample-video.js" defer></script>
+  <script src="/assets/public-sample-report.js" defer></script>
   <script src="/assets/recent-analyses.js" defer></script>
   <script src="/assets/report-media.js" type="module"></script>
 </head>
@@ -65,6 +66,8 @@
               <p class="sample-details">20 seconds · <span data-sample-size>7.8 MB</span> · MP4</p>
               <p class="sample-note">Take a practice run: analyze this 20-second clip to explore your report and annotated playback.</p>
               <div class="sample-actions"><button id="use-sample-video" class="aws-button aws-button-outline" type="button">Use this sample</button><button id="cancel-sample-video" class="aws-button aws-button-outline" type="button" hidden>Cancel sample download</button></div>
+              <div id="public-sample-ready" hidden><button id="public-sample-analyze" class="aws-button aws-button-primary" type="button">View analyzed sample · No sign-in</button><p class="sample-note">This opens a completed, verified report for this exact clip. It does not start new inference or use your account allowance.</p></div>
+              <section id="public-sample-results" class="aws-result" hidden aria-labelledby="public-sample-title"><h3 id="public-sample-title">Built-in video analysis</h3><p>Previously generated StrokeSense measurements. Automated coaching estimates are preliminary and not coach-validated.</p><h4>Annotated video</h4><video id="public-sample-annotated" controls playsinline preload="none" aria-label="Public sample annotated video"></video><h4>Technique report</h4><iframe id="public-sample-report-frame" title="Prepared sample technique report" sandbox="allow-same-origin" loading="lazy"></iframe></section>
               <p id="sample-video-status" class="sample-status" role="status" aria-live="polite" aria-atomic="true">Selecting it does not upload the video or start an analysis.</p>
               <p class="sample-note">Analyzing this clip requires Google sign-in and counts as one analysis toward your account’s daily and monthly limits.</p>
             </div>

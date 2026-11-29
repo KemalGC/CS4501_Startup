@@ -122,7 +122,7 @@ test('a paused submitted analysis can be checked without reuploading or submitti
     if (url.endsWith('/analysis/jobs/' + jobId)) {
       checks += 1;
       return checks === 1 ? response({ error: { code: 'internal_error', message: 'AWS CPU backend diagnostic' } }, 503)
-        : response({ status: 'succeeded' });
+        : response({ job_id: jobId, status: 'succeeded' });
     }
     if (url.endsWith('/reports/' + jobId)) return response({ download_url: 'https://media.example.test/report.json' });
     if (url.endsWith('/report.json')) return response({ schema_version: 'strokesense-free-report-v1', job_id: jobId, report_html: '<p>Report</p>' });
@@ -193,7 +193,7 @@ for (const failure of ['network', 'server', 'cancelled']) {
         }
         throw TypeError('Failed to fetch');
       }
-      if (url.endsWith('/analysis/jobs/' + jobId)) return response({ status: 'failed' });
+      if (url.endsWith('/analysis/jobs/' + jobId)) return response({ job_id: jobId, status: 'failed' });
       return response({});
     } });
     await app.settle();
@@ -242,7 +242,7 @@ test('the deployed free allowance denial explains the limit and stops before sub
 test('annotated media remains available when the optional report HTML cannot load', async () => {
   const artifacts = { job_id: jobId, video_url: 'https://media.example.test/annotated.mp4' };
   const app = page({ savedJob: jobId, request: async url => {
-    if (url.endsWith('/analysis/jobs/' + jobId)) return response({ status: 'succeeded' });
+    if (url.endsWith('/analysis/jobs/' + jobId)) return response({ job_id: jobId, status: 'succeeded' });
     if (url.endsWith('/reports/' + jobId)) return response({ download_url: 'https://media.example.test/report.json' });
     if (url.endsWith('/report.json')) throw TypeError('Report download temporarily unavailable');
     if (url.endsWith('/artifacts')) return response(artifacts);
@@ -259,7 +259,7 @@ test('annotated media remains available when the optional report HTML cannot loa
 
 test('an artifact outage preserves the report and the authorized job ID for video retry', async () => {
   const app = page({ savedJob: jobId, request: async url => {
-    if (url.endsWith('/analysis/jobs/' + jobId)) return response({ status: 'succeeded' });
+    if (url.endsWith('/analysis/jobs/' + jobId)) return response({ job_id: jobId, status: 'succeeded' });
     if (url.endsWith('/reports/' + jobId)) return response({ download_url: 'https://media.example.test/report.json' });
     if (url.endsWith('/report.json')) return response({ schema_version: 'strokesense-free-report-v1', job_id: jobId, report_html: '<p>Real report</p>' });
     if (url.endsWith('/artifacts')) return response({}, 503);
@@ -290,7 +290,7 @@ test('sample selection cannot overwrite a newer local choice or submit an analys
 
 test('expired authentication while loading media clears the private report and offers sign-in recovery', async () => {
   const app = page({ savedJob: jobId, request: async url => {
-    if (url.endsWith('/analysis/jobs/' + jobId)) return response({ status: 'succeeded' });
+    if (url.endsWith('/analysis/jobs/' + jobId)) return response({ job_id: jobId, status: 'succeeded' });
     if (url.endsWith('/reports/' + jobId)) return response({ download_url: 'https://media.example.test/report.json' });
     if (url.endsWith('/report.json')) return response({ schema_version: 'strokesense-free-report-v1', job_id: jobId, report_html: '<p>Private report</p>' });
     if (url.endsWith('/artifacts')) return response({ error: { code: 'unauthorized' } }, 401);

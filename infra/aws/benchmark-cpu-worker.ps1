@@ -116,13 +116,15 @@ if ($sample.Length -eq 7773815 -and (Get-FileHash -LiteralPath $sample.FullName 
     if ($null -eq $processing -or $processing.version -ne 1 -or
         $processing.source_sha256 -ne $preparedSampleHash -or
         $processing.report_scope_seconds -ne 20 -or
-        $processing.reused_prefix_detector_calls -ne 154 -or
-        $processing.fresh_detector_calls -ne 51 -or
-        $processing.observed_fresh_tail_sampled_frames -ne 50 -or
+        $processing.reuse_eligible_prefix_seconds -ne 16 -or
+        $processing.always_fresh_tail_seconds -ne 4 -or
+        $processing.reused_prefix_detector_calls -ne 164 -or
+        $processing.fresh_detector_calls -ne 41 -or
+        $processing.observed_fresh_tail_sampled_frames -ne 40 -or
         $processing.full_clip_measurements_recomputed -ne $true) {
-        throw 'The prepared-sample benchmark did not verify prefix reuse and a fresh final five seconds. Do not publish this image.'
+        throw 'The prepared-sample benchmark did not verify a 16-second prefix and a fresh final four seconds. Do not publish this image.'
     }
-    Write-Host 'Prepared sample prefix reuse and fresh final five seconds verified.'
+    Write-Host 'Prepared sample 16-second prefix reuse and fresh final four seconds verified.'
 }
 $usableStrokeCount = 0
 foreach ($rower in $metrics.rowers) {

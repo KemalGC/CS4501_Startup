@@ -1,6 +1,6 @@
-"""Verified pose reuse for the first 15 seconds of one public sample.
+"""Verified pose reuse for the first 16 seconds of one public sample.
 
-Only detector outputs are reused. The last five seconds still invoke the model,
+Only detector outputs are reused. The last four seconds still invoke the model,
 and tracking, stroke measurements, annotation and the report run over all twenty
 seconds together. Personal uploads cannot select a cache by a name or API field.
 """
@@ -19,7 +19,7 @@ import numpy as np
 SAMPLE_SHA256 = "05f0e673576a0ceb1f37eb83ca4a31ab9a0645f3535dc8432f0b56cb4a74186b"
 SAMPLE_BYTES = 7_773_815
 SAMPLE_SECONDS = 20
-PREFIX_SECONDS = 15
+PREFIX_SECONDS = 16
 SOURCE_FPS = 30
 SOURCE_FRAMES = 600
 WIDTH, HEIGHT = 1920, 1080

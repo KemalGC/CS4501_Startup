@@ -18,9 +18,9 @@ test('private job ID survives success and refresh, but is cleared on sign out or
   assert.match(client, /const ACTIVE_JOB_KEY = 'strokesense-aws-dev-active-job'/);
   assert.match(client, /sessionStorage\.setItem\(ACTIVE_JOB_KEY, jobId\)/);
   assert.match(client, /forgetActiveJob\(jobId\)/);
-  assert.match(client, /forgetActiveJob\(\);\s*clearReport\(\)/);
+  assert.match(client, /forgetActiveJob\(\);\s*clearCurrentJob\(\);\s*clearReport\(\)/);
   assert.match(client, /finishSignIn\(\)\.then\(async \(\) => \{/);
   assert.match(client, /return resumeAnalysis\(\)/);
-  assert.match(client, /waitForAnalysis\(jobId, abortController\.signal, \{ autoDownload: false \}\)/);
+  assert.match(client, /waitForAnalysis\(jobId, abortController\.signal, \{ autoDownload: false, submitUploaded \}\)/);
   assert.match(client, /90 \* 60 \* 1000/);
 });

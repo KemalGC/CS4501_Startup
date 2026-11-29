@@ -25,3 +25,14 @@ test('report preview requires matching schema/job, keeps its frame sandboxed', (
   assert.match(client, /ui\.download\.click\(\)/);
   assert.doesNotMatch(dashboard, /sandbox="[^"]*allow-scripts/);
 });
+
+test('the real annotated player and frame gallery precede the written technique report', () => {
+  const media = dashboard.indexOf('id="report-media"');
+  const player = dashboard.indexOf('id="annotated-video"');
+  const frames = dashboard.indexOf('id="rower-media-tabs"');
+  const report = dashboard.indexOf('id="report-preview"');
+  assert.ok(media > 0 && player > media && frames > player && report > frames);
+  assert.equal((dashboard.match(/id="annotated-video"/g) || []).length, 1,
+    'use the owner-authorized player rather than duplicating a stale video URL');
+  assert.ok(dashboard.indexOf('id="download-report"') < player, 'the report download stays available above both views');
+});

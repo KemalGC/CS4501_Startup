@@ -20,6 +20,8 @@
     chooseVideo: $('choose-video'), samplePreview: $('sample-preview'),
     sampleTab: $('preview-sample-video'), footageHeading: $('upload-heading'),
     accountRefresh: $('refresh-account'), allowance: $('account-allowance'),
+    submissions: $('account-submissions'), submissionMeter: $('submission-meter'),
+    submissionDetail: $('account-submissions-detail'), submissionReset: $('account-submissions-reset'),
     allowanceMeter: $('allowance-meter'), allowanceDetail: $('account-allowance-detail'),
     allowanceRenewal: $('account-allowance-renewal'), allowanceChecked: $('account-allowance-checked'),
     premiumPreview: $('premium-private-preview'), premiumToggle: $('premium-preview-toggle'),
@@ -33,6 +35,10 @@
     percentage: $('analysis-percentage'), status: $('analysis-status'),
     detail: $('analysis-detail'), result: $('analysis-result'), download: $('download-report'),
     reportPreview: $('report-preview'), reportFrame: $('report-frame'),
+    current: $('current-analysis'), currentHeading: $('current-analysis-heading'),
+    currentName: $('current-analysis-name'), currentMeta: $('current-analysis-meta'),
+    currentStatus: $('current-analysis-status'), currentDetail: $('current-analysis-detail'),
+    currentContinue: $('current-analysis-continue'), currentDiscard: $('current-analysis-discard'),
     stages: { upload: $('analysis-stage-upload'), analysis: $('analysis-stage-analysis'),
       report: $('analysis-stage-report') }
   };
@@ -72,6 +78,84 @@
   let accountCheckedAt = null;
   let legacyAccountEndpoint = false;
   let admissionFailure = null;
+  let currentJob = null;
+  let currentJobOwner = '';
+
+  function authIdentity(auth = readAuth()) {
+    return auth ? window.StrokeSenseSession?.identity(auth) || auth.accessToken || '' : '';
+  }
+  function requireCurrentOwner(owner, signal) {
+    if (!owner || owner !== authIdentity()) {
+      const error = Error('The account or status check changed. Sign in to check your analysis again.');
+      error.code = 'analysis_owner_changed';
+      throw error;
+    }
+    if (signal?.aborted) {
+      const error = Error('Status check stopped.');
+      error.code = 'analysis_check_cancelled';
+      throw error;
+    }
+  }
+  function clearCurrentJob() {
+    currentJob = null;
+    currentJobOwner = '';
+    if (ui.current) ui.current.hidden = true;
+    for (const field of [ui.currentName, ui.currentMeta, ui.currentStatus, ui.currentDetail]) {
+      if (field) field.textContent = '';
+    }
+  }
+  function setCurrentJob(jobId, metadata = {}, owner = authIdentity()) {
+    if (!owner || owner !== authIdentity() || !/^[a-f0-9]{32}$/.test(jobId || '')) return;
+    const previous = currentJob?.job_id === jobId && currentJobOwner === owner ? currentJob : {};
+    currentJobOwner = owner;
+    currentJob = { ...previous, job_id: jobId,
+      status: typeof metadata.status === 'string' ? metadata.status.toLowerCase() : previous.status || 'checking',
+      filename: typeof metadata.filename === 'string' && metadata.filename.trim()
+        ? metadata.filename.slice(0, 160) : previous.filename || '',
+      size_bytes: Number.isSafeInteger(metadata.size_bytes) && metadata.size_bytes > 0
+        ? metadata.size_bytes : previous.size_bytes || null };
+  }
+  function renderCurrentJob() {
+    const visible = Boolean(currentJob && currentJobOwner && currentJobOwner === authIdentity());
+    if (ui.current) ui.current.hidden = !visible;
+    if (!visible) return false;
+    const state = currentJob.status;
+    const liveUpload = state === 'uploading' && busy && activeVideoId === currentJob.job_id;
+    const states = {
+      checking: ['Your current video', 'Checking status', 'Reconnecting to your saved analysis. No video will be uploaded again.'],
+      uploading: liveUpload
+        ? ['Uploading your video', 'Uploading', 'Keep this tab open until your upload finishes.']
+        : ['Upload interrupted', 'Not yet analyzed', 'This upload did not finish. Discard the unfinished upload, then choose the video again. Your browser cannot restore a local file after a refresh.'],
+      uploaded: ['Video uploaded', 'Ready to analyze', 'Your video is already uploaded. Select Start uploaded analysis to continue without uploading it again.'],
+      submitting: ['Currently analyzing', 'Confirming submission', 'Your analysis submission is being confirmed. Do not upload this video again; its status will update here.'],
+      submitted: ['Currently analyzing', 'Submitted', 'Your uploaded video is waiting to enter the processing queue.'],
+      pending: ['Currently analyzing', 'Waiting to start', 'Your video is uploaded and its analysis is being scheduled.'],
+      runnable: ['Currently analyzing', 'Queued', 'Your video is waiting for an available analysis slot.'],
+      starting: ['Currently analyzing', 'Preparing analysis', 'Your video is uploaded and the analysis is starting.'],
+      running: ['Currently analyzing', 'Analyzing', 'You can refresh this page or return to My Analyses. This analysis continues without uploading again.'],
+      succeeded: ['Analysis complete', 'Complete', 'Your annotated playback and technique report appear below when available.'],
+      failed: ['Analysis stopped', 'Failed', 'Your reserved upload allowance will be returned automatically.'],
+      aborted: ['Upload cancelled', 'Cancelled', 'This upload was not submitted for analysis.']
+    };
+    const display = states[state] || states.checking;
+    if (ui.currentHeading) ui.currentHeading.textContent = display[0];
+    if (ui.currentStatus) ui.currentStatus.textContent = display[1];
+    if (ui.currentName) ui.currentName.textContent = currentJob.filename || 'Your rowing video';
+    if (ui.currentMeta) ui.currentMeta.textContent = currentJob.size_bytes ? formatMB(currentJob.size_bytes) : '';
+    if (ui.currentDetail) ui.currentDetail.textContent = display[2];
+    if (ui.currentContinue) {
+      ui.currentContinue.hidden = state !== 'uploaded';
+      ui.currentContinue.disabled = busy || !cpuAnalysisEnabled || Boolean(uploadedSubmissionBlock());
+      if (state === 'uploaded' && !busy && ui.currentDetail && uploadedSubmissionBlock()) {
+        ui.currentDetail.textContent += ' ' + uploadedSubmissionBlock();
+      }
+    }
+    if (ui.currentDiscard) {
+      ui.currentDiscard.hidden = !['uploading', 'uploaded'].includes(state) || liveUpload;
+      ui.currentDiscard.disabled = busy;
+    }
+    return true;
+  }
 
   function clearReport() {
     // Invalidate a sample download that started before a new selection,
@@ -295,6 +379,18 @@
     }
     return null;
   }
+  function uploadedSubmissionBlock() {
+    const token = readAuth()?.accessToken;
+    if (!token) return 'Sign in again to continue this uploaded video.';
+    if (accountLoading) return 'Checking your daily and monthly submission availability.';
+    const admission = admissionSnapshot();
+    // These bytes are already reserved. Validate the account response and
+    // submission caps without comparing the video against remaining bytes.
+    if (accountToken !== token || !allowanceSnapshot() || !admission) {
+      return 'Select Refresh to verify your daily and monthly limits before starting this uploaded video.';
+    }
+    return admission.allowed ? '' : submissionLimitMessage(admission);
+  }
   function formatRemaining(bytes) {
     // Do not round an available balance up beyond what the server permits.
     if (bytes > 0 && bytes < 100_000) return 'Less than 0.1 MB';
@@ -312,6 +408,38 @@
       ui.accountRefresh.hidden = !auth;
       ui.accountRefresh.disabled = accountLoading || !backendReady || busy;
       ui.accountRefresh.textContent = accountLoading ? 'Checking…' : 'Refresh';
+    }
+    const admission = admissionSnapshot();
+    const personal = accountAdmission(admission);
+    if (ui.submissionMeter) ui.submissionMeter.hidden = !personal || accountLoading;
+    if (ui.submissionDetail) ui.submissionDetail.textContent = '';
+    if (ui.submissionReset) ui.submissionReset.textContent = '';
+    if (ui.submissions) {
+      if (!auth) ui.submissions.textContent = 'Sign in to see your daily analysis count.';
+      else if (accountLoading) ui.submissions.textContent = 'Checking today’s analyses…';
+      else if (!personal) {
+        ui.submissions.textContent = 'Daily count unavailable';
+        if (ui.submissionDetail) ui.submissionDetail.textContent = admission
+          ? 'This account’s daily count is not available yet. Analysis availability is checked before submission.'
+          : 'Select Refresh to check your analysis availability.';
+      } else {
+        ui.submissions.textContent = admission.daily.remaining + ' of ' + admission.daily.limit + ' analyses left today';
+        if (ui.submissionMeter) {
+          ui.submissionMeter.max = admission.daily.limit;
+          ui.submissionMeter.value = admission.daily.remaining;
+          ui.submissionMeter.setAttribute?.('aria-valuetext', ui.submissions.textContent);
+        }
+        if (ui.submissionDetail) ui.submissionDetail.textContent = admission.daily.used + ' used today · ' +
+          admission.monthly.remaining + ' of ' + admission.monthly.limit + ' left this month.';
+        if (ui.submissionReset) {
+          const countdown = renewalCountdown(admission.daily.resets_at);
+          ui.submissionReset.textContent = countdown
+            ? 'Daily count resets ' + submissionReset(admission.daily.resets_at) + ' (' + countdown + ').'
+            : 'The daily reset time has arrived. Select Refresh to check your new count.';
+          if (admission.monthly.remaining === 0) ui.submissionReset.textContent +=
+            ' Monthly count resets ' + submissionReset(admission.monthly.resets_at) + '.';
+        }
+      }
     }
     if (!ui.allowance || !ui.allowanceMeter || !ui.allowanceDetail || !ui.allowanceRenewal) return;
     const balance = allowanceSnapshot();
@@ -338,12 +466,12 @@
       ui.allowanceMeter.value = balance.remaining_bytes;
       ui.allowanceMeter.setAttribute?.('aria-valuetext', ui.allowance.textContent);
       ui.allowanceDetail.textContent = formatMB(balance.used_bytes) + ' used · ' +
-        formatMB(balance.reserved_bytes) + ' reserved for uploads or analyses in progress. Reserved bytes are already excluded from what is left.';
+        formatMB(balance.reserved_bytes) + ' reserved for uploads or analyses in progress.';
       if (balance.policy_version === 'weekly-v1' && balance.period_end) {
         const countdown = renewalCountdown(balance.period_end);
         ui.allowanceRenewal.textContent = countdown
           ? 'Weekly upload allowance renews ' + submissionReset(balance.period_end) +
-            ' (' + countdown + '). This is separate from your daily and monthly submission counts.'
+            ' (' + countdown + ').'
           : 'Your weekly upload renewal time has arrived. Select Refresh to check the new balance; the amount above is from the last check.';
       } else {
         ui.allowanceRenewal.textContent = balance.policy_version === 'weekly-v1'
@@ -358,6 +486,7 @@
     const token = readAuth()?.accessToken;
     if ((privateContentToken && privateContentToken !== token) || (accountToken && accountToken !== token)) {
       clearReport();
+      clearCurrentJob();
       // Expiry may preserve a job ID for owner-authorized recovery after
       // sign-in. A different valid session must not inherit the prior job.
       if (token) {
@@ -448,6 +577,7 @@
     window.StrokeSenseSession?.clear();
     try { sessionStorage.removeItem(AUTH_KEY); } catch (_) {}
     forgetActiveJob();
+    clearCurrentJob();
     clearReport();
     selectedPublicSample = false;
     restorePublicSample = false;
@@ -476,6 +606,7 @@
     const nameIssue = renderAnalysisName();
     const block = analysisBlock();
     const admission = admissionSnapshot();
+    const hasCurrentJob = renderCurrentJob();
     ui.fileLimit.textContent = 'Up to ' + formatMB(limit());
     ui.login.hidden = Boolean(auth);
     ui.login.disabled = !loginReady || signInPending || busy;
@@ -497,28 +628,25 @@
         ? accountAdmission(admission) ? 'Your analysis limit reached' : 'Analysis temporarily paused'
         : 'Video analysis · limited beta';
       ui.backendDetail.textContent = admission && !admission.allowed
-        ? submissionLimitMessage(admission)
-        : accountAdmission(admission)
-          ? 'Your account: ' + admission.daily.remaining + ' of ' + admission.daily.limit + ' submissions left today · ' +
-            admission.monthly.remaining + ' of ' + admission.monthly.limit + ' left this month. Daily submission count resets ' +
-            submissionReset(admission.daily.resets_at) + '; monthly count resets ' + submissionReset(admission.monthly.resets_at) + '.'
-          : auth
-            ? 'Your upload allowance is shown below. Submission availability is checked before each analysis.'
-            : 'Sign in to see your own remaining upload allowance and analysis limits.';
+        ? accountAdmission(admission) ? 'Your account has reached a submission limit. See Daily analyses below for your reset date.'
+          : 'New analyses are temporarily limited. Existing analyses can still finish.'
+        : auth ? 'Your daily analyses and upload allowance are shown below.'
+          : 'Sign in to see your daily analyses and upload allowance.';
     }
     const tooLarge = file && file.size > limit();
     const ready = Boolean(backendReady && auth && file && !tooLarge && !nameIssue && !busy && !pausedJobId && cpuAnalysisEnabled && !block);
-    ui.input.disabled = busy;
-    ui.clear.disabled = busy;
+    ui.input.disabled = busy || Boolean(pausedJobId);
+    ui.clear.disabled = busy || Boolean(pausedJobId);
     if (ui.chooseVideo) ui.chooseVideo.disabled = busy || Boolean(pausedJobId);
     if (ui.sampleTab) {
       ui.sampleTab.disabled = busy || Boolean(pausedJobId);
-      ui.sampleTab.setAttribute?.('aria-pressed', String(!file || selectedPublicSample));
+      ui.sampleTab.setAttribute?.('aria-pressed', String(!hasCurrentJob && (!file || selectedPublicSample)));
     }
-    if (ui.samplePreview) ui.samplePreview.hidden = Boolean(file);
-    if (ui.footageHeading) ui.footageHeading.textContent = file && !selectedPublicSample ? 'Your rowing footage' : 'Prepared rowing clip';
-    ui.dropzone.setAttribute?.('aria-disabled', String(busy));
-    ui.dropzone.tabIndex = busy ? -1 : 0;
+    if (ui.samplePreview) ui.samplePreview.hidden = Boolean(file) || hasCurrentJob;
+    if (ui.footageHeading) ui.footageHeading.textContent = hasCurrentJob ? 'Your current video'
+      : file && !selectedPublicSample ? 'Your rowing footage' : 'Prepared rowing clip';
+    ui.dropzone.setAttribute?.('aria-disabled', String(busy || Boolean(pausedJobId)));
+    ui.dropzone.tabIndex = busy || pausedJobId ? -1 : 0;
     ui.run.disabled = !ready;
     ui.run.textContent = busy ? 'Analysis in progress…' : block?.label || 'Start analysis';
     if (ui.resume) {
@@ -529,7 +657,9 @@
       ui.helper.textContent = 'Keep this tab open while your video uploads. Once processing starts, you can return to My Analyses to check progress.';
     } else if (pausedJobId) {
       ui.helper.textContent = auth
-        ? 'Your analysis may still be running. Check its status below; you do not need to upload the video again.'
+        ? currentJob?.status === 'uploading' ? 'The previous upload did not finish. Discard it in Your current video before choosing the file again.'
+          : currentJob?.status === 'uploaded' ? 'Your video is uploaded. Select Start uploaded analysis in Your current video to continue.'
+          : 'Your analysis may still be running. Check its status below; you do not need to upload the video again.'
         : 'Sign in again to check your existing analysis. You do not need to upload the video again.';
     } else if (lastFileError) {
       ui.helper.textContent = lastFileError;
@@ -558,7 +688,9 @@
 
   function setFile(nextFile) {
     // Do not replace the file halfway through a multipart upload.
-    if (busy) return;
+    if (busy || pausedJobId) return;
+    forgetActiveJob();
+    clearCurrentJob();
     ui.video.pause?.();
     if (localVideoUrl) URL.revokeObjectURL(localVideoUrl);
     localVideoUrl = '';
@@ -850,23 +982,61 @@
     return parts.sort((a, b) => a.part_number - b.part_number);
   }
 
-  async function waitForAnalysis(jobId, signal, { autoDownload = true } = {}) {
+  async function waitForAnalysis(jobId, signal, { autoDownload = true, submitUploaded = false } = {}) {
     // A Fargate job can run for an hour; queueing and cold start add time.
     // Keep the most recent successful job ID as well, so the owner can reopen
     // the report after a refresh while it remains within its retention window.
     const deadline = Date.now() + 90 * 60 * 1000;
+    const owner = authIdentity();
     while (Date.now() < deadline) {
       if (signal.aborted) throw Error('Upload cancelled.');
       const job = await api('/analysis/jobs/' + encodeURIComponent(jobId), { signal });
+      requireCurrentOwner(owner, signal);
+      if (job.job_id !== jobId) throw Error('The status response did not match this analysis. Check its status again.');
       const state = String(job.status || '').toLowerCase();
+      setCurrentJob(jobId, { ...job, status: ['completed', 'finished'].includes(state) ? 'succeeded' : state }, owner);
+      render();
+      if (state === 'uploading' || state === 'uploaded') {
+        if (state === 'uploaded' && submitUploaded && cpuAnalysisEnabled) {
+          // Only the explicit continuation button can submit a fully uploaded
+          // video after refresh. Automatic restoration is always read-only.
+          submitUploaded = false;
+          setCurrentJob(jobId, { status: 'submitting' }, owner);
+          render();
+          progress('Submitting analysis', null, 'Starting the video already stored in your account. No upload is repeated.', 'analysis');
+          let submitted;
+          try {
+            submitted = await api('/analysis/jobs', { method: 'POST', body: { video_id: jobId }, signal });
+          } catch (error) {
+            // A continuation permission/cap rejection does not invalidate the
+            // owned upload that the immediately preceding GET confirmed.
+            error.analysisSubmission = true;
+            if (owner === authIdentity() && error?.status && error.status < 500 && error.code !== 'invalid_state') {
+              setCurrentJob(jobId, { status: 'uploaded' }, owner);
+            }
+            throw error;
+          }
+          requireCurrentOwner(owner, signal);
+          if (submitted.job_id !== jobId) throw Error('The submission response could not be verified. Check this analysis status before trying again.');
+          setCurrentJob(jobId, { status: 'submitted' }, owner);
+          window.StrokeSenseRecentAnalyses?.notifySubmitted(jobId, currentJob?.filename);
+          void refreshAccount();
+          continue;
+        }
+        pausedJobId = jobId;
+        stopProgress(state === 'uploading' ? 'Upload interrupted' : 'Video uploaded',
+          state === 'uploading' ? 'Discard the unfinished upload in Your current video, then choose the file again.'
+            : 'Select Start uploaded analysis in Your current video to continue without uploading again.', 'upload');
+        return;
+      }
       if (['completed', 'succeeded', 'finished'].includes(state)) {
         pausedJobId = '';
-        const reportAccessToken = readAuth()?.accessToken;
         const requireReportOwner = () => {
-          if (signal.aborted || !reportAccessToken || readAuth()?.accessToken !== reportAccessToken) {
+          if (signal.aborted || !owner || authIdentity() !== owner) {
             clearReport();
-            throw Error(signal.aborted ? 'Report loading stopped. Check analysis status to reopen it.'
-              : 'Your sign-in expired. Sign in again to reopen your private report.');
+            clearCurrentJob();
+            throw Error(!readAuth() ? 'Your sign-in expired. Sign in again to reopen your private report.'
+              : 'Report loading stopped. Check analysis status to reopen it.');
           }
         };
         progress('Preparing your report', null, 'Your analysis is complete. Opening your private report.', 'report');
@@ -877,7 +1047,7 @@
         }
         ui.download.href = report.download_url;
         ui.download.textContent = 'Download report data (JSON)';
-        privateContentToken = reportAccessToken;
+        privateContentToken = readAuth()?.accessToken || '';
         ui.result.hidden = false;
         // The report and media are independent: a failed optional HTML preview
         // must not prevent an owner from opening the annotated video.
@@ -928,7 +1098,7 @@
         window.StrokeSenseRecentAnalyses?.notifyCompleted(jobId);
         return;
       }
-      if (['failed', 'cancelled', 'error'].includes(state)) {
+      if (['failed', 'cancelled', 'error', 'aborted'].includes(state)) {
         forgetActiveJob(jobId);
         pausedJobId = '';
         throw Error('Analysis ' + state + '. Your reserved upload allowance will be returned automatically.');
@@ -936,6 +1106,7 @@
       // The status endpoint does not expose measured frame/processing progress.
       // Show the actual Batch lifecycle, with an indeterminate progress bar.
       const stages = {
+        submitting: ['Confirming submission', 'Your submission is being confirmed. Do not upload this video again.'],
         submitted: ['Analysis submitted', 'Your video is uploaded and waiting to enter the processing queue.'],
         pending: ['Waiting to start', 'Your video is uploaded. We are scheduling your analysis.'],
         runnable: ['Queued for processing', 'Your video is waiting for an available analysis slot. No action is needed.'],
@@ -964,6 +1135,7 @@
     if (analysisBlock()) { render(); return; }
     if (analysisNameError()) { render(); ui.analysisName?.focus?.(); return; }
     const token = readAuth().accessToken;
+    const owner = authIdentity();
     const analysisName = selectedAnalysisName();
     busy = true;
     render();
@@ -1000,7 +1172,13 @@
           allow_admin_review: ui.adminConsent.checked === true
         }, signal: abortController.signal
       });
+      requireCurrentOwner(owner);
       activeVideoId = upload.video_id;
+      rememberActiveJob(upload.video_id);
+      setCurrentJob(upload.video_id, { filename: upload.filename || analysisName,
+        size_bytes: sourceFile.size, status: 'uploading' }, owner);
+      requireCurrentOwner(owner, abortController.signal);
+      render();
       void refreshAccount();
       window.StrokeSenseRecentAnalyses?.notifySubmitted(upload.video_id, analysisName, 'uploading');
       const parts = await uploadMultipart(upload, abortController.signal, sourceFile);
@@ -1008,6 +1186,9 @@
       await api('/uploads/complete', {
         method: 'POST', body: { video_id: upload.video_id, parts }, signal: abortController.signal
       });
+      requireCurrentOwner(owner, abortController.signal);
+      setCurrentJob(upload.video_id, { status: 'submitting' }, owner);
+      render();
       feedback('Video uploaded privately. Starting your analysis…', 'success');
       progress('Submitting analysis', null, 'Your video is uploaded. Placing it in the analysis queue.', 'analysis');
       // Persist before the request: closing the tab or losing its response
@@ -1017,15 +1198,20 @@
       const job = await api('/analysis/jobs', {
         method: 'POST', body: { video_id: upload.video_id }, signal: abortController.signal
       });
+      requireCurrentOwner(owner, abortController.signal);
+      if (job.job_id !== upload.video_id) throw Error('The submission response could not be verified. Check this analysis status before trying again.');
       jobSubmitted = true;
       submissionAttempted = false;
       rememberActiveJob(job.job_id);
+      setCurrentJob(job.job_id, { status: 'submitted' }, owner);
       window.StrokeSenseRecentAnalyses?.notifySubmitted(job.job_id, analysisName);
       activeVideoId = null;
       ui.cancel.hidden = true;
+      void refreshAccount();
       feedback('Your video is uploaded and queued. You can return to My Analyses to check progress.', 'success');
       await waitForAnalysis(job.job_id, abortController.signal);
     } catch (error) {
+      if (owner !== authIdentity() || error?.code === 'analysis_owner_changed') return;
       if (['duplicate_analysis_name', 'invalid_filename'].includes(error?.code)) lastNameError = error.message;
       if (['free_quota_exhausted', 'account_analysis_limit_reached', 'analysis_limit_reached', 'analysis_limit_unavailable'].includes(error?.code)) {
         admissionFailure = { token, code: error.code, message: error.message + ' Select Refresh to check availability again.' };
@@ -1040,10 +1226,17 @@
       }
       // Once a job was submitted, only its server-side lifecycle can refund it.
       if (activeVideoId && !jobSubmitted) {
-        forgetActiveJob(activeVideoId);
-        try { await api('/uploads/abort', { method: 'POST', body: { video_id: activeVideoId } }); }
-        catch (_) { /* The backend also reclaims abandoned reservations. */ }
-        window.StrokeSenseRecentAnalyses?.notifyAborted(activeVideoId);
+        try {
+          await api('/uploads/abort', { method: 'POST', body: { video_id: activeVideoId } });
+          requireCurrentOwner(owner);
+          forgetActiveJob(activeVideoId);
+          clearCurrentJob();
+          window.StrokeSenseRecentAnalyses?.notifyAborted(activeVideoId);
+        } catch (_) {
+          // An interrupted abort is not proof the reservation was released.
+          // Keep the ID for an owner-scoped status check after refresh.
+          if (owner === authIdentity()) pausedJobId = readActiveJobId();
+        }
       }
       if (jobSubmitted && readActiveJobId()) pausedJobId = readActiveJobId();
       const cancelled = !jobSubmitted && abortController.signal.aborted;
@@ -1068,9 +1261,14 @@
     }
   }
 
-  async function resumeAnalysis() {
+  async function resumeAnalysis({ submitUploaded = false } = {}) {
+    if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
     const jobId = readActiveJobId();
     if (!jobId || !readAuth() || !backendReady || busy) return;
+    const owner = authIdentity();
+    if (submitUploaded && (currentJob?.job_id !== jobId || currentJob.status !== 'uploaded' || currentJobOwner !== owner)) return;
+    setCurrentJob(jobId, {}, owner);
+    pausedJobId = jobId;
     busy = true;
     abortController = new AbortController();
     ui.cancel.hidden = true;
@@ -1079,18 +1277,69 @@
     render();
     progress('Checking your analysis', null, 'Reconnecting to your saved analysis. Your video will not be uploaded again.', 'analysis');
     try {
-      await waitForAnalysis(jobId, abortController.signal, { autoDownload: false });
+      if (submitUploaded) {
+        await refreshAccount();
+        requireCurrentOwner(owner, abortController.signal);
+        const blocked = uploadedSubmissionBlock();
+        if (blocked) {
+          feedback(blocked, 'error');
+          return;
+        }
+      }
+      await waitForAnalysis(jobId, abortController.signal, { autoDownload: false, submitUploaded });
     } catch (error) {
+      // Expiry keeps only the opaque ID for a fresh owner-authorized sign-in.
+      // Explicit sign-out and account switches clear it and suppress old work.
+      const recoverSignIn = !authIdentity() && readActiveJobId() === jobId;
+      if ((owner !== authIdentity() || error?.code === 'analysis_owner_changed') && !recoverSignIn) return;
+      if (recoverSignIn) clearCurrentJob();
       // An expired/deleted/forbidden report cannot be recovered by polling.
-      if ([403, 404, 410].includes(error?.status)) {
+      if ([403, 404, 410].includes(error?.status) && !error?.analysisSubmission) {
         forgetActiveJob(jobId);
         pausedJobId = '';
+        clearCurrentJob();
       } else {
         pausedJobId = readActiveJobId();
       }
       feedback(error?.message || 'Could not check your analysis. Check your connection and try again.', 'error');
       stopProgress(pausedJobId ? 'Status check paused' : 'Analysis unavailable',
         pausedJobId ? 'Select Check analysis status to reconnect without uploading again.' : 'Open My Analyses to find your other videos.', 'analysis');
+    } finally {
+      busy = false;
+      abortController = null;
+      render();
+      void refreshAccount();
+    }
+  }
+
+  async function discardCurrentUpload() {
+    if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
+    if (busy || !currentJob || !['uploading', 'uploaded'].includes(currentJob.status)) return;
+    const owner = authIdentity();
+    if (!owner || currentJobOwner !== owner) return;
+    const jobId = currentJob.job_id;
+    busy = true;
+    abortController = new AbortController();
+    render();
+    try {
+      // The server permits this only while the owned upload is unsubmitted;
+      // a concurrent submission cannot be cancelled through this route.
+      await api('/uploads/abort', { method: 'POST', body: { video_id: jobId }, signal: abortController.signal });
+      requireCurrentOwner(owner, abortController.signal);
+      forgetActiveJob(jobId);
+      pausedJobId = '';
+      clearCurrentJob();
+      ui.progress.hidden = true;
+      window.StrokeSenseRecentAnalyses?.notifyAborted(jobId);
+      feedback('Unfinished upload discarded. Choose your video again when you are ready.', 'success');
+    } catch (error) {
+      if (owner !== authIdentity() || error?.code === 'analysis_owner_changed') return;
+      if ([404, 410].includes(error?.status)) {
+        forgetActiveJob(jobId);
+        pausedJobId = '';
+        clearCurrentJob();
+      }
+      feedback(error?.message || 'Could not discard this upload. Check its status before trying again.', 'error');
     } finally {
       busy = false;
       abortController = null;
@@ -1133,7 +1382,7 @@
   ui.dropzone.addEventListener('keydown', event => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      if (!busy) ui.input.click();
+      if (!busy && !pausedJobId) ui.input.click();
     }
   });
   ui.dropzone.addEventListener('dragover', event => { event.preventDefault(); ui.dropzone.classList.add('is-dragover'); });
@@ -1141,7 +1390,7 @@
   ui.dropzone.addEventListener('drop', event => {
     event.preventDefault();
     ui.dropzone.classList.remove('is-dragover');
-    if (busy) return;
+    if (busy || pausedJobId) return;
     if (event.dataTransfer.files.length > 1) {
       feedback('Choose one video at a time. No files were added.', 'error');
       return;
@@ -1150,7 +1399,9 @@
   });
   ui.cancel.addEventListener('click', () => abortController?.abort());
   ui.run.addEventListener('click', startAnalysis);
-  ui.resume?.addEventListener('click', resumeAnalysis);
+  ui.resume?.addEventListener('click', () => resumeAnalysis());
+  ui.currentContinue?.addEventListener('click', () => resumeAnalysis({ submitUploaded: true }));
+  ui.currentDiscard?.addEventListener('click', discardCurrentUpload);
   ui.video.addEventListener('error', () => {
     if (file && !busy) feedback('This browser cannot preview the video. You can still analyze it, or choose an MP4 with H.264 video for a browser preview.');
   });
@@ -1164,6 +1415,7 @@
     if (event?.persisted) {
       if (!readAuth()) {
         clearReport();
+        clearCurrentJob();
         window.StrokeSenseRecentAnalyses?.signedOut();
       }
       void refreshAccount();
@@ -1171,11 +1423,12 @@
   });
   acceptLinkedJob();
   const returnAfterLogin = acceptLibraryLoginRequest();
+  if (readAuth() && readActiveJobId()) setCurrentJob(readActiveJobId());
   render();
-  let observedIdentity = window.StrokeSenseSession?.identity(readAuth()) || '';
+  let observedIdentity = authIdentity();
   window.addEventListener?.('strokesense:auth-changed', event => {
     const auth = readAuth();
-    const identity = window.StrokeSenseSession?.identity(auth) || '';
+    const identity = authIdentity(auth);
     if (auth && identity === observedIdentity) {
       // Refreshing tokens does not change the owner of the current report,
       // allowance, or in-progress analysis.
@@ -1188,6 +1441,7 @@
     if (observedIdentity || !auth) {
       abortController?.abort();
       clearReport();
+      clearCurrentJob();
       accountRequest += 1;
       accountSnapshot = null;
       accountToken = '';

@@ -22,8 +22,8 @@ jobs:
       - name: Verify Python backend and quota logic
         working-directory: strokesense
         run: python3 -m unittest discover -s aws_app -p 'test_*.py' -q
-      - name: Verify ordered weekly rollout without AWS calls
-        run: python3 -m unittest discover -s infra/aws -p 'test_deploy_weekly_allowance.py' -q
+      - name: Verify deployment helpers without AWS calls
+        run: python3 -m unittest discover -s infra/aws -p 'test_deploy_*.py' -q
 
   frontend-tests:
     runs-on: ubuntu-latest

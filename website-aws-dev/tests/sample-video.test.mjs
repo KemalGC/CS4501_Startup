@@ -6,9 +6,9 @@ import { test } from 'node:test';
 const source = readFileSync(new URL('../assets/sample-video.js', import.meta.url), 'utf8');
 const page = readFileSync(new URL('../demos/index.html', import.meta.url), 'utf8');
 const config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
-const SAMPLE_BYTES = 13_447_997;
-const SAMPLE_HASH = '4ef24792190ca9f6cfed0887b5a0ae5dd1787ababd857a66d3f26d42167299d3';
-const SAMPLE_PATH = '/sample-media/prepared-rowing.mp4';
+const SAMPLE_BYTES = 7_773_815;
+const SAMPLE_HASH = '05f0e673576a0ceb1f37eb83ca4a31ab9a0645f3535dc8432f0b56cb4a74186b';
+const SAMPLE_PATH = '/sample-media/rowing-20s.mp4';
 
 class Element {
   constructor() {
@@ -109,14 +109,14 @@ function harness({ fetchResult, hash = SAMPLE_HASH, busy = false } = {}) {
 test('one public sample previews without preloading and discloses normal analysis allowance', () => {
   assert.equal((page.match(/id="use-sample-video"/g) || []).length, 1);
   assert.match(page, /id="sample-video-player"[^>]*controls[^>]*playsinline[^>]*preload="none"/);
-  assert.match(page, /requires Google sign-in and uses 13\.4 MB of your 300 MB free allowance/);
+  assert.match(page, /requires Google sign-in and uses about <span data-sample-size>7\.8 MB<\/span> of your 300 MB free allowance/);
+  assert.match(page, /20 seconds/);
+  assert.match(page, /poster="\/sample-media\/rowing-20s-poster\.jpg"/);
   assert.match(page, /Selecting it does not upload the video or start an analysis/);
   assert.ok(page.indexOf('/assets/sample-video.js') > page.indexOf('/assets/aws-client.js'));
-  const rewrite = config.rewrites.find(item => item.source === SAMPLE_PATH);
-  assert.deepEqual(rewrite, {
-    source: SAMPLE_PATH, destination: 'https://strokesense-real-analysis-demo.onrender.com/demo/video'
-  });
-  assert.equal(config.rewrites.some(item => item.source.includes(':') || item.source.includes('*')), false);
+  assert.equal((config.rewrites || []).some(item => item.source.startsWith('/sample-media/')), false,
+    'the sample is a local static asset, never a proxy to another analysis service');
+  assert.equal(readFileSync(new URL('../sample-media/rowing-20s.mp4', import.meta.url)).length, SAMPLE_BYTES);
 });
 
 test('sample selection downloads only on request, verifies bytes, and never submits an analysis', async () => {
@@ -131,10 +131,10 @@ test('sample selection downloads only on request, verifies bytes, and never subm
   assert.equal(ui.requests[0].options.redirect, 'error');
   assert.deepEqual(ui.digestCalls, [{ algorithm: 'SHA-256', length: SAMPLE_BYTES }]);
   assert.equal(ui.selected.length, 1);
-  assert.equal(ui.selected[0].name, 'strokesense-crew-sample.mp4');
+  assert.equal(ui.selected[0].name, 'strokesense-rowing-20s.mp4');
   assert.equal(ui.selected[0].size, SAMPLE_BYTES);
   assert.equal(ui.selected[0].type, 'video/mp4');
-  assert.match(ui.status(), /Sample selected/);
+  assert.match(ui.status(), /sample selected/);
   assert.equal(ui.elements.get('use-sample-video').disabled, false);
   assert.equal(ui.elements.get('sample-video-player').paused, true);
 });

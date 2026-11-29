@@ -1,0 +1,422 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { webcrypto } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
+import { test } from 'node:test';
+
+const client = readFileSync(new URL('../assets/aws-client.js', import.meta.url), 'utf8');
+const sampleClient = readFileSync(new URL('../assets/sample-video.js', import.meta.url), 'utf8');
+const sampleBytes = readFileSync(new URL('../sample-media/rowing-20s.mp4', import.meta.url));
+const samplePath = '/sample-media/rowing-20s.mp4';
+const sampleName = 'strokesense-rowing-20s.mp4';
+const apiBase = 'https://analysis.example.test';
+const authKey = 'strokesense-aws-dev-auth';
+const pkceKey = 'strokesense-aws-dev-pkce';
+const activeJobKey = 'strokesense-aws-dev-active-job';
+const jobId = 'e'.repeat(32);
+const partSize = 5 * 1024 * 1024;
+const periodStart = Math.floor(Date.now() / 1000);
+const reportHtml = '<html><body>Report generated for this uploaded sample and job.</body></html>';
+const json = (body = {}, status = 200) => new Response(JSON.stringify(body), {
+  status, headers: { 'Content-Type': 'application/json' }
+});
+const auth = () => JSON.stringify({ accessToken: 'test-access-token', expiresAt: Date.now() + 600_000 });
+const initialAllowance = () => ({ policy_version: 'weekly-v1', limit_bytes: 300_000_000,
+  remaining_bytes: 300_000_000, reserved_bytes: 0, used_bytes: 0,
+  period_seconds: 604800, period_start: null, period_end: null });
+const deferred = () => {
+  let resolve;
+  let reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+};
+
+async function eventually(check, message = 'Expected browser state did not arrive') {
+  const end = Date.now() + 3_000;
+  while (Date.now() < end) {
+    if (check()) return;
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.ok(check(), message);
+}
+
+function page({ signedIn = true, storage = new Map(), search = '', preview = false,
+  allowance = initialAllowance(), intercept = () => undefined, states = ['runnable', 'running', 'succeeded'] } = {}) {
+  if (signedIn && !storage.has(authKey)) storage.set(authKey, auth());
+  const elements = new Map();
+  const requests = [];
+  const navigation = [];
+  const historyEvents = [];
+  const mediaRenders = [];
+  const balanceLabels = [];
+  const timers = new Map();
+  const events = new Map();
+  let timerId = 0;
+  let poll = 0;
+  let balance = structuredClone(allowance);
+  let capability = preview;
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      id, listeners: new Map(), hidden: false, disabled: false, checked: false,
+      value: '', dataset: {}, attributes: new Map(), clicks: 0, focused: false,
+      _textContent: '',
+      get textContent() { return this._textContent; },
+      set textContent(value) {
+        this._textContent = String(value);
+        if (id === 'account-allowance') balanceLabels.push(this._textContent);
+      },
+      classList: { toggle() {}, add() {}, remove() {} },
+      setAttribute(name, value) { this.attributes.set(name, String(value)); },
+      removeAttribute(name) { this.attributes.delete(name); },
+      addEventListener(name, callback) { this.listeners.set(name, callback); },
+      click() { this.clicks += 1; return this.listeners.get('click')?.(); },
+      pause() {}, load() {}, scrollIntoView() {}, focus() { this.focused = true; }
+    });
+    return elements.get(id);
+  };
+  class LocalURL extends URL {}
+  LocalURL.createObjectURL = () => 'blob:local-test';
+  LocalURL.revokeObjectURL = () => {};
+  const window = {
+    STROKESENSE_AWS_CONFIG: { apiBaseUrl: apiBase, cognitoDomain: 'https://login.example.test',
+      cognitoClientId: 'public-client', cpuAnalysisEnabled: true },
+    location: { origin: 'https://strokesense.example.test', search, hash: '',
+      assign: value => navigation.push(value), replace: value => navigation.push(value) },
+    crypto: webcrypto, addEventListener(name, callback) { events.set(name, callback); },
+    StrokeSenseAllowance: { isWeekly: true },
+    StrokeSenseMediaViewer: { clear() {}, render: (...args) => mediaRenders.push(args) },
+    StrokeSenseRecentAnalyses: {
+      refresh() {}, signedOut() {},
+      notifySubmitted: (...args) => historyEvents.push(['submitted', ...args]),
+      notifyCompleted: (...args) => historyEvents.push(['completed', ...args]),
+      notifyAborted: (...args) => historyEvents.push(['aborted', ...args])
+    }
+  };
+  const defaultRequest = async (url, options) => {
+    if (url === samplePath) return new Response(sampleBytes, {
+      headers: { 'Content-Type': 'video/mp4', 'Content-Length': String(sampleBytes.length) }
+    });
+    if (url === apiBase + '/account') return json({ capabilities: { premium_cpu_preview: capability }, allowance: balance });
+    if (url.endsWith('/oauth2/token')) return json({ access_token: 'test-access-token', expires_in: 3600 });
+    if (url === apiBase + '/uploads/start') {
+      const body = JSON.parse(options.body);
+      balance = { ...balance, remaining_bytes: balance.limit_bytes - body.size_bytes,
+        reserved_bytes: body.size_bytes, used_bytes: 0, period_start: periodStart, period_end: periodStart + 604800 };
+      return json({ video_id: jobId, part_size_bytes: partSize, part_count: Math.ceil(body.size_bytes / partSize) });
+    }
+    if (url === apiBase + '/uploads/part') {
+      return json({ url: 'https://private-media.example.test/part/' + JSON.parse(options.body).part_number });
+    }
+    if (url.startsWith('https://private-media.example.test/part/')) {
+      return new Response('', { headers: { ETag: '"etag-' + url.split('/').at(-1) + '"' } });
+    }
+    if (url === apiBase + '/uploads/complete') return json({});
+    if (url === apiBase + '/uploads/abort') {
+      balance = { ...balance, remaining_bytes: balance.limit_bytes, reserved_bytes: 0, used_bytes: 0 };
+      return json({});
+    }
+    if (url === apiBase + '/analysis/jobs' && options.method === 'POST') return json({ job_id: jobId });
+    if (url === apiBase + '/analysis/jobs/' + jobId) {
+      const status = states[poll++] || 'succeeded';
+      if (status === 'succeeded') balance = { ...balance, used_bytes: balance.reserved_bytes, reserved_bytes: 0 };
+      return json({ job_id: jobId, status, tier: 'free' });
+    }
+    if (url === apiBase + '/reports/' + jobId) return json({ download_url: 'https://private-media.example.test/report.json' });
+    if (url === 'https://private-media.example.test/report.json') return json({
+      schema_version: 'strokesense-free-report-v1', tier: 'free', job_id: jobId, report_html: reportHtml
+    });
+    if (url === apiBase + '/reports/' + jobId + '/artifacts') return json({
+      job_id: jobId, annotated_video: { available: true, url: 'https://private-media.example.test/annotated.mp4' }
+    });
+    throw Error('Unexpected mock request: ' + url);
+  };
+  const context = {
+    window, document: { getElementById: element },
+    sessionStorage: { getItem: key => storage.get(key) || null,
+      setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
+    history: { replaceState(_state, _title, url) { window.location.search = new URL(url).search; } },
+    fetch: async (url, options = {}) => {
+      requests.push({ url, options });
+      const replacement = intercept(url, options);
+      return replacement === undefined ? defaultRequest(url, options) : replacement;
+    },
+    crypto: webcrypto, URL: LocalURL, URLSearchParams, File, Blob, Uint8Array, AbortController,
+    TextEncoder, atob, btoa, Date, Promise,
+    setTimeout(callback, delay) {
+      const id = ++timerId;
+      if (delay === 5000) queueMicrotask(callback);
+      else timers.set(id, callback);
+      return id;
+    },
+    clearTimeout: id => timers.delete(id)
+  };
+  runInNewContext(client, context);
+  runInNewContext(sampleClient, context);
+  return {
+    element, storage, requests, navigation, historyEvents, mediaRenders, balanceLabels, window, events,
+    click: id => element(id).click(),
+    async sample() {
+      element('use-sample-video').click();
+      await eventually(() => element('selected-file-name').textContent === sampleName, 'Verified sample was not selected');
+    },
+    choose(file) { element('video-upload').files = [file]; element('video-upload').listeners.get('change')(); },
+    capability(value) { capability = value; },
+    balance(value) { balance = structuredClone(value); },
+    async ready() { await eventually(() => requests.some(item => item.url === apiBase + '/account') &&
+      !element('refresh-account').disabled, 'Account read did not settle'); },
+    posts: () => requests.filter(({ options }) => options.method === 'POST' && !(options.body instanceof URLSearchParams))
+  };
+}
+
+test('the verified 20-second sample goes through real multipart upload, submission, polling, and owner report rendering', async () => {
+  const app = page();
+  await app.ready();
+  assert.equal(app.requests.filter(item => item.url === samplePath).length, 0, 'initial preview must not download the clip');
+  assert.equal(app.element('premium-private-preview').hidden, true);
+  assert.equal(app.element('account-allowance').textContent, '300 MB left of 300 MB');
+  await app.sample();
+  assert.equal(app.element('local-preview').hidden, false);
+  assert.equal(app.element('sample-preview').hidden, true);
+  assert.equal(app.posts().length, 0, 'sample selection must not reserve allowance or start a job');
+  assert.equal(app.element('run-analysis').disabled, false);
+  assert.equal(app.element('run-analysis').focused, true);
+  await app.click('run-analysis');
+  await app.ready();
+  const start = app.requests.find(item => item.url === apiBase + '/uploads/start');
+  assert.deepEqual(JSON.parse(start.options.body), { filename: sampleName, content_type: 'video/mp4',
+    size_bytes: 7_773_815, tier: 'free', allow_admin_review: false });
+  const parts = app.requests.filter(item => item.options.method === 'PUT');
+  assert.equal(parts.length, 2);
+  assert.deepEqual(parts.map(item => item.options.body.size).sort((a, b) => b - a), [partSize, sampleBytes.length - partSize]);
+  const uploaded = Buffer.concat(await Promise.all(parts.map(async item => Buffer.from(await item.options.body.arrayBuffer()))));
+  assert.deepEqual(uploaded, sampleBytes, 'the uploaded bytes must be the verified local sample');
+  const complete = app.requests.find(item => item.url === apiBase + '/uploads/complete');
+  assert.deepEqual(JSON.parse(complete.options.body), { video_id: jobId,
+    parts: [{ part_number: 1, etag: '"etag-1"' }, { part_number: 2, etag: '"etag-2"' }] });
+  const submit = app.requests.find(item => item.url === apiBase + '/analysis/jobs');
+  assert.deepEqual(JSON.parse(submit.options.body), { video_id: jobId });
+  for (const request of app.requests.filter(item => item.url.startsWith(apiBase))) {
+    assert.equal(request.options.headers.Authorization, 'Bearer test-access-token');
+  }
+  assert.equal(app.requests.filter(item => item.url === apiBase + '/analysis/jobs/' + jobId).length, 3);
+  assert.equal(app.element('report-frame').srcdoc, reportHtml);
+  assert.equal(app.element('analysis-result').hidden, false);
+  assert.equal(app.element('analysis-status').textContent, 'Report ready');
+  assert.equal(app.element('download-report').download, 'strokesense-report-' + jobId + '.html');
+  assert.equal(app.mediaRenders[0][0].job_id, jobId);
+  assert.equal(app.mediaRenders[0][1].annotated_video.available, true);
+  assert.ok(app.historyEvents.some(event => event[0] === 'completed' && event[1] === jobId));
+  assert.equal(app.requests.filter(item => item.url === apiBase + '/account').length, 3, 'balance reads happen at auth/reservation/final outcome, not on every poll');
+  assert.equal(app.element('allowance-meter').value, 300_000_000 - sampleBytes.length);
+  assert.match(app.element('account-allowance-detail').textContent, /7\.8 MB used · 0 MB reserved/);
+});
+
+test('Google sign-in restores only the fixed public sample and still requires a separate Start analysis click', async () => {
+  const first = page({ signedIn: false });
+  await first.sample();
+  assert.equal(first.element('run-analysis').disabled, true);
+  assert.equal(first.element('google-login').focused, true);
+  await first.click('run-analysis');
+  assert.equal(first.posts().length, 0);
+  await first.click('google-login');
+  const pending = JSON.parse(first.storage.get(pkceKey));
+  assert.equal(pending.publicSample, 'rowing-20s-v1');
+  assert.deepEqual(Object.keys(pending).sort(), ['createdAt', 'publicSample', 'returnTo', 'state', 'verifier']);
+  assert.equal(first.navigation.length, 1);
+  const callback = page({ signedIn: false, storage: first.storage,
+    search: '?code=test-code&state=' + encodeURIComponent(pending.state) });
+  await eventually(() => callback.element('selected-file-name').textContent === sampleName);
+  assert.equal(callback.requests.filter(item => item.url === samplePath).length, 1);
+  assert.equal(callback.element('run-analysis').disabled, false);
+  assert.equal(callback.posts().length, 0, 'an OAuth return must never start analysis automatically');
+  assert.equal(callback.storage.has(pkceKey), false);
+});
+
+test('a forged OAuth state, unknown sample ID, or newer local file cannot trigger sample restoration', async () => {
+  for (const [state, publicSample] of [['wrong-state', 'rowing-20s-v1'], ['good-state', 'https://untrusted.test/private.mp4']]) {
+    const storage = new Map([[pkceKey, JSON.stringify({ verifier: 'test', state: 'good-state', createdAt: Date.now(), publicSample })]]);
+    const app = page({ signedIn: false, storage, search: '?code=test&state=' + state });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(app.requests.filter(item => item.url === samplePath).length, 0);
+    assert.equal(app.posts().length, 0);
+  }
+  const exchange = deferred();
+  const storage = new Map([[pkceKey, JSON.stringify({ verifier: 'test', state: 'valid', createdAt: Date.now(), publicSample: 'rowing-20s-v1' })]]);
+  const app = page({ signedIn: false, storage, search: '?code=test&state=valid',
+    intercept: url => url.endsWith('/oauth2/token') ? exchange.promise : undefined });
+  app.choose(new File(['private recording'], 'my-new-video.mp4', { type: 'video/mp4' }));
+  exchange.resolve(json({ access_token: 'test-access-token', expires_in: 3600 }));
+  await app.ready();
+  assert.equal(app.element('selected-file-name').textContent, 'my-new-video.mp4');
+  assert.equal(app.requests.filter(item => item.url === samplePath).length, 0);
+});
+
+test('a saved analysis takes precedence over restoring a sample after sign-in', async () => {
+  const storage = new Map([
+    [activeJobKey, jobId],
+    [pkceKey, JSON.stringify({ verifier: 'test', state: 'valid', createdAt: Date.now(), publicSample: 'rowing-20s-v1' })]
+  ]);
+  const app = page({ signedIn: false, storage, search: '?code=test&state=valid', states: ['succeeded'] });
+  await eventually(() => app.element('analysis-status').textContent === 'Report ready');
+  assert.equal(app.requests.filter(item => item.url === samplePath).length, 0);
+  assert.equal(app.posts().length, 0);
+  assert.equal(app.element('report-frame').srcdoc, reportHtml);
+});
+
+test('the sample receives the normal server quota denial before upload or job submission', async () => {
+  const app = page({ intercept: url => url === apiBase + '/uploads/start'
+    ? json({ error: { code: 'free_quota_exhausted' } }, 403) : undefined });
+  await app.ready();
+  await app.sample();
+  await app.click('run-analysis');
+  assert.equal(app.posts().length, 1);
+  assert.equal(app.requests.some(item => item.options.method === 'PUT'), false);
+  assert.match(app.element('upload-feedback').textContent, /remaining 300 MB weekly allowance/);
+});
+
+test('only a current server capability exposes the private preview, which still spends Free allowance', async () => {
+  const app = page({ preview: true });
+  await app.ready();
+  assert.equal(app.element('premium-private-preview').hidden, false);
+  app.element('premium-preview-toggle').checked = true;
+  await app.sample();
+  await app.click('run-analysis');
+  const upload = JSON.parse(app.requests.find(item => item.url === apiBase + '/uploads/start').options.body);
+  assert.equal(upload.tier, 'free');
+  assert.equal(upload.compute_mode, 'premium_preview');
+  assert.equal(upload.size_bytes, sampleBytes.length);
+  assert.equal(app.element('file-limit').textContent, 'Up to 100 MB');
+  app.capability(false);
+  await app.click('refresh-account');
+  assert.equal(app.element('premium-private-preview').hidden, true);
+  assert.equal(app.element('premium-preview-toggle').checked, false);
+});
+
+test('a forged checkbox or token display email cannot grant private preview access', async () => {
+  const storage = new Map([[authKey, JSON.stringify({ accessToken: 'test-access-token', expiresAt: Date.now() + 600_000,
+    idToken: 'header.' + Buffer.from(JSON.stringify({ email: 'owner@example.test', premium_cpu_preview: true })).toString('base64url') + '.signature' })]]);
+  const app = page({ storage });
+  await app.ready();
+  app.element('premium-preview-toggle').checked = true;
+  await app.sample();
+  await app.click('run-analysis');
+  const upload = JSON.parse(app.requests.find(item => item.url === apiBase + '/uploads/start').options.body);
+  assert.equal(upload.tier, 'free');
+  assert.equal(Object.hasOwn(upload, 'compute_mode'), false);
+  assert.equal(app.element('premium-private-preview').hidden, true);
+});
+
+test('balances include reservations, explain renewal timing, and never invent a full balance on failures', async () => {
+  const app = page({ allowance: { ...initialAllowance(), remaining_bytes: 150_000_000,
+    reserved_bytes: 50_000_000, used_bytes: 100_000_000, period_start: periodStart, period_end: periodStart + 604800 } });
+  await app.ready();
+  assert.equal(app.element('account-allowance').textContent, '150 MB left of 300 MB');
+  assert.equal(app.element('allowance-meter').value, 150_000_000);
+  assert.match(app.element('account-allowance-detail').textContent, /100 MB used · 50 MB reserved/);
+  assert.match(app.element('account-allowance-renewal').textContent, /Renews .+\(in about 7 days\)/);
+  for (const result of [json({}, 404), json({ error: { code: 'forbidden', message: 'PRIVATE ERROR' } }, 403),
+    json({ capabilities: { premium_cpu_preview: false }, allowance: { ...initialAllowance(), remaining_bytes: -1 } })]) {
+    const unavailable = page({ intercept: url => url === apiBase + '/account' ? result : undefined });
+    await unavailable.ready();
+    assert.equal(unavailable.element('account-allowance').textContent, 'Allowance temporarily unavailable');
+    assert.equal(unavailable.element('allowance-meter').hidden, true);
+    assert.equal(unavailable.element('premium-private-preview').hidden, true);
+    assert.doesNotMatch(unavailable.element('account-allowance-detail').textContent, /PRIVATE ERROR|300 MB left/);
+    unavailable.choose(new File(['video'], 'rowing.mp4', { type: 'video/mp4' }));
+    assert.equal(unavailable.element('run-analysis').disabled, false, 'a failed balance read must not block the normal Free authorization path');
+  }
+});
+
+test('a late account response after sign-out cannot expose allowance or private preview controls', async () => {
+  const account = deferred();
+  const app = page({ intercept: url => url === apiBase + '/account' ? account.promise : undefined });
+  await eventually(() => app.requests.some(item => item.url === apiBase + '/account'));
+  app.click('google-logout');
+  account.resolve(json({ capabilities: { premium_cpu_preview: true }, allowance: initialAllowance() }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.element('premium-private-preview').hidden, true);
+  assert.equal(app.element('allowance-meter').hidden, true);
+  assert.equal(app.element('account-allowance').textContent, 'Sign in to see your remaining allowance.');
+});
+
+test('an old account 401 cannot erase a newer authenticated session', async () => {
+  const oldAccount = deferred();
+  const app = page({ intercept: (url, options) => url === apiBase + '/account' &&
+    options.headers.Authorization === 'Bearer test-access-token' ? oldAccount.promise : undefined });
+  await eventually(() => app.requests.some(item => item.url === apiBase + '/account'));
+  app.click('google-logout');
+  app.storage.set(authKey, JSON.stringify({ accessToken: 'new-session-token', expiresAt: Date.now() + 600_000 }));
+  await app.click('refresh-account');
+  oldAccount.resolve(json({ error: { code: 'unauthorized' } }, 401));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(JSON.parse(app.storage.get(authKey)).accessToken, 'new-session-token');
+  assert.equal(app.element('google-login').hidden, true);
+  assert.equal(app.element('account-allowance').textContent, '300 MB left of 300 MB');
+});
+
+test('a known pre-admission Premium gate rejection releases the upload and allows standard retry', async () => {
+  const app = page({ preview: true, intercept: (url, options) =>
+    url === apiBase + '/analysis/jobs' && options.method === 'POST'
+      ? json({ error: { code: 'premium_preview_unavailable' } }, 503) : undefined });
+  await app.ready();
+  app.element('premium-preview-toggle').checked = true;
+  await app.sample();
+  await app.click('run-analysis');
+  await app.ready();
+  assert.equal(app.requests.filter(item => item.url === apiBase + '/uploads/abort').length, 1);
+  assert.equal(app.requests.filter(item => item.url === apiBase + '/analysis/jobs/' + jobId).length, 0);
+  assert.equal(app.storage.has(activeJobKey), false);
+  assert.equal(app.element('resume-analysis').hidden, true);
+  assert.equal(app.element('run-analysis').disabled, false);
+  assert.equal(app.element('account-allowance').textContent, '300 MB left of 300 MB');
+  assert.match(app.element('upload-feedback').textContent, /Turn off the preview to use standard analysis/);
+});
+
+test('returning from browser history refreshes the account snapshot without starting analysis', async () => {
+  const app = page();
+  await app.ready();
+  assert.match(app.element('account-allowance-checked').textContent, /Last checked at/);
+  app.balance({ ...initialAllowance(), remaining_bytes: 100_000_000, used_bytes: 200_000_000 });
+  app.events.get('pageshow')({ persisted: true });
+  await app.ready();
+  assert.equal(app.element('account-allowance').textContent, '100 MB left of 300 MB');
+  assert.equal(app.requests.filter(item => item.url === apiBase + '/account').length, 2);
+  assert.equal(app.posts().length, 0);
+});
+
+test('a browser-history return after sign-out elsewhere clears stale balance, preview access, and private report', async () => {
+  const app = page({ preview: true });
+  await app.ready();
+  assert.equal(app.element('premium-private-preview').hidden, false);
+  app.element('analysis-result').hidden = false;
+  app.storage.delete(authKey);
+  app.events.get('pageshow')({ persisted: true });
+  assert.equal(app.element('premium-private-preview').hidden, true);
+  assert.equal(app.element('allowance-meter').hidden, true);
+  assert.equal(app.element('account-allowance').textContent, 'Sign in to see your remaining allowance.');
+  assert.equal(app.element('google-login').hidden, false);
+  assert.equal(app.element('google-logout').hidden, true);
+  assert.equal(app.element('analysis-result').hidden, true);
+  assert.equal(app.requests.filter(item => item.url === apiBase + '/account').length, 1,
+    'a signed-out browser-history return must not contact the private account endpoint');
+});
+
+test('cancelling a sample upload refreshes its released reservation without submitting a job', async () => {
+  let started = false;
+  const app = page({ intercept: (url, options) => {
+    if (options.method !== 'PUT') return undefined;
+    started = true;
+    return new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(Error('cancelled')), { once: true }));
+  } });
+  await app.ready();
+  await app.sample();
+  const running = app.click('run-analysis');
+  await eventually(() => started && app.element('account-allowance-detail').textContent.includes('reserved for uploads'));
+  assert.ok(app.element('allowance-meter').value < 300_000_000);
+  app.click('cancel-upload');
+  await running;
+  await app.ready();
+  assert.equal(app.element('account-allowance').textContent, '300 MB left of 300 MB');
+  assert.equal(app.requests.filter(item => item.url === apiBase + '/uploads/abort').length, 1);
+  assert.equal(app.requests.filter(item => item.url === apiBase + '/analysis/jobs').length, 0);
+});

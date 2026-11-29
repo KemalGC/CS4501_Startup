@@ -58,7 +58,7 @@ test('an unavailable or incompatible policy leaves neutral allowance guidance', 
   }
 });
 
-test('Premium is a future plan without a checkout or selectable processing tier', () => {
+test('public Premium remains a future plan with no checkout and private preview hidden initially', () => {
   const home = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const analyzer = readFileSync(new URL('../demos/index.html', import.meta.url), 'utf8');
   assert.match(home, /<h3 id="premium-plan-heading">Premium<\/h3>/);
@@ -66,5 +66,6 @@ test('Premium is a future plan without a checkout or selectable processing tier'
   assert.match(home, /10× the weekly upload allowance/);
   assert.match(home, /disabled>Premium is coming soon<\/button>/);
   assert.match(analyzer, /Premium · Coming soon/);
+  assert.match(analyzer, /id="premium-private-preview"[^>]*hidden/);
   assert.doesNotMatch(home + analyzer, /name="analysis-tier"|href="[^"]*(?:checkout|subscribe)/i);
 });

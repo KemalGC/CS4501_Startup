@@ -2,17 +2,27 @@
 (() => {
   'use strict';
   const SAMPLE = Object.freeze({
-    path: '/sample-media/prepared-rowing.mp4',
-    filename: 'strokesense-crew-sample.mp4',
-    bytes: 13_447_997,
-    sha256: '4ef24792190ca9f6cfed0887b5a0ae5dd1787ababd857a66d3f26d42167299d3'
+    path: '/sample-media/rowing-20s.mp4',
+    filename: 'strokesense-rowing-20s.mp4',
+    bytes: 7_773_815,
+    sha256: '05f0e673576a0ceb1f37eb83ca4a31ab9a0645f3535dc8432f0b56cb4a74186b'
   });
   const useButton = document.getElementById('use-sample-video');
   const cancelButton = document.getElementById('cancel-sample-video');
   const status = document.getElementById('sample-video-status');
   const preview = document.getElementById('sample-video-player');
+  const previewButton = document.getElementById('preview-sample-video');
   if (!useButton || !cancelButton || !status) return;
   let active = null;
+
+  function focusControls() {
+    const controls = document.getElementById('analysis-controls');
+    controls?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    const login = document.getElementById('google-login');
+    const run = document.getElementById('run-analysis');
+    const target = login && !login.hidden && !login.disabled ? login : run && !run.disabled ? run : controls;
+    target?.focus?.({ preventScroll: true });
+  }
 
   function notice(message, tone = '') {
     status.textContent = message;
@@ -120,7 +130,8 @@
         return;
       }
       if (preview && typeof preview.pause === 'function') preview.pause();
-      notice('Sample selected. Continue to the workspace below, sign in if needed, then choose Start analysis.', 'success');
+      notice('20-second sample selected. Sign in if needed, then choose Start analysis to create your own report.', 'success');
+      focusControls();
     } catch (error) {
       if (active !== request) return;
       request.controller.abort();
@@ -141,6 +152,14 @@
   }
 
   useButton.addEventListener('click', () => void useSample());
+  previewButton?.addEventListener('click', () => {
+    if (!window.StrokeSenseSampleSelection?.canSelect()) return;
+    cancelDownload(false);
+    if (window.StrokeSenseSampleSelection.preview()) {
+      notice('Preview the 20-second clip, then choose Use this sample to prepare your own analysis.');
+      preview?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    }
+  });
   cancelButton.addEventListener('click', () => cancelDownload());
   preview?.addEventListener('error', () => {
     if (!active) notice('The sample preview is temporarily unavailable. Try again later or choose your own video below.', 'error');
@@ -149,4 +168,9 @@
     cancelDownload(false);
     if (preview && typeof preview.pause === 'function') preview.pause();
   });
+  // Restore only the public clip explicitly selected before a verified Google
+  // sign-in. The client also checks that no newer selection or job exists.
+  window.StrokeSenseSampleSelection?.restoreAfterSignIn?.().then(restore => {
+    if (restore) void useSample();
+  }).catch(() => {});
 })();

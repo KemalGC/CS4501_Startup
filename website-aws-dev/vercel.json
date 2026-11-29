@@ -2,12 +2,6 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "cleanUrls": true,
   "trailingSlash": true,
-  "rewrites": [
-    {
-      "source": "/sample-media/prepared-rowing.mp4",
-      "destination": "https://strokesense-real-analysis-demo.onrender.com/demo/video"
-    }
-  ],
   "headers": [
     {
       "source": "/(.*)",

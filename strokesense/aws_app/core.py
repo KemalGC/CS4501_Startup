@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from . import artifacts
-from .compute import FREE_CPU_PROFILE, PAID_CPU_PROFILE, profile_for_tier
+from .compute import FREE_CPU_PROFILE, PAID_CPU_PROFILE, profile_for_analysis
 
 
 FREE_BYTES = 300_000_000
@@ -156,6 +156,8 @@ class Settings:
     free_allowance_mode: str = "lifetime"
     free_weekly_bytes: int = FREE_BYTES
     paid_cpu_enabled: bool = False
+    premium_cpu_preview_enabled: bool = False
+    premium_cpu_preview_subs: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.free_allowance_mode not in {"lifetime", "weekly"}:
@@ -167,6 +169,12 @@ class Settings:
         if (type(self.free_lifetime_bytes) is not int or self.free_lifetime_bytes <= 0
                 or type(self.free_video_bytes) is not int or self.free_video_bytes <= 0):
             raise ApiError(503, "invalid_allowance_configuration", "The upload allowance is not configured correctly")
+        if (type(self.premium_cpu_preview_enabled) is not bool
+                or not isinstance(self.premium_cpu_preview_subs, tuple)
+                or len(self.premium_cpu_preview_subs) > 5
+                or any(not isinstance(sub, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sub)
+                       for sub in self.premium_cpu_preview_subs)):
+            raise ApiError(503, "invalid_preview_configuration", "Private CPU preview access is not configured correctly")
 
     def public_free_allowance(self) -> dict[str, Any]:
         weekly = self.free_allowance_mode == "weekly"
@@ -197,6 +205,8 @@ class Settings:
             cpu_global_monthly_limit=int(os.getenv("CPU_GLOBAL_MONTHLY_LIMIT", DEFAULT_CPU_GLOBAL_MONTHLY_LIMIT)),
             paid_billing_enabled=os.getenv("PAID_BILLING_ENABLED", "false").lower() == "true",
             paid_cpu_enabled=os.getenv("PAID_CPU_ANALYSIS_ENABLED", "false").lower() == "true",
+            premium_cpu_preview_enabled=os.getenv("PREMIUM_CPU_PREVIEW_ENABLED", "false").lower() == "true",
+            premium_cpu_preview_subs=tuple(part.strip() for part in os.getenv("PREMIUM_CPU_PREVIEW_SUBS", "").split(",") if part.strip()),
             free_lifetime_bytes=int(os.getenv("FREE_LIFETIME_BYTES", FREE_BYTES)),
             free_video_bytes=int(os.getenv("FREE_MAX_VIDEO_BYTES", FREE_VIDEO_BYTES)),
             paid_video_bytes=int(os.getenv("PAID_MAX_VIDEO_BYTES", PAID_VIDEO_BYTES)),
@@ -222,6 +232,98 @@ class AwsBackend:
 
     def _now(self) -> int:
         return int(self.clock())
+
+    def _premium_preview_available(self, user_id: str) -> bool:
+        # The operator resolves a verified Cognito email to an immutable sub.
+        # Only the Gateway-authenticated subject is compared at request time.
+        return bool(self.cfg.premium_cpu_preview_enabled
+                    and user_id in self.cfg.premium_cpu_preview_subs
+                    and self.cfg.batch_queue and self.cfg.batch_definition and self.batch is not None)
+
+    def _require_premium_preview(self, user_id: str) -> None:
+        if not self.cfg.premium_cpu_preview_enabled:
+            raise ApiError(503, "premium_preview_unavailable", "Private Premium CPU preview is not available")
+        if user_id not in self.cfg.premium_cpu_preview_subs:
+            raise ApiError(403, "premium_preview_forbidden", "This account does not have private Premium CPU preview access")
+        if not self.cfg.batch_queue or not self.cfg.batch_definition or self.batch is None:
+            raise ApiError(503, "premium_preview_unavailable", "Private Premium CPU preview is not available")
+
+    def _allowance_record(self, key: str) -> dict[str, Any] | None:
+        """Read one exact quota row; malformed values never imply a fresh grant."""
+        response = self.ddb.get_item(
+            TableName=self.cfg.users_table, Key={"user_id": _s(key)}, ConsistentRead=True,
+        )
+        try:
+            if not isinstance(response, dict):
+                raise ValueError()
+            if "Item" not in response:
+                return None
+            item = response["Item"]
+            if not isinstance(item, dict) or not item:
+                raise ValueError()
+            for field in ("free_available_bytes", "free_reserved_bytes", "free_used_bytes",
+                          "free_weekly_anchor", "quota_period_start", "quota_period_end", "quota_limit_bytes"):
+                if field in item:
+                    value = item[field]
+                    if (not isinstance(value, dict) or set(value) != {"N"}
+                            or not isinstance(value["N"], str)
+                            or not re.fullmatch(r"(?:0|[1-9][0-9]*)", value["N"])):
+                        raise ValueError()
+            record = _decode(item)
+            if record.get("user_id") != key:
+                raise ValueError()
+            return record
+        except (ValueError, TypeError, AttributeError):
+            raise ApiError(503, "invalid_quota_state", "This account's allowance needs review") from None
+
+    @staticmethod
+    def _allowance_balances(record: dict[str, Any], limit: int) -> tuple[int, int, int]:
+        values = tuple(record.get(field) for field in (
+            "free_available_bytes", "free_reserved_bytes", "free_used_bytes",
+        ))
+        if any(type(value) is not int or value < 0 or value > limit for value in values) or sum(values) != limit:
+            raise ApiError(503, "invalid_quota_state", "This account's allowance needs review")
+        return values
+
+    def account_status(self, user_id: str) -> dict[str, Any]:
+        """Observe the current Free balance without initializing or renewing it."""
+        weekly = self.cfg.free_allowance_mode == "weekly"
+        limit = self.cfg.free_weekly_bytes if weekly else self.cfg.free_lifetime_bytes
+        remaining, reserved, used = limit, 0, 0
+        start = end = None
+        account = self._allowance_record(user_id)
+        if account is not None:
+            lifetime = self._allowance_balances(account, self.cfg.free_lifetime_bytes)
+            if not weekly:
+                remaining, reserved, used = lifetime
+            elif "free_weekly_anchor" in account:
+                anchor = account["free_weekly_anchor"]
+                now = self._now()
+                if type(anchor) is not int or anchor <= 0 or anchor > now:
+                    raise ApiError(503, "invalid_quota_state", "This account's allowance needs review")
+                start = anchor + ((now - anchor) // FREE_WEEK_SECONDS) * FREE_WEEK_SECONDS
+                end = start + FREE_WEEK_SECONDS
+                ledger = self._allowance_record(self._weekly_ledger_key(user_id, start))
+                if ledger is None and start == anchor:
+                    # The first ledger and anchor are committed together.
+                    # Losing that ledger is not a normal seven-day renewal.
+                    raise ApiError(503, "invalid_quota_state", "This account's allowance needs review")
+                if ledger is not None:
+                    if (ledger.get("quota_owner_id") != user_id or ledger.get("quota_policy") != FREE_WEEKLY_POLICY
+                            or ledger.get("quota_period_start") != start or ledger.get("quota_period_end") != end
+                            or ledger.get("quota_limit_bytes") != limit):
+                        raise ApiError(503, "invalid_quota_state", "This account's allowance needs review")
+                    remaining, reserved, used = self._allowance_balances(ledger, limit)
+        return {
+            "capabilities": {"premium_cpu_preview": self._premium_preview_available(user_id)},
+            "allowance": {
+                "policy_version": FREE_WEEKLY_POLICY if weekly else "lifetime-v1",
+                "limit_bytes": limit, "remaining_bytes": remaining,
+                "reserved_bytes": reserved, "used_bytes": used,
+                "period_seconds": FREE_WEEK_SECONDS if weekly else None,
+                "period_start": start, "period_end": end,
+            },
+        }
 
     def _account(self, user_id: str) -> None:
         # Conditional Put makes initialization safe under concurrent first uploads.
@@ -489,6 +591,15 @@ class AwsBackend:
 
     def start_upload(self, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
         tier, content_type, size_bytes = self._validate_start(body)
+        compute_mode = body.get("compute_mode", "standard")
+        try:
+            profile = profile_for_analysis(tier, compute_mode)
+        except ValueError as exc:
+            raise ApiError(400, "invalid_compute_mode", "Choose a supported analysis mode") from exc
+        if compute_mode == "premium_preview":
+            self._require_premium_preview(user_id)
+            if size_bytes > profile.max_video_bytes:
+                raise ApiError(413, "video_too_large", "The private preview video limit is 100000000 bytes")
         filename = _safe_filename(body.get("filename"))
         allow_admin_review = body.get("allow_admin_review", False)
         if type(allow_admin_review) is not bool:
@@ -505,6 +616,7 @@ class AwsBackend:
             "updated_at": _utc_now(),
             "status": "uploading",
             "tier": tier,
+            "compute_mode": compute_mode,
             "size_bytes": size_bytes,
             "content_type": content_type,
             "s3_key": key,
@@ -556,6 +668,7 @@ class AwsBackend:
             "part_count": record["part_count"],
             "expires_at": expires_at,
             "tier": tier,
+            "compute_mode": compute_mode,
             "filename": filename,
             "allow_admin_review": allow_admin_review,
         }
@@ -775,9 +888,11 @@ class AwsBackend:
         # The upload record was created only after its allowance/credit was
         # reserved. Request fields cannot upgrade it or select arbitrary CPUs.
         try:
-            profile = profile_for_tier(record.get("tier"))
+            profile = profile_for_analysis(record.get("tier"), record.get("compute_mode", "standard"))
         except ValueError as exc:
-            raise ApiError(409, "invalid_state", "This upload has an invalid analysis tier") from exc
+            raise ApiError(409, "invalid_state", "This upload has an invalid analysis profile") from exc
+        if profile.compute_mode == "premium_preview":
+            self._require_premium_preview(user_id)
         if profile.tier == "paid":
             # Recheck activation after upload: an operator may have disabled
             # Premium before submission. Do not consume global slots then.
@@ -803,6 +918,8 @@ class AwsBackend:
                         {"name": "STROKESENSE_INPUT_KEY", "value": record["s3_key"]},
                         {"name": "STROKESENSE_REPORT_KEY", "value": record["report_key"]},
                         {"name": "STROKESENSE_ANALYSIS_TIER", "value": profile.tier},
+                        {"name": "STROKESENSE_COMPUTE_MODE", "value": profile.compute_mode},
+                        {"name": "STROKESENSE_ENABLE_PREMIUM_PREVIEW", "value": "true" if profile.compute_mode == "premium_preview" else "false"},
                         {"name": "STROKESENSE_ENABLE_PAID_CPU", "value": "true" if profile.tier == "paid" else "false"},
                         {"name": "STROKESENSE_CPU_THREADS", "value": threads},
                         {"name": "OMP_NUM_THREADS", "value": threads},

@@ -43,6 +43,7 @@ function loadPage(storage, { tier = 'free', reportTier = tier, schema = 'strokes
   });
   const fetch = async (url, options = {}) => {
     requests.push({ url, method: options.method || 'GET' });
+    if (url === `${apiBase}/account`) return response({});
     if (url === `${apiBase}/analysis/jobs/${jobId}`) return response({ job_id: jobId, status: 'succeeded', tier });
     if (url === `${apiBase}/reports/${jobId}`) return response({ download_url: reportUrl });
     if (url === `${apiBase}/reports/${jobId}/artifacts`) return response({ job_id: jobId, rowers: {} });
@@ -101,8 +102,10 @@ test('a completed private job restores on every refresh without resubmitting or 
     assert.equal(page.elements.get('download-report').clickCount, 0,
       'refresh must not trigger another automatic download');
     assert.equal(page.renderCount, 1, 'saved media must be rehydrated through owner-scoped routes');
-    assert.deepEqual(page.requests.map(request => request.method), ['GET', 'GET', 'GET', 'GET']);
-    assert.equal(page.requests[0].url, `${apiBase}/analysis/jobs/${jobId}`);
+    assert.ok(page.requests.every(request => request.method === 'GET'));
+    const reportRequests = page.requests.filter(request => request.url !== `${apiBase}/account`);
+    assert.equal(reportRequests.length, 4, 'balance refreshes must not cause duplicate report or job requests');
+    assert.equal(reportRequests[0].url, `${apiBase}/analysis/jobs/${jobId}`);
   }
 
   const signedInPage = loadPage(storage);

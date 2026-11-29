@@ -62,6 +62,9 @@ def public_job_view(record: dict[str, Any], now: int) -> dict[str, Any]:
         "video_id": record.get("job_id"),
         "filename": record.get("filename") or "Rowing video",
         "tier": record.get("tier", "free"),
+        "compute_mode": record.get("compute_mode", "standard") if record.get("compute_mode", "standard") in (
+            "standard", "premium_preview",
+        ) else None,
         "status": status,
         "created_at": record.get("created_at"),
         "updated_at": record.get("updated_at"),

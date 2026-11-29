@@ -1,7 +1,7 @@
 # StrokeSense AWS API
 
 This module is a Python Lambda HTTP API v2.0 handler for an isolated AWS-dev
-environment. It is **not** a replacement for the live Render analyzer. The
+environment, used by the separate AWS website. The
 Batch CPU adapter in `worker.py` streams a bounded S3 upload, executes the
 existing analysis command, and verifies the real HTML/metrics output before
 publishing a private `report.json`. The operator-only 2-vCPU Fargate smoke
@@ -27,7 +27,8 @@ opaque 32-hex ID, and all record lookups require the matching Cognito owner.
 
 | HTTP route | Request JSON | Success response |
 | --- | --- | --- |
-| `POST /uploads/start` | `{ "size_bytes": 100000000, "content_type": "video/mp4", "tier": "free", "filename":"eights.mp4", "allow_admin_review":false }` | `201 {video_id, part_size_bytes, part_count, expires_at, tier,filename,allow_admin_review}` |
+| `GET /account` | None | `200 {capabilities:{premium_cpu_preview},allowance:{policy_version,limit_bytes,remaining_bytes,reserved_bytes,used_bytes,period_seconds,period_start,period_end}}` |
+| `POST /uploads/start` | `{ "size_bytes": 100000000, "content_type": "video/mp4", "tier": "free", "compute_mode":"standard", "filename":"eights.mp4", "allow_admin_review":false }` | `201 {video_id, part_size_bytes, part_count, expires_at, tier,compute_mode,filename,allow_admin_review}` |
 | `POST /uploads/part` | `{ "video_id": "...", "part_number": 1 }` | `200 {url, method:"PUT", part_number, required_size_bytes, expires_in}` |
 | `POST /uploads/complete` | `{ "video_id": "...", "parts": [{"part_number":1,"etag":"..."}, ...] }` | `200 {video_id, status:"uploaded", size_bytes}` |
 | `POST /uploads/abort` | `{ "video_id": "..." }` | `200 {video_id, status:"aborted"}` |
@@ -123,9 +124,35 @@ both polling and the scheduled reconciler use this path. Missing metrics
 from older workers remain `null`, never synthetic. These measurements are
 not Fargate billing totals.
 
+## Account balance and private CPU preview
+
+`GET /account` uses the Gateway-verified subject and strong-consistent reads of
+that account and its current weekly quota ledger. It never creates an account,
+anchors a period, reserves bytes, or runs reconciliation. A new account has the
+configured full balance with null period boundaries until its first successful
+reservation. A renewed period with no ledger yet has a fresh balance and the
+calculated boundaries. A missing first-period ledger, future anchor, invalid
+number, owner/policy mismatch, or unbalanced totals yields an unavailable error
+instead of reporting extra bytes. Remaining + reserved + used equals the limit.
+
+Private CPU preview requires `PREMIUM_CPU_PREVIEW_ENABLED=true` and the verified
+subject in `PREMIUM_CPU_PREVIEW_SUBS`. Operators resolve a unique enabled Cognito
+user with verified email before recording that immutable ID. The account
+response reveals only the current user's boolean capability. The API checks
+it at upload creation and submission; an email or claimed entitlement in JSON
+does not grant access.
+
+`compute_mode: "premium_preview"` is allowed only with `tier: "free"`. It requests
+4 vCPUs, 8 GiB, and four threads, but shares the Free byte reservation, 100 MB
+cap, report schema, paths, and retention. Standard Free remains 2 vCPUs/4 GiB/two
+threads. Both modes use the existing queue and global submission limits. The
+worker must be updated before this gate is enabled; see
+[private preview rollout](../../infra/aws/PREMIUM_PREVIEW.md).
+
 ## Plan, quota, and failure rules
 
-- Free: lifetime **300,000,000 bytes** of *successful* analysis, and at most
+- Free: **300,000,000 bytes every seven days** with `FREE_ALLOWANCE_MODE=weekly`
+  (the legacy lifetime mode remains available for migration), and at most
   **100,000,000 bytes per video**. Bytes are reserved before presigning; every
   create/settle/refund is an atomic DynamoDB transaction with an owner/job
   state condition. Failed/cancelled jobs refund their reservation; successful

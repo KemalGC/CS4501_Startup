@@ -22,7 +22,7 @@ import time
 from typing import Any, Callable, Mapping
 
 from . import artifacts
-from .compute import CpuProfile, profile_for_tier
+from .compute import CpuProfile, profile_for_analysis, profile_for_tier
 
 
 LOGGER = logging.getLogger(__name__)
@@ -45,11 +45,14 @@ def _require_config(env: Mapping[str, str]) -> tuple[str, str, str, str, CpuProf
     # Batch overrides are authored by the API after entitlement checks. Never
     # infer a paid entitlement from an S3 destination or an arbitrary CPU count.
     try:
-        profile = profile_for_tier(env.get("STROKESENSE_ANALYSIS_TIER", "free"))
+        profile = profile_for_analysis(env.get("STROKESENSE_ANALYSIS_TIER", "free"),
+                                       env.get("STROKESENSE_COMPUTE_MODE", "standard"))
     except ValueError as exc:
         raise WorkerError("invalid_analysis_tier") from exc
     if profile.tier == "paid" and env.get("STROKESENSE_ENABLE_PAID_CPU") != "true":
         raise WorkerError("paid_analysis_disabled")
+    if profile.compute_mode == "premium_preview" and env.get("STROKESENSE_ENABLE_PREMIUM_PREVIEW") != "true":
+        raise WorkerError("premium_preview_disabled")
     if env.get("STROKESENSE_CPU_THREADS", str(profile.threads)) != str(profile.threads):
         raise WorkerError("invalid_cpu_thread_configuration")
     job = env.get("STROKESENSE_JOB_ID", "")
@@ -138,9 +141,9 @@ def _bounded_file(path: Path, root: Path, max_bytes: int) -> bytes:
     return contents
 
 
-def _report_payload(results: Path, job_id: str, *, tier: str = "free") -> bytes:
+def _report_payload(results: Path, job_id: str, *, tier: str = "free", compute_mode: str = "standard") -> bytes:
     try:
-        profile = profile_for_tier(tier)
+        profile = profile_for_analysis(tier, compute_mode)
     except ValueError as exc:
         raise WorkerError("invalid_analysis_tier") from exc
     # Every task has a fresh temporary root. A missing/duplicated result cannot
@@ -169,6 +172,7 @@ def _report_payload(results: Path, job_id: str, *, tier: str = "free") -> bytes:
         "schema_version": f"strokesense-{profile.tier}-report-v1",
         "job_id": job_id,
         "tier": profile.tier,
+        "compute_mode": profile.compute_mode,
         "compute_profile": {
             "vcpus": profile.vcpus, "memory_mib": profile.memory_mib,
             "threads": profile.threads,
@@ -339,7 +343,8 @@ def run_job(
             pipeline(video, results, timeout)
         analysis_wall_ms = int(round((time.perf_counter() - pipeline_start) * 1000))
         cpu_time_ms = max(0, int(round((_child_cpu_seconds() - child_cpu_start) * 1000)))
-        payload = _report_payload(results, config["STROKESENSE_JOB_ID"], tier=profile.tier)
+        payload = _report_payload(results, config["STROKESENSE_JOB_ID"], tier=profile.tier,
+                                  compute_mode=profile.compute_mode)
         # Validate and publish bounded media before writing even the small
         # timing sidecar. Invalid galleries therefore leave no S3 artifacts.
         _publish_media(s3, bucket, report_key, results)

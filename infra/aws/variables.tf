@@ -141,6 +141,24 @@ variable "enable_paid_cpu_analysis" {
   description = "Allow the API's prepared 4-vCPU/8-GiB paid CPU profile only after a compatible worker is deployed. Paid billing and account credits remain separate gates; this flag does not launch Premium."
 }
 
+variable "enable_premium_cpu_preview" {
+  type        = bool
+  default     = false
+  description = "Enable the private 4-vCPU/8-GiB CPU preview only after its worker is deployed. Allowlisted users retain the Free quota, 100-MB cap, and report lifetime; this does not enable billing."
+}
+
+variable "premium_cpu_preview_subs" {
+  type        = list(string)
+  default     = []
+  description = "Immutable Cognito sub IDs resolved by an operator from enabled users with verified email. Empty denies all private CPU preview access. This grants no administrator or billing privilege."
+  sensitive   = true
+
+  validation {
+    condition     = length(var.premium_cpu_preview_subs) <= 5 && alltrue([for value in var.premium_cpu_preview_subs : can(regex("^[A-Za-z0-9_-]{1,128}$", value))])
+    error_message = "Allowlist up to five verified users by immutable Cognito sub, not by email."
+  }
+}
+
 variable "enable_cpu_smoke_queue" {
   type        = bool
   default     = false

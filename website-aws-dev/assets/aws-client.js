@@ -8,12 +8,19 @@
   const PKCE_KEY = 'strokesense-aws-dev-pkce';
   const ACTIVE_JOB_KEY = 'strokesense-aws-dev-active-job';
   const LIBRARY_RETURN_PATH = '/library/';
+  const PUBLIC_SAMPLE_ID = 'rowing-20s-v1';
   const $ = id => document.getElementById(id);
   const ui = {
     backendStatus: $('backend-status'), backendDetail: $('backend-detail'),
     login: $('google-login'), logout: $('google-logout'), account: $('account-status'),
     authFeedback: $('auth-feedback'),
     fileLimit: $('file-limit'),
+    chooseVideo: $('choose-video'), samplePreview: $('sample-preview'),
+    sampleTab: $('preview-sample-video'), footageHeading: $('upload-heading'),
+    accountRefresh: $('refresh-account'), allowance: $('account-allowance'),
+    allowanceMeter: $('allowance-meter'), allowanceDetail: $('account-allowance-detail'),
+    allowanceRenewal: $('account-allowance-renewal'), allowanceChecked: $('account-allowance-checked'),
+    premiumPreview: $('premium-private-preview'), premiumToggle: $('premium-preview-toggle'),
     input: $('video-upload'), dropzone: $('dropzone'), fileReview: $('file-review'),
     adminConsent: $('allow-admin-review'),
     fileName: $('selected-file-name'), fileSize: $('selected-file-size'),
@@ -51,6 +58,13 @@
   let lastFileError = '';
   let signInPending = false;
   let selectionRevision = 0;
+  let selectedPublicSample = false;
+  let restorePublicSample = false;
+  let accountSnapshot = null;
+  let accountToken = '';
+  let accountLoading = false;
+  let accountRequest = 0;
+  let accountCheckedAt = null;
 
   function clearReport() {
     // Invalidate a sample download that started before a new selection,
@@ -101,6 +115,115 @@
       return result && result.accessToken && result.expiresAt > Date.now() + 15_000 ? result : null;
     } catch (_) { return null; }
   }
+  function premiumPreviewAvailable() {
+    return Boolean(accountSnapshot?.capabilities?.premium_cpu_preview === true &&
+      accountToken && accountToken === readAuth()?.accessToken);
+  }
+  function allowanceSnapshot() {
+    if (!accountToken || accountToken !== readAuth()?.accessToken) return null;
+    const value = accountSnapshot?.allowance;
+    if (!value || !['weekly-v1', 'lifetime-v1'].includes(value.policy_version) ||
+        !['limit_bytes', 'remaining_bytes', 'reserved_bytes', 'used_bytes'].every(key =>
+          Number.isSafeInteger(value[key]) && value[key] >= 0) || value.limit_bytes <= 0 ||
+        value.remaining_bytes + value.reserved_bytes + value.used_bytes !== value.limit_bytes) return null;
+    if (value.policy_version === 'weekly-v1') {
+      if (value.period_seconds !== 604800 ||
+          !((value.period_start === null && value.period_end === null) ||
+            (Number.isSafeInteger(value.period_start) && value.period_start > 0 &&
+              Number.isSafeInteger(value.period_end) && value.period_end - value.period_start === 604800))) return null;
+    } else if (value.period_seconds !== null || value.period_start !== null || value.period_end !== null) return null;
+    return value;
+  }
+  function formatRemaining(bytes) {
+    // Do not round an available balance up beyond what the server permits.
+    if (bytes > 0 && bytes < 100_000) return 'Less than 0.1 MB';
+    return formatMB(Math.floor(bytes / 100_000) * 100_000);
+  }
+  function renderAccount() {
+    const auth = readAuth();
+    const preview = premiumPreviewAvailable();
+    if (ui.premiumPreview) ui.premiumPreview.hidden = !preview;
+    if (ui.premiumToggle) {
+      ui.premiumToggle.disabled = !preview || busy || accountLoading;
+      if (!preview) ui.premiumToggle.checked = false;
+    }
+    if (ui.accountRefresh) {
+      ui.accountRefresh.hidden = !auth;
+      ui.accountRefresh.disabled = accountLoading || !backendReady;
+      ui.accountRefresh.textContent = accountLoading ? 'Checking…' : 'Refresh';
+    }
+    if (!ui.allowance || !ui.allowanceMeter || !ui.allowanceDetail || !ui.allowanceRenewal) return;
+    const balance = allowanceSnapshot();
+    if (ui.allowanceChecked) ui.allowanceChecked.textContent = balance && !accountLoading && accountCheckedAt
+      ? 'Last checked at ' + new Date(accountCheckedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + '.' : '';
+    ui.allowanceMeter.hidden = !balance || accountLoading;
+    if (!auth) {
+      ui.allowance.textContent = 'Sign in to see your remaining allowance.';
+      ui.allowanceDetail.textContent = 'Your allowance is checked securely for your account.';
+      ui.allowanceRenewal.textContent = '';
+    } else if (accountLoading) {
+      ui.allowance.textContent = 'Checking your free allowance…';
+      ui.allowanceDetail.textContent = 'Loading your current account balance.';
+      ui.allowanceRenewal.textContent = '';
+    } else if (!balance) {
+      ui.allowance.textContent = 'Allowance temporarily unavailable';
+      ui.allowanceDetail.textContent = 'Refresh to try again. Your remaining allowance is still checked when you start an analysis.';
+      ui.allowanceRenewal.textContent = '';
+    } else {
+      ui.allowance.textContent = formatRemaining(balance.remaining_bytes) + ' left of ' + formatMB(balance.limit_bytes);
+      ui.allowanceMeter.max = balance.limit_bytes;
+      ui.allowanceMeter.value = balance.remaining_bytes;
+      ui.allowanceMeter.setAttribute?.('aria-valuetext', ui.allowance.textContent);
+      ui.allowanceDetail.textContent = formatMB(balance.used_bytes) + ' used · ' +
+        formatMB(balance.reserved_bytes) + ' reserved for uploads or analyses in progress. Reserved bytes are already excluded from what is left.';
+      if (balance.policy_version === 'weekly-v1' && balance.period_end) {
+        const renewal = new Date(balance.period_end * 1000);
+        const hours = Math.ceil((balance.period_end * 1000 - Date.now()) / 3_600_000);
+        ui.allowanceRenewal.textContent = hours > 0
+          ? 'Renews ' + renewal.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' at ' +
+            renewal.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) +
+            ' (in about ' + (hours > 24 ? Math.ceil(hours / 24) + ' days' : hours + (hours === 1 ? ' hour' : ' hours')) + ').'
+          : 'Your renewal time has arrived. Refresh to see the current allowance.';
+      } else {
+        ui.allowanceRenewal.textContent = balance.policy_version === 'weekly-v1'
+          ? 'Your first upload starts your seven-day allowance period.'
+          : 'This account currently has a one-time free allowance.';
+      }
+    }
+  }
+  async function refreshAccount() {
+    const request = ++accountRequest;
+    const token = readAuth()?.accessToken;
+    if (!token || !backendReady) {
+      accountSnapshot = null;
+      accountToken = '';
+      accountCheckedAt = null;
+      accountLoading = false;
+      render();
+      return;
+    }
+    accountLoading = true;
+    renderAccount();
+    try {
+      const response = await api('/account');
+      if (request !== accountRequest || readAuth()?.accessToken !== token) return;
+      accountSnapshot = response;
+      accountToken = token;
+      accountCheckedAt = Date.now();
+    } catch (_) {
+      if (request !== accountRequest || readAuth()?.accessToken !== token) return;
+      // A missing endpoint or unreadable balance must not invent an allowance
+      // or grant private preview access. Free uploads remain server-authorized.
+      accountSnapshot = null;
+      accountToken = '';
+      accountCheckedAt = null;
+    } finally {
+      if (request === accountRequest) {
+        accountLoading = false;
+        render();
+      }
+    }
+  }
   function readActiveJobId() {
     try {
       const jobId = sessionStorage.getItem(ACTIVE_JOB_KEY) || '';
@@ -141,6 +264,13 @@
     try { sessionStorage.removeItem(AUTH_KEY); } catch (_) {}
     forgetActiveJob();
     clearReport();
+    selectedPublicSample = false;
+    restorePublicSample = false;
+    accountRequest += 1;
+    accountSnapshot = null;
+    accountToken = '';
+    accountCheckedAt = null;
+    accountLoading = false;
     window.StrokeSenseRecentAnalyses?.signedOut();
   }
   function userLabel(auth) {
@@ -154,6 +284,7 @@
 
   function render() {
     const auth = readAuth();
+    renderAccount();
     ui.fileLimit.textContent = 'Up to ' + formatMB(limit());
     ui.login.hidden = Boolean(auth);
     ui.login.disabled = !loginReady || signInPending || busy;
@@ -162,7 +293,7 @@
     ui.logout.disabled = busy;
     ui.adminConsent.disabled = busy;
     ui.account.textContent = auth ? userLabel(auth) :
-      loginReady ? 'Sign in first, then choose your video. Your reports are private to your account.' :
+      loginReady ? 'Sign in with Google to analyze this clip and keep your reports private to your account.' :
         'Sign-in is temporarily unavailable. Please try again later.';
     if (!backendReady) {
       ui.backendStatus.textContent = 'Analysis is temporarily unavailable';
@@ -178,6 +309,13 @@
     const ready = Boolean(backendReady && auth && file && !tooLarge && !busy && !pausedJobId && cpuAnalysisEnabled);
     ui.input.disabled = busy;
     ui.clear.disabled = busy;
+    if (ui.chooseVideo) ui.chooseVideo.disabled = busy || Boolean(pausedJobId);
+    if (ui.sampleTab) {
+      ui.sampleTab.disabled = busy || Boolean(pausedJobId);
+      ui.sampleTab.setAttribute?.('aria-pressed', String(!file || selectedPublicSample));
+    }
+    if (ui.samplePreview) ui.samplePreview.hidden = Boolean(file);
+    if (ui.footageHeading) ui.footageHeading.textContent = file && !selectedPublicSample ? 'Your rowing footage' : 'Prepared rowing clip';
     ui.dropzone.setAttribute?.('aria-disabled', String(busy));
     ui.dropzone.tabIndex = busy ? -1 : 0;
     ui.run.disabled = !ready;
@@ -200,7 +338,9 @@
       ui.helper.textContent = 'New analyses are temporarily paused. Your video stays on this device until you start.';
     } else if (!auth) {
       ui.helper.textContent = file
-        ? 'Sign in with Google to continue. You will need to choose this video again after signing in.'
+        ? selectedPublicSample
+          ? 'Sign in with Google to continue. This public sample will be selected again after sign-in; analysis starts only when you choose Start analysis.'
+          : 'Sign in with Google to continue. You will need to choose this video again after signing in.'
         : 'Start by signing in with Google, then choose a video up to 100 MB.';
     } else if (!file) {
       ui.helper.textContent = 'Choose a rowing video up to 100 MB to enable analysis.';
@@ -218,6 +358,7 @@
     if (localVideoUrl) URL.revokeObjectURL(localVideoUrl);
     localVideoUrl = '';
     file = null;
+    selectedPublicSample = false;
     lastFileError = '';
     clearReport();
     if (!pausedJobId) ui.progress.hidden = true;
@@ -259,8 +400,22 @@
     select(nextFile, expectedRevision) {
       if (busy || pausedJobId || expectedRevision !== selectionRevision) return false;
       setFile(nextFile);
-      return file === nextFile;
-    }
+      if (file !== nextFile) return false;
+      selectedPublicSample = true;
+      render();
+      return true;
+    },
+    preview() {
+      if (busy || pausedJobId) return false;
+      setFile(null);
+      return true;
+    },
+    restoreAfterSignIn: () => startup.then(() => {
+      const restore = restorePublicSample && Boolean(readAuth()) &&
+        selectionRevision === 0 && !file && !busy && !pausedJobId;
+      restorePublicSample = false;
+      return restore;
+    })
   });
 
   const base64url = bytes => btoa(String.fromCharCode(...bytes))
@@ -277,7 +432,10 @@
       try {
         sessionStorage.setItem(PKCE_KEY, JSON.stringify({
           verifier, state, createdAt: Date.now(),
-          returnTo: returnTo === LIBRARY_RETURN_PATH ? LIBRARY_RETURN_PATH : ''
+          returnTo: returnTo === LIBRARY_RETURN_PATH ? LIBRARY_RETURN_PATH : '',
+          // Only the fixed public clip survives a redirect. Never persist
+          // private video bytes, filenames, or a caller-supplied media URL.
+          publicSample: selectedPublicSample ? PUBLIC_SAMPLE_ID : ''
         }));
       }
       catch (_) { throw Error('Allow browser storage for this site, then try signing in again.'); }
@@ -336,6 +494,7 @@
         expiresAt: Date.now() + Math.max(0, Number(result.expires_in || 3600) - 60) * 1000
       }));
       signInFeedback('Google sign-in successful.', 'success');
+      restorePublicSample = pending.publicSample === PUBLIC_SAMPLE_ID && !pending.returnTo;
       // Return only to this fixed same-origin path, never an arbitrary URL
       // supplied in a query string. The stored intent is used only after
       // OAuth state and PKCE verification have succeeded.
@@ -367,6 +526,8 @@
         unauthorized: 'Your sign-in expired. Sign in with Google again.',
         backend_not_configured: 'Analysis is temporarily unavailable. Please try again later.',
         compute_not_configured: 'Analysis is temporarily unavailable. Please try again later.',
+        premium_preview_unavailable: 'The private Premium preview is temporarily unavailable. Turn off the preview to use standard analysis.',
+        premium_preview_forbidden: 'Premium preview access is not enabled for this account. Turn off the preview to use standard analysis.',
         free_quota_exhausted: window.StrokeSenseAllowance?.isWeekly
           ? 'This video exceeds your remaining 300 MB weekly allowance. Try a smaller video or wait for your next seven-day period.'
           : 'This video exceeds your remaining 300 MB free allowance. Try a smaller video if you have allowance left.',
@@ -387,7 +548,7 @@
       const error = Error(messages[code] || fallback);
       error.code = code;
       error.status = response.status;
-      if (response.status === 401) {
+      if (response.status === 401 && readAuth()?.accessToken === auth.accessToken) {
         // Let the owner sign in again without losing the existing job ID.
         // clearAuth() is reserved for explicit sign-out because it forgets jobs.
         try { sessionStorage.removeItem(AUTH_KEY); } catch (_) {}
@@ -580,6 +741,7 @@
   async function startAnalysis() {
     if (busy || pausedJobId || !backendReady || !readAuth() || !file || file.size > limit()) { render(); return; }
     if (!cpuAnalysisEnabled) return;
+    const usePremiumPreview = premiumPreviewAvailable() && ui.premiumToggle?.checked === true;
     busy = true;
     activeVideoId = null;
     let jobSubmitted = false;
@@ -596,10 +758,12 @@
         method: 'POST', body: {
           filename: sourceFile.name, content_type: sourceFile.type || 'application/octet-stream',
           size_bytes: sourceFile.size, tier: 'free',
+          ...(usePremiumPreview ? { compute_mode: 'premium_preview' } : {}),
           allow_admin_review: ui.adminConsent.checked === true
         }, signal: abortController.signal
       });
       activeVideoId = upload.video_id;
+      void refreshAccount();
       window.StrokeSenseRecentAnalyses?.notifySubmitted(upload.video_id, sourceFile.name, 'uploading');
       const parts = await uploadMultipart(upload, abortController.signal, sourceFile);
       progress('Verifying uploaded video', null, 'All parts transferred. Verifying your video before analysis.', 'upload');
@@ -627,7 +791,7 @@
       // Losing the submit response (including cancellation) does not prove
       // that processing never started. Preserve the ID and check its status.
       const uncertainSubmission = submissionAttempted &&
-        (!error?.status || error.status >= 500 || error.code === 'invalid_state');
+        (!error?.status || (error.status >= 500 && error.code !== 'premium_preview_unavailable') || error.code === 'invalid_state');
       if (activeVideoId && (error?.code === 'submission_uncertain' || uncertainSubmission)) {
         rememberActiveJob(activeVideoId);
         jobSubmitted = true;
@@ -654,6 +818,7 @@
       ui.cancel.hidden = true;
       ui.adminConsent.checked = false; // Each upload requires its own explicit opt-in.
       render();
+      void refreshAccount();
     }
   }
 
@@ -684,6 +849,7 @@
       busy = false;
       abortController = null;
       render();
+      void refreshAccount();
     }
   }
 
@@ -697,6 +863,14 @@
     render();
   });
   ui.input.addEventListener('change', () => setFile(ui.input.files[0]));
+  ui.chooseVideo?.addEventListener('click', () => {
+    if (!busy && !pausedJobId) ui.input.click();
+  });
+  ui.accountRefresh?.addEventListener('click', refreshAccount);
+  ui.premiumToggle?.addEventListener('change', () => {
+    if (!premiumPreviewAvailable() && ui.premiumToggle) ui.premiumToggle.checked = false;
+    render();
+  });
   ui.clear.addEventListener('click', () => setFile(null));
   ui.dropzone.addEventListener('keydown', event => {
     if (event.key === 'Enter' || event.key === ' ') {
@@ -722,18 +896,26 @@
   ui.video.addEventListener('error', () => {
     if (file && !busy) feedback('This browser cannot preview the video. You can still analyze it, or choose an MP4 with H.264 video for a browser preview.');
   });
-  window.addEventListener?.('pageshow', () => {
+  window.addEventListener?.('pageshow', event => {
     // Returning from a cancelled sign-in via Back can restore this page from
     // the browser cache, including its disabled "Opening Google" button.
     if (signInPending) {
       signInPending = false;
       render();
     }
+    if (event?.persisted) {
+      if (!readAuth()) {
+        clearReport();
+        window.StrokeSenseRecentAnalyses?.signedOut();
+      }
+      void refreshAccount();
+    }
   });
   acceptLinkedJob();
   const returnToLibrary = acceptLibraryLoginRequest();
   render();
-  finishSignIn().then(() => {
+  const startup = finishSignIn().then(() => {
+    void refreshAccount();
     // The recent-history script may have loaded before Cognito finished the
     // code exchange, so refresh its owner-only view once tokens are available.
     window.StrokeSenseRecentAnalyses?.refresh();

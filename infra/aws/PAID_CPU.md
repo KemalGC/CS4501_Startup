@@ -15,6 +15,25 @@ These are resource allocations. A twofold processing-speed improvement has
 not been measured. Both profiles use the same CPU pose/technique pipeline;
 additional CPU does not imply improved model accuracy.
 
+## Private CPU preview
+
+The separately gated private preview lets an operator allowlist a verified
+Cognito account for the 4-vCPU/8-GiB/four-thread allocation. This is a compute
+option on the **Free** tier: it shares the same 300 MB weekly ledger, 100 MB
+video cap, Free storage paths, and three-day report access. It grants no paid
+credits, administrator role, subscription, queue priority, or 3 GB allowance.
+The public website continues to display **Coming soon**.
+
+The API checks the immutable authenticated Cognito `sub` against a server-only
+allowlist at upload creation and again at submission. `GET /account` exposes
+only the current account's capability and allowance. CPU settings are chosen
+from the stored server-authorized mode, never from browser overrides.
+
+See [PREMIUM_PREVIEW.md](PREMIUM_PREVIEW.md) for the scoped deployment helper.
+It updates the CPU worker and Lambda code before enabling the private gate;
+both public paid gates and GPU processing stay disabled. The original
+weekly-migration helper does not perform this worker upgrade.
+
 ## Implementation
 
 `strokesense/aws_app/compute.py` defines both profiles. The API selects one from
@@ -50,7 +69,8 @@ Terraform's `enable_paid_cpu_analysis` defaults to `false`. Enabling it also
 requires `enable_cpu_analysis=true`, no smoke mode, and `cpu_max_vcpus>=4`.
 Terraform still sets `PAID_BILLING_ENABLED=false`: a compute setting alone
 cannot launch a subscription or create an entitlement. The frontend continues
-to offer only Free uploads and a disabled Premium preview.
+to offer Free uploads, with the separately authorized private compute option,
+and a public Premium plan marked Coming soon.
 
 The legacy paid-credit ledger is the gated backend entitlement mechanism.
 Payment checkout, verified payment webhooks, and the advertised **3 GB weekly

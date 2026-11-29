@@ -85,7 +85,8 @@ test('analyzer explains the next step and rejects unsupported or oversized files
   assert.equal(app.objectUrls.length, 1);
   assert.equal(app.element('run-analysis').disabled, false);
   assert.equal(app.element('allow-admin-review').checked, false, 'admin review remains optional');
-  assert.equal(app.requests.length, 0, 'local selection must not upload or fetch history');
+  assert.equal(app.requests.filter(item => !item.url.endsWith('/account')).length, 0,
+    'local selection must not upload or fetch history; account balance is read separately');
   app.click('clear-file');
   assert.equal(app.element('run-analysis').disabled, true);
   assert.match(app.element('run-helper').textContent, /Choose a rowing video/);
@@ -224,8 +225,9 @@ test('the deployed free allowance denial explains the limit and stops before sub
   await app.click('run-analysis');
   assert.match(app.element('upload-feedback').textContent, /remaining 300 MB free allowance/);
   assert.match(app.element('upload-feedback').textContent, /smaller video/);
-  assert.equal(app.requests.length, 1);
-  assert.equal(app.requests[0].url, apiBase + '/uploads/start');
+  const uploads = app.requests.filter(item => !item.url.endsWith('/account'));
+  assert.equal(uploads.length, 1);
+  assert.equal(uploads[0].url, apiBase + '/uploads/start');
   assert.equal(app.storage.has(jobKey), false);
 });
 
@@ -274,7 +276,7 @@ test('sample selection cannot overwrite a newer local choice or submit an analys
   const sample = video('sample.mp4');
   assert.equal(picker.select(sample, picker.revision()), true);
   assert.equal(app.element('selected-file-name').textContent, 'sample.mp4');
-  assert.equal(app.requests.length, 0);
+  assert.equal(app.requests.filter(item => !item.url.endsWith('/account')).length, 0);
   assert.equal(app.storage.has(jobKey), false);
 });
 

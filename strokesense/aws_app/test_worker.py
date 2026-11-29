@@ -43,6 +43,16 @@ def paid_config(**changes):
     return settings
 
 
+def preview_config(**changes):
+    settings = config(
+        STROKESENSE_ANALYSIS_TIER="free", STROKESENSE_COMPUTE_MODE="premium_preview",
+        STROKESENSE_ENABLE_PREMIUM_PREVIEW="true", STROKESENSE_ENABLE_PAID_CPU="false",
+        STROKESENSE_CPU_THREADS="4",
+    )
+    settings.update(changes)
+    return settings
+
+
 class FakeS3:
     def __init__(self, data=b"synthetic bytes for contract test", expected_length=None):
         self.data = data
@@ -270,6 +280,54 @@ class CpuWorkerContractTests(unittest.TestCase):
         self.assertTrue(any(item["Key"].endswith("annotated.mp4") for item in store.puts))
         self.assertTrue(all(item["Key"].startswith(f"reports/paid/{USER}/{JOB}/") for item in store.puts))
         self.assertEqual(store.puts[-1]["Key"], paid_config()["STROKESENSE_REPORT_KEY"])
+
+    def test_private_preview_uses_four_threads_but_retains_free_report_and_media_contract(self):
+        store = FakeS3()
+
+        def fake_command(command, **kwargs):
+            media_pipeline(Path(command[4]), Path(command[command.index("--out") + 1]), kwargs["timeout"])
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(worker.subprocess, "run", side_effect=fake_command) as run:
+            worker.run_job(env=preview_config(), s3=store)
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index("--threads") + 1], "4")
+        for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+            self.assertEqual(run.call_args.kwargs["env"][name], "4")
+        payload = json.loads(store.puts[-1]["Body"])
+        self.assertEqual((payload["tier"], payload["compute_mode"], payload["schema_version"]),
+                         ("free", "premium_preview", "strokesense-free-report-v1"))
+        self.assertEqual(payload["compute_profile"], {"vcpus": 4, "memory_mib": 8192, "threads": 4})
+        self.assertTrue(all(item["Key"].startswith(f"reports/free/{USER}/{JOB}/") for item in store.puts))
+        self.assertEqual(store.puts[-1]["Key"], REPORT)
+        self.assertTrue(any(item["Key"].endswith("annotated.mp4") for item in store.puts))
+
+    def test_private_preview_rejects_missing_gate_wrong_threads_or_paid_path_before_s3(self):
+        for bad in (
+            preview_config(STROKESENSE_ENABLE_PREMIUM_PREVIEW="false"),
+            preview_config(STROKESENSE_ENABLE_PREMIUM_PREVIEW="TRUE"),
+            preview_config(STROKESENSE_ENABLE_PREMIUM_PREVIEW=""),
+            preview_config(STROKESENSE_CPU_THREADS="2"),
+            preview_config(STROKESENSE_CPU_THREADS="8"),
+            preview_config(STROKESENSE_ANALYSIS_TIER="paid"),
+            preview_config(STROKESENSE_COMPUTE_MODE="standard"),
+            preview_config(STROKESENSE_COMPUTE_MODE="unknown"),
+            preview_config(STROKESENSE_REPORT_KEY=f"reports/paid/{USER}/{JOB}/report.json"),
+            preview_config(STROKESENSE_REPORT_KEY=f"reports/free/{'c' * 24}/{JOB}/report.json"),
+        ):
+            with self.subTest(config=bad):
+                store = FakeS3()
+                with self.assertRaises(worker.WorkerError):
+                    worker.run_job(env=bad, s3=store, pipeline=valid_pipeline)
+                self.assertEqual(store.gets, [])
+                self.assertEqual(store.puts, [])
+
+    def test_private_preview_keeps_the_100_mb_download_cap(self):
+        store = FakeS3(expected_length=100_000_001)
+        with self.assertRaisesRegex(worker.WorkerError, "invalid_media_size"):
+            worker.run_job(env=preview_config(), s3=store, pipeline=valid_pipeline)
+        self.assertEqual([action for action, _ in store.gets], ["head"])
+        self.assertEqual(store.puts, [])
 
     def test_paid_requires_explicit_gate_and_matching_tier_and_threads_before_s3(self):
         for bad in (

@@ -135,6 +135,8 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         user_id = _user_id(event)
         service = _build_service()
 
+        if method == "GET" and path == "/account":
+            return _response(200, service.account_status(user_id))
         if method == "POST" and path == "/uploads/start":
             return _response(201, service.start_upload(user_id, _body(event)))
         if method == "POST" and path == "/uploads/part":

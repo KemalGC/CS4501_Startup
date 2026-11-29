@@ -1,10 +1,10 @@
 # StrokeSense AWS development website
 
-This is an **isolated copy** of the published StrokeSense design for the
-`aws-dev` branch. It does not embed the live Render bridge or send files to the
-production website. Its analyzer shows an honest, local-only preview until
-Cognito and the AWS HTTP API are deployed and configured. When real CPU
-analysis completes, it displays the self-contained HTML technique report
+This is the AWS-backed StrokeSense website for the `aws-dev` branch, deployed
+to the separate `strokesense-aws-dev` Vercel project. The analyzer uses Cognito
+sign-in, private S3 multipart uploads, and the AWS CPU analysis API. Without
+that configuration it allows local video previews and explains why analysis
+is unavailable. When real CPU analysis completes, it displays the self-contained HTML technique report
 from private S3 JSON inside a restricted sandboxed iframe, with a separate
 report download link.
 On successful analysis the browser also requests an HTML download automatically,
@@ -33,10 +33,43 @@ npm run build
 python -m http.server 8000 --directory dist
 ```
 
-Open `http://localhost:8000/demos/` to test tier selection, file validation,
-the planned Google sign-in workflow, and the no-backend state. Browser-based
+Open `http://localhost:8000/demos/` to test the sample, file validation,
+the analyzer layout, and the no-backend state. Browser-based
 Google login requires an **HTTPS deployment** and a configured Cognito client;
 it will not work using the default blank configuration.
+
+## Prepared sample and live allowance
+
+The prepared sample is the first **20.000 seconds** of the supplied rowing
+video, exported as a 1920×1080, 30 fps H.264 MP4. Its phone orientation is baked
+in and its HDR source is converted to SDR BT.709 for browser playback. The
+video-only export omits source audio, location metadata, and other data tracks.
+The poster is a frame from the same clip. Both are static files under
+`sample-media/`; the build includes them directly, without a Render proxy.
+
+`rowing-20s.mp4` is **7,773,815 bytes**, with SHA-256
+`05f0e673576a0ceb1f37eb83ca4a31ab9a0645f3535dc8432f0b56cb4a74186b`.
+Selecting **Use this sample** fetches and verifies this one fixed file before
+putting it in the normal upload selection. The user signs in and clicks
+**Start analysis** to run the same multipart upload, quota reservation, Batch
+submission, polling, report, and annotated-playback flow as a personal video.
+There is no canned success report and selecting or previewing the clip does
+not submit a job. A verified OAuth return can restore this fixed public sample;
+private files must still be selected again after login.
+
+The authenticated `GET /account` response supplies the Free meter's remaining,
+reserved, and used bytes, and the actual renewal time. The page refreshes this
+after sign-in and relevant upload/analysis transitions, and offers a manual
+Refresh button. A missing or invalid response displays an unavailable state,
+never an invented account balance. The first seven-day period starts with a
+successful upload reservation, not by viewing the page.
+
+Public Premium cards retain **Coming soon**, with a gold crown. Only an account
+whose server response grants `capabilities.premium_cpu_preview` can choose the
+private 4-vCPU preview. That request still uses `tier: "free"` and adds
+`compute_mode: "premium_preview"`; it uses the same Free allowance, 100 MB
+upload cap, and three-day report access. The frontend contains no email
+allowlist. See [private preview deployment](../infra/aws/PREMIUM_PREVIEW.md).
 
 The public `/feedback/` page replaces the private feedback-study invitation.
 Visitors can rate website usability from **1–5** and optionally leave a comment
@@ -172,7 +205,8 @@ The client expects an authenticated AWS HTTP API:
 
 | Route | Description |
 | --- | --- |
-| `POST /uploads/start` | Reserve quota; return `video_id`, `part_size_bytes`, `part_count` |
+| `GET /account` | Read the signed-in user's remaining/reserved/used Free allowance, renewal period, and private preview capability |
+| `POST /uploads/start` | Reserve quota and authorize the compute mode; return `video_id`, `part_size_bytes`, `part_count` |
 | `POST /uploads/part` | Sign the PUT for an upload part |
 | `POST /uploads/complete` | Complete multipart upload using part ETags |
 | `POST /uploads/abort` | Abort unsubmitted upload and release its reservation |
@@ -193,9 +227,8 @@ decide account eligibility.
 
 ## Approval boundary
 
-This branch contains infrastructure **code**, not provisioned infrastructure.
-Do not run `terraform apply`, enable paid credits, launch GPU EC2 instances,
-upgrade the AWS account plan, or switch the production website without explicit
-owner approval. The $100 AWS promotional credit and the AWS Free Plan have
-separate expiration dates; verify the Free Plan's actual remaining days before
-deployment.
+Publishing the website does not deploy its AWS API, worker image, or private
+account grant. Use the scoped deployment helper for the authorized private
+preview, and verify its final result before claiming access is active.
+Additional infrastructure, paid billing, GPU work, or capacity changes require
+their own authorization. Preserve the active weekly Free policy during updates.

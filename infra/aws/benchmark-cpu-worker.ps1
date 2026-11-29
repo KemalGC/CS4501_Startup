@@ -7,7 +7,7 @@ param(
 
     [string]$ImageTag = 'strokesense-aws-cpu:smoke',
 
-    [ValidateSet('free', 'paid')]
+    [ValidateSet('free', 'paid', 'preview')]
     [string]$Tier = 'free',
 
     [switch]$SkipBuild
@@ -15,9 +15,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Tier = $Tier.ToLowerInvariant()
-$allocatedCpus = if ($Tier -eq 'paid') { 4 } else { 2 }
-$memoryGiB = if ($Tier -eq 'paid') { 8 } else { 4 }
+$allocatedCpus = if ($Tier -eq 'free') { 2 } else { 4 }
+$memoryGiB = if ($Tier -eq 'free') { 4 } else { 8 }
 $maxVideoBytes = if ($Tier -eq 'paid') { 750000000 } else { 100000000 }
+$reportTier = if ($Tier -eq 'paid') { 'paid' } else { 'free' }
+$computeMode = if ($Tier -eq 'preview') { 'premium_preview' } else { 'standard' }
+$paidEnabled = if ($Tier -eq 'paid') { 'true' } else { 'false' }
+$previewEnabled = if ($Tier -eq 'preview') { 'true' } else { 'false' }
 
 $sample = Get-Item -LiteralPath $VideoPath -ErrorAction Stop
 if ($sample.PSIsContainer) {
@@ -74,7 +78,31 @@ if (-not (Test-Path -LiteralPath $metricsPath -PathType Leaf)) {
 
 # Invoke exactly the same validation that the real Batch worker executes
 # before writing report.json to S3 (bounds, metrics shape, nonzero strokes).
-$validateCode = "from pathlib import Path; from aws_app.worker import _report_payload; payload = _report_payload(Path('/output'), '0' * 32, tier='$Tier'); print('Validated worker JSON bytes:', len(payload))"
+$validateCode = @"
+from pathlib import Path
+import json
+from aws_app.worker import _require_config, _report_payload
+job = '0' * 32
+owner = '0' * 24
+environment = {
+    'STROKESENSE_JOB_ID': job,
+    'STROKESENSE_USER_HASH': owner,
+    'STROKESENSE_S3_BUCKET': 'strokesense-offline-probe',
+    'STROKESENSE_INPUT_KEY': f'uploads/{owner}/{job}/original.mp4',
+    'STROKESENSE_REPORT_KEY': f'reports/$reportTier/{owner}/{job}/report.json',
+    'STROKESENSE_ANALYSIS_TIER': '$reportTier',
+    'STROKESENSE_COMPUTE_MODE': '$computeMode',
+    'STROKESENSE_ENABLE_PAID_CPU': '$paidEnabled',
+    'STROKESENSE_ENABLE_PREMIUM_PREVIEW': '$previewEnabled',
+    'STROKESENSE_CPU_THREADS': '$allocatedCpus',
+}
+profile = _require_config(environment)[4]
+assert (profile.vcpus, profile.memory_mib, profile.threads, profile.max_video_bytes) == ($allocatedCpus, $($memoryGiB * 1024), $allocatedCpus, $maxVideoBytes)
+payload = _report_payload(Path('/output'), job, tier='$reportTier', compute_mode='$computeMode')
+report = json.loads(payload)
+assert report['tier'] == '$reportTier' and report['compute_mode'] == '$computeMode'
+print('Validated worker JSON bytes:', len(payload))
+"@
 docker run --rm --platform linux/amd64 "--cpus=$allocatedCpus" "--memory=$($memoryGiB)g" `
     --mount $outputMount --entrypoint python $ImageTag -c $validateCode
 if ($LASTEXITCODE -ne 0) {

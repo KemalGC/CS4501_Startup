@@ -271,8 +271,10 @@ appropriate frontend *public* environment settings:
 
 The website build uses `STROKESENSE_ENABLE_CPU_ANALYSIS=false` as a separate
 browser-side safety gate. Set it to `true` and redeploy the AWS-dev Vercel
-project **only after** AWS compute is enabled and verified. Premium remains a
-disabled preview. The prepared paid CPU path uses 4 vCPUs / 8 GiB / four
+project **only after** AWS compute is enabled and verified. Public Premium remains
+Coming soon. A server-allowlisted private preview can use the higher CPU profile
+while retaining the Free quota and storage tier; see
+[PREMIUM_PREVIEW.md](PREMIUM_PREVIEW.md). The prepared paid CPU path uses 4 vCPUs / 8 GiB / four
 inference threads, while Free retains 2 vCPUs / 4 GiB / two threads. The paid
 compute gate defaults off and cannot enable billing or grant account credits.
 See [PAID_CPU.md](PAID_CPU.md) for deployment order and local benchmarking.

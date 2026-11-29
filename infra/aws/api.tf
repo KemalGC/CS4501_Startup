@@ -45,6 +45,8 @@ resource "aws_lambda_function" "api" {
       PAID_BILLING_ENABLED               = "false"
       PAID_CPU_ANALYSIS_ENABLED          = tostring(var.enable_paid_cpu_analysis)
       PAID_GPU_ENABLED                   = "false"
+      PREMIUM_CPU_PREVIEW_ENABLED        = tostring(var.enable_premium_cpu_preview)
+      PREMIUM_CPU_PREVIEW_SUBS           = join(",", var.premium_cpu_preview_subs)
     }
   }
 
@@ -52,6 +54,10 @@ resource "aws_lambda_function" "api" {
     precondition {
       condition     = !var.enable_paid_cpu_analysis || (var.enable_cpu_analysis && !var.enable_cpu_smoke_queue && var.cpu_max_vcpus >= 4)
       error_message = "Paid CPU processing requires the public CPU queue and at least 4 maximum vCPUs; it cannot run in the 2-vCPU smoke configuration."
+    }
+    precondition {
+      condition     = !var.enable_premium_cpu_preview || (var.enable_cpu_analysis && !var.enable_cpu_smoke_queue && var.cpu_max_vcpus >= 4)
+      error_message = "Private Premium CPU preview requires the CPU queue, an updated preview-capable worker, and at least 4 maximum vCPUs."
     }
   }
 
@@ -94,6 +100,7 @@ resource "aws_apigatewayv2_authorizer" "cognito" {
 # record ownership and signs a short-lived S3 URL only for the right user.
 locals {
   authenticated_routes = toset([
+    "GET /account",
     "POST /uploads/start",
     "POST /uploads/part",
     "POST /uploads/complete",

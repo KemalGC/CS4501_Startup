@@ -177,3 +177,20 @@ resource "aws_iam_role_policy" "api" {
   role   = aws_iam_role.api.id
   policy = data.aws_iam_policy_document.api.json
 }
+
+# The bounded preview deployment preserves the original API policy while
+# authorizing one reviewed replacement worker definition and the same queue.
+resource "aws_iam_role_policy" "premium_preview_submit" {
+  count = var.enable_premium_cpu_preview ? 1 : 0
+  name  = "${local.prefix}-preview-submit"
+  role  = aws_iam_role.api.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "SubmitCpuPreviewDefinitionOnly"
+      Effect   = "Allow"
+      Action   = "batch:SubmitJob"
+      Resource = [aws_batch_job_queue.cpu.arn, aws_batch_job_definition.cpu.arn]
+    }]
+  })
+}

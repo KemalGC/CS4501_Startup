@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -134,6 +135,38 @@ class FakeAws:
             "period_seconds": 604800 if weekly else None,
             "limit_bytes": 300000000, "max_video_bytes": 100000000,
         }}
+
+
+class DiagnosticAws(FakeAws):
+    """Diagnostics may read configuration and validate an upload, never write."""
+
+    def __init__(self, digest):
+        super().__init__(digest)
+        self.configs[deploy.RECONCILE_NAME]["CodeSha256"] = digest
+        self.dry_runs = []
+        self.dry_run_error = None
+        self.after_dry_run = None
+
+    def call(self, *args):
+        if args[:2] == ("lambda", "update-function-code"):
+            if "--dry-run" not in args or "--no-publish" not in args:
+                raise AssertionError("Diagnostics must not upload code or publish a version")
+            name = args[args.index("--function-name") + 1]
+            if name != deploy.API_NAME:
+                raise AssertionError("The diagnostic upload check must target only the API")
+            self.assert_revision(args[args.index("--revision-id") + 1], self.configs[name])
+            self.dry_runs.append(args)
+            if self.after_dry_run:
+                self.after_dry_run(self.configs)
+            if self.dry_run_error:
+                raise deploy.DeploymentError(self.dry_run_error)
+            return {}
+        if args[:2] not in (("sts", "get-caller-identity"), ("lambda", "get-function-configuration")):
+            raise AssertionError("Diagnostics must not inspect unrelated resources")
+        return super().call(*args)
+
+    def set_environment(self, *_args, **_kwargs):
+        raise AssertionError("Diagnostics must never change the allowance gate or environment")
 
 
 class WeeklyRolloutTests(unittest.TestCase):
@@ -514,6 +547,287 @@ class WeeklyRolloutTests(unittest.TestCase):
                 archive.write(item, "aws_app/" + item.name)
         with self.assertRaisesRegex(deploy.DeploymentError, "include boto3"):
             deploy.package_hash(self.package, source)
+
+
+class SafeCliErrorTests(unittest.TestCase):
+    SECRET = "private-token-do-not-display"
+
+    def setUp(self):
+        with patch.object(deploy.shutil, "which", return_value="aws"):
+            self.cli = deploy.AwsCli("strokesense-admin")
+
+    def failure(self, stderr, *, stdout=None):
+        response = subprocess.CompletedProcess(
+            ["aws"], 255, stdout=self.SECRET if stdout is None else stdout, stderr=stderr,
+        )
+        with patch.object(deploy.subprocess, "run", return_value=response) as process, self.assertRaises(deploy.DeploymentError) as failed:
+            self.cli.call("lambda", "update-function-code", "--function-name", deploy.API_NAME)
+        self.assertEqual(process.call_count, 1, "An unclear failure must not trigger another mutation")
+        self.assertEqual(process.call_args.kwargs["env"]["AWS_CLI_ERROR_FORMAT"], "json")
+        self.assertEqual(process.call_args.kwargs["env"]["AWS_MAX_ATTEMPTS"], "1")
+        message = str(failed.exception)
+        self.assertNotIn(self.SECRET, message)
+        self.assertLess(len(message), 1000)
+        return message
+
+    def test_json_and_legacy_service_errors_show_known_code_without_private_details(self):
+        for code in ("AccessDeniedException", "PreconditionFailedException", "ResourceConflictException"):
+            for stderr in (
+                json.dumps({"Code": code, "Message": self.SECRET,
+                            "Extra": {"Environment": {"PRIVATE": self.SECRET}}}),
+                f"aws: [ERROR]: An error occurred ({code}) when calling the UpdateFunctionCode operation: {self.SECRET}",
+            ):
+                with self.subTest(code=code, structured=stderr.startswith("{")):
+                    self.assertIn(code, self.failure(stderr))
+
+    def test_unknown_code_and_raw_stdout_are_redacted(self):
+        unknown = "PrivateUnknownCode98765"
+        for stderr in (
+            json.dumps({"Code": unknown, "Message": self.SECRET}),
+            json.dumps({"Code": [self.SECRET], "Message": self.SECRET}),
+            json.dumps({"Code": {"private": self.SECRET}, "Message": self.SECRET}),
+            f"An error occurred ({unknown}) when calling the UpdateFunctionCode operation: {self.SECRET}",
+            f"unstructured failure: {self.SECRET}",
+        ):
+            with self.subTest(stderr=stderr[:20]):
+                message = self.failure(stderr)
+                self.assertNotIn(unknown, message)
+                self.assertNotIn("session expired", message.lower())
+
+    def test_transport_diagnostics_do_not_echo_endpoint_or_proxy_credentials(self):
+        for stderr, category in (
+            (f'Read timeout on endpoint URL: "https://private.example/?token={self.SECRET}"', r"(?i)timeout|timed out"),
+            (f'Failed to connect to proxy URL: "http://user:{self.SECRET}@private.example:8080"', r"(?i)proxy"),
+            (f'Could not connect to the endpoint URL: "https://private.example/?token={self.SECRET}"', r"(?i)connect|endpoint"),
+        ):
+            with self.subTest(category=category):
+                message = self.failure(stderr)
+                self.assertRegex(message, category)
+                self.assertNotIn("private.example", message)
+
+    def test_expired_tls_certificate_is_not_misreported_as_expired_login(self):
+        stderr = ("SSL validation failed for https://private.example/ "
+                  f"[SSL: CERTIFICATE_VERIFY_FAILED] certificate has expired ({self.SECRET})")
+        message = self.failure(stderr)
+        self.assertRegex(message, r"(?i)TLS|SSL|certificate")
+        self.assertNotIn("session expired", message.lower())
+        self.assertNotIn("aws login", message.lower())
+
+    def test_only_known_expired_credentials_get_login_guidance(self):
+        for code in ("ExpiredToken", "ExpiredTokenException"):
+            with self.subTest(code=code):
+                message = self.failure(json.dumps({"Code": code, "Message": self.SECRET}))
+                self.assertIn("aws login", message)
+        unknown = self.failure(f"Unrecognized operation expired while handling {self.SECRET}")
+        self.assertNotIn("aws login", unknown.lower())
+
+    def test_empty_success_output_is_allowed_only_for_explicit_upload_dry_run(self):
+        response = subprocess.CompletedProcess(["aws"], 0, stdout=" \n", stderr="")
+        with patch.object(deploy.subprocess, "run", return_value=response):
+            self.assertEqual(self.cli.call("lambda", "update-function-code", "--dry-run", "--no-publish"), {})
+            for arguments in (
+                ("lambda", "update-function-code", "--no-publish"),
+                ("lambda", "get-function-configuration"),
+                ("lambda", "update-function-configuration", "--dry-run"),
+            ):
+                with self.subTest(arguments=arguments), self.assertRaises(deploy.DeploymentError):
+                    self.cli.call(*arguments)
+
+    def test_timeout_and_process_errors_keep_captured_details_private(self):
+        for exception in (
+            subprocess.TimeoutExpired(["aws"], 180, output=self.SECRET, stderr=self.SECRET),
+            OSError(f"Could not access private path {self.SECRET}"),
+        ):
+            with self.subTest(exception=type(exception).__name__):
+                with patch.object(deploy.subprocess, "run", side_effect=exception) as process, self.assertRaises(deploy.DeploymentError) as failed:
+                    self.cli.call("lambda", "update-function-code", "--function-name", deploy.API_NAME)
+                self.assertNotIn(self.SECRET, str(failed.exception))
+                self.assertEqual(process.call_count, 1)
+
+
+class DeploymentDiagnosticTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.package = Path(temporary.name) / "retained-package.zip"
+        self.package.write_bytes(b"the exact already built package")
+        self.digest = base64.b64encode(hashlib.sha256(self.package.read_bytes()).digest()).decode()
+        self.aws = DiagnosticAws(self.digest)
+        self.messages = []
+        self.rollout = deploy.Rollout(self.aws, ACCOUNT, announce=self.messages.append,
+                                     health=lambda: self.fail("Diagnostics must not invoke the public API"))
+
+    def assert_private_read_only_result(self, result):
+        self.assertEqual(result["status"], "DIAGNOSTIC")
+        self.assertFalse(result["changes_made"])
+        serialized = json.dumps(result)
+        self.assertNotIn("do-not-print-this-value", serialized)
+        self.assertNotIn("PRIVATE_KEEP", serialized)
+        self.assertNotIn(str(self.package), serialized)
+        self.assertEqual(self.aws.mutations, [])
+
+    def test_ready_api_mismatch_dry_runs_same_zip_with_current_revision_without_writing(self):
+        api_revision = self.aws.configs[deploy.API_NAME]["RevisionId"]
+        original = deepcopy(self.aws.configs)
+        result = self.rollout.diagnose(self.package, self.digest)
+        self.assert_private_read_only_result(result)
+        self.assertFalse(result["functions"]["api"]["code_matches_package"])
+        self.assertTrue(result["functions"]["reconciler"]["code_matches_package"])
+        self.assertEqual(result["api_upload_check"]["status"], "dry_run_passed")
+        self.assertFalse(result["configuration_changed_during_diagnosis"])
+        self.assertEqual(len(self.aws.dry_runs), 1)
+        arguments = self.aws.dry_runs[0]
+        self.assertEqual(arguments[arguments.index("--zip-file") + 1], "fileb://" + str(self.package))
+        self.assertEqual(arguments[arguments.index("--revision-id") + 1], api_revision)
+        self.assertIn("--dry-run", arguments)
+        self.assertIn("--no-publish", arguments)
+        self.assertEqual(self.aws.configs, original)
+        for name in (deploy.API_NAME, deploy.RECONCILE_NAME):
+            self.assertGreaterEqual(sum(item["FunctionName"] == name for item in self.aws.observations), 2)
+
+    def test_matching_api_package_is_reported_without_any_upload_request(self):
+        self.aws.configs[deploy.API_NAME]["CodeSha256"] = self.digest
+        result = self.rollout.diagnose(self.package, self.digest)
+        self.assert_private_read_only_result(result)
+        self.assertTrue(result["functions"]["api"]["code_matches_package"])
+        self.assertEqual(result["api_upload_check"]["status"], "already_present")
+        self.assertEqual(self.aws.dry_runs, [])
+
+    def test_nonready_or_failed_function_is_readable_and_skips_upload_check(self):
+        for state, update_status in (("Active", "InProgress"), ("Failed", "Failed")):
+            with self.subTest(state=state, update_status=update_status):
+                self.aws.configs[deploy.API_NAME].update(State=state, LastUpdateStatus=update_status,
+                                                       LastUpdateStatusReasonCode="InvalidConfiguration")
+                self.aws.configs[deploy.API_NAME]["LastUpdateStatusReason"] = "do-not-print-this-value"
+                result = self.rollout.diagnose(self.package, self.digest)
+                self.assert_private_read_only_result(result)
+                self.assertEqual(result["functions"]["api"]["state"], state)
+                self.assertEqual(result["functions"]["api"]["last_update_status"], update_status)
+                self.assertEqual(result["api_upload_check"]["status"], "not_ready")
+                self.assertEqual(self.aws.dry_runs, [])
+
+    def test_matching_code_in_progress_is_not_reported_as_ready(self):
+        self.aws.configs[deploy.API_NAME].update(CodeSha256=self.digest, LastUpdateStatus="InProgress")
+        result = self.rollout.diagnose(self.package, self.digest)
+        self.assert_private_read_only_result(result)
+        self.assertTrue(result["functions"]["api"]["code_matches_package"])
+        self.assertEqual(result["functions"]["api"]["last_update_status"], "InProgress")
+        self.assertEqual(result["api_upload_check"]["status"], "not_ready")
+        self.assertEqual(self.aws.dry_runs, [])
+
+    def test_invalid_configuration_is_reported_and_blocks_dry_run(self):
+        self.aws.configs[deploy.API_NAME]["Environment"]["Variables"]["PAID_CPU_ANALYSIS_ENABLED"] = "true"
+        result = self.rollout.diagnose(self.package, self.digest)
+        self.assert_private_read_only_result(result)
+        self.assertFalse(result["functions"]["api"]["configuration_valid"])
+        self.assertEqual(result["api_upload_check"]["status"], "blocked")
+        self.assertEqual(self.aws.dry_runs, [])
+
+    def test_unknown_state_and_reason_metadata_is_never_echoed(self):
+        self.aws.configs[deploy.API_NAME].update(
+            State="do-not-print-this-value", StateReasonCode="do-not-print-this-value",
+            LastUpdateStatusReasonCode={"private": "do-not-print-this-value"},
+            StateReason="do-not-print-this-value", LastUpdateStatusReason="do-not-print-this-value",
+        )
+        result = self.rollout.diagnose(self.package, self.digest)
+        self.assert_private_read_only_result(result)
+        self.assertEqual(result["functions"]["api"]["state"], "Unknown")
+        self.assertIsNone(result["functions"]["api"]["state_reason_code"])
+        self.assertIsNone(result["functions"]["api"]["last_update_status_reason_code"])
+        self.assertEqual(result["api_upload_check"]["status"], "not_ready")
+        self.assertEqual(self.aws.dry_runs, [])
+
+    def test_wrong_account_stops_before_reading_functions_or_dry_running(self):
+        wrong = deploy.Rollout(self.aws, "000000000000", announce=self.messages.append)
+        with self.assertRaises(deploy.DeploymentError):
+            wrong.diagnose(self.package, self.digest)
+        self.assertEqual(self.aws.observations, [])
+        self.assertEqual(self.aws.dry_runs, [])
+        self.assertEqual(self.aws.mutations, [])
+
+    def test_dry_run_failure_keeps_function_summary_and_rereads_both_functions(self):
+        self.aws.dry_run_error = "AWS lambda update-function-code failed: AccessDeniedException; request permission denied."
+        result = self.rollout.diagnose(self.package, self.digest)
+        self.assert_private_read_only_result(result)
+        self.assertEqual(result["api_upload_check"]["status"], "dry_run_failed")
+        self.assertIn("AccessDeniedException", result["api_upload_check"]["error"])
+        self.assertEqual(result["functions"]["api"]["last_update_status"], "Successful")
+        self.assertTrue(result["functions"]["reconciler"]["code_matches_package"])
+        for name in (deploy.API_NAME, deploy.RECONCILE_NAME):
+            self.assertGreaterEqual(sum(item["FunctionName"] == name for item in self.aws.observations), 2)
+
+    def test_failed_dry_run_can_reveal_prior_upload_completed_without_retrying_it(self):
+        self.aws.dry_run_error = "AWS lambda update-function-code failed: ReadTimeoutError; result unknown."
+
+        def earlier_upload_finishes(configs):
+            configs[deploy.API_NAME].update(CodeSha256=self.digest, RevisionId="earlier-upload-completed")
+
+        self.aws.after_dry_run = earlier_upload_finishes
+        result = self.rollout.diagnose(self.package, self.digest)
+        self.assert_private_read_only_result(result)
+        self.assertEqual(result["api_upload_check"]["status"], "dry_run_failed")
+        self.assertIn("ReadTimeoutError", result["api_upload_check"]["error"])
+        self.assertTrue(result["functions"]["api"]["code_matches_package"])
+        self.assertEqual(result["functions"]["api"]["last_update_status"], "Successful")
+        self.assertTrue(result["configuration_changed_during_diagnosis"])
+        self.assertEqual(len(self.aws.dry_runs), 1)
+
+    def test_post_read_failure_is_explicit_and_preserves_initial_safe_summary(self):
+        original = self.aws.call
+
+        def failed_after_check(*args):
+            if (self.aws.dry_runs and args[:2] == ("lambda", "get-function-configuration")
+                    and args[args.index("--function-name") + 1] == deploy.API_NAME):
+                raise deploy.DeploymentError("AWS lambda get-function-configuration failed: ReadTimeoutError.")
+            return original(*args)
+
+        with patch.object(self.aws, "call", side_effect=failed_after_check):
+            result = self.rollout.diagnose(self.package, self.digest)
+        self.assert_private_read_only_result(result)
+        self.assertEqual(result["api_upload_check"]["status"], "dry_run_passed")
+        self.assertIn("api", result["post_read_errors"])
+        self.assertIsNone(result["configuration_changed_during_diagnosis"])
+        self.assertFalse(result["functions"]["api"]["code_matches_package"])
+        self.assertEqual(len(self.aws.dry_runs), 1)
+
+    def test_reread_detects_revision_environment_and_state_changes_during_diagnosis(self):
+        changes = (
+            lambda configs: configs[deploy.API_NAME].update(RevisionId="operator-changed-api"),
+            lambda configs: configs[deploy.API_NAME].update(LastUpdateStatus="InProgress"),
+            lambda configs: configs[deploy.RECONCILE_NAME]["Environment"]["Variables"].update(OTHER_CHANGE="do-not-print-this-value"),
+        )
+        for change in changes:
+            with self.subTest(change=change):
+                self.aws = DiagnosticAws(self.digest)
+                self.aws.after_dry_run = change
+                rollout = deploy.Rollout(self.aws, ACCOUNT, announce=self.messages.append)
+                result = rollout.diagnose(self.package, self.digest)
+                self.assert_private_read_only_result(result)
+                self.assertTrue(result["configuration_changed_during_diagnosis"])
+                self.assertEqual(result["api_upload_check"]["status"], "dry_run_passed")
+                self.assertEqual(len(self.aws.dry_runs), 1)
+
+    def test_zip_changed_after_validation_never_reaches_dry_run(self):
+        self.package.write_bytes(b"different package must not be checked")
+        result = self.rollout.diagnose(self.package, self.digest)
+        self.assert_private_read_only_result(result)
+        self.assertEqual(result["api_upload_check"]["status"], "blocked")
+        self.assertEqual(self.aws.dry_runs, [])
+        self.assertEqual(self.aws.mutations, [])
+
+    def test_main_diagnose_routes_before_normal_ready_preflight_and_prints_safe_json(self):
+        self.aws.configs[deploy.API_NAME]["LastUpdateStatus"] = "InProgress"
+        output = io.StringIO()
+        with patch.object(deploy, "AwsCli", return_value=self.aws), \
+                patch.object(deploy, "package_hash", return_value=self.digest), \
+                patch.object(deploy.Rollout, "preflight", side_effect=AssertionError("Ready preflight must not run")), \
+                redirect_stdout(output):
+            result_code = deploy.main(["--mode", "Diagnose", "--package", str(self.package)])
+        self.assertEqual(result_code, 0)
+        result = json.loads(output.getvalue())
+        self.assert_private_read_only_result(result)
+        self.assertEqual(result["api_upload_check"]["status"], "not_ready")
+        self.assertEqual(self.aws.dry_runs, [])
 
 
 if __name__ == "__main__":

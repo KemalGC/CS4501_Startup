@@ -147,6 +147,22 @@ If it reports `READY_TO_DEPLOY`, retry with the same ZIP:
 
 If the reconciler already has that exact ZIP, the helper skips its code upload and proceeds with the remaining stages. A readiness failure, different application source, concurrent configuration change, or `DISABLE_WEEKLY_BEFORE_CODE_UPDATE` result requires following the specific reported recovery; do not rebuild or disable safeguards just to bypass the check.
 
+### Diagnose an AWS CLI upload failure
+
+An AWS CLI exit code such as `255` does not identify why an upload failed. AWS documents `255` as a [general catch-all error](https://docs.aws.amazon.com/cli/latest/topic/return-codes.html). A lost response also does not prove that AWS rejected the update. Keep the original ZIP and check the current deployed code before retrying.
+
+Pull the latest deployment tooling, then run this from the repository root:
+
+```powershell
+& '.\infra\aws\deploy-weekly-allowance.ps1' -Mode Diagnose -ExpectedAccountId '851226124502' -AwsProfile 'strokesense-admin'
+```
+
+`Diagnose` verifies the account and package, reads both functions' current readiness and code-hash matches, and reports the API's allowance mode. If the API already has the exact ZIP, it skips the upload check. If the API is not ready, it reports that state instead of attempting an update. Otherwise it validates the same ZIP and current revision with `update-function-code --dry-run --no-publish`. AWS documents [`--dry-run`](https://docs.aws.amazon.com/cli/latest/reference/lambda/update-function-code.html) as checking request parameters and permissions without modifying function code. The diagnostic then reads the functions again to identify changes during the check.
+
+The diagnostic makes no code or environment changes and does not activate weekly allowances. It is separate from the full deployment preflight: a successful dry run is not proof that the rollout has completed. Share the resulting diagnostic JSON, including the API upload check, to determine the next step. The same ZIP remains usable when only deployment tooling has changed.
+
+CLI failures now report a recognized AWS error code or a fixed category such as a connection timeout, TLS validation failure, credential failure, or revision conflict. The helper requests [structured CLI errors](https://docs.aws.amazon.com/cli/latest/userguide/cli-usage-error-format.html) in its child process and also handles older CLI text errors. Raw messages, environment values, credential-bearing URLs, and private file paths remain suppressed. An unknown error stays unknown; the helper does not infer its cause from the exit code or automatically retry a write.
+
 To disable new weekly admissions while keeping ledger-aware code:
 
 ```powershell

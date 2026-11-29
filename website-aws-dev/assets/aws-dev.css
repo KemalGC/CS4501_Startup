@@ -20,7 +20,7 @@
 .aws-auth-panel h3,.aws-section-heading h3 { font-size: clamp(21px, 2.4vw, 29px); letter-spacing: -.035em; line-height: 1.24; margin: 10px 0 0; }
 .aws-auth-panel p { color: var(--muted); font-size: 14px; margin: 10px 0 0; }
 .aws-auth-actions,.aws-run-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
-.aws-button { display: inline-flex; gap: 10px; align-items: center; justify-content: center; font-size: 14px; font-weight: 800; border-radius: 999px; min-height: 48px; padding: 11px 21px; border: 1px solid transparent; cursor: pointer; text-decoration: none; transition: transform .2s, background .2s; }
+.aws-button { display: inline-flex; gap: 10px; align-items: center; justify-content: center; font-size: 14px; font-weight: 800; border-radius: 999px; min-height: 48px; padding: 11px 21px; border: 1px solid transparent; cursor: pointer; text-decoration: none; transition: transform .2s; }
 .aws-button:hover:not(:disabled) { transform: translateY(-1px); }
 .aws-button:disabled { opacity: .55; cursor: not-allowed; }
 .aws-button-primary { color: white; background: #0a4875; border-color: #0a4875; }

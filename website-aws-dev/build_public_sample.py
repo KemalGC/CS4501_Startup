@@ -58,6 +58,14 @@ def build() -> None:
         data = json.loads(metrics.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or not data:
             raise RuntimeError("Generated metrics are empty")
+        processing = (data.get("sync") or {}).get("sample_processing") or {}
+        if (processing.get("source_sha256") != SOURCE_SHA256
+                or processing.get("reuse_eligible_prefix_seconds") != 16
+                or processing.get("always_fresh_tail_seconds") != 4
+                or processing.get("observed_fresh_tail_sampled_frames") != 40
+                or processing.get("full_clip_measurements_recomputed") is not True
+                or processing.get("reused_prefix_source_frames", 0) < 120):
+            raise RuntimeError("Prepared cache or fresh four-second tail was not verified; refusing to publish")
         if report.stat().st_size == 0 or videos[0].stat().st_size == 0:
             raise RuntimeError("Generated sample artifacts are empty")
         staging = tmp_path / "publish"

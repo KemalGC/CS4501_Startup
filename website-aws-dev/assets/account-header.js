@@ -13,6 +13,9 @@
   let busy = false;
   const destinations = { '/': 'home', '/library/': 'library', '/feedback/': 'feedback', '/admin/': 'admin' };
   signIn.href = '/demos/?login=' + (destinations[window.location.pathname] || 'analyzer');
+  // Wait for the shared session before showing any Google sign-in affordance.
+  // The same token is used on the analyzer, library, and feedback pages.
+  signIn.hidden = true;
   function render() {
     const auth = session.get();
     signIn.hidden = Boolean(auth);

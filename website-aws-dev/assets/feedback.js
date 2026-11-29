@@ -47,11 +47,14 @@
 
   function renderAvailability() {
     const signedIn = Boolean(currentToken());
-    if (signIn) signIn.hidden = signedIn;
+    // Do not flash a second Google sign-in prompt while the shared session
+    // checks or refreshes credentials after navigation from the analyzer.
+    if (signIn) signIn.hidden = signedIn || checking;
     if (refresh) { refresh.hidden = !signedIn; refresh.disabled = checking || sending; }
     submit.disabled = checking || sending || !signedIn || !eligibility?.can_submit;
     if (!availability) return;
-    if (!signedIn) availability.textContent = 'Sign in to share feedback. Each account can submit one review every 7 days.';
+    if (!signedIn && checking) availability.textContent = 'Checking your existing Google session…';
+    else if (!signedIn) availability.textContent = 'Sign in to share feedback. Each account can submit one review every 7 days.';
     else if (checking) availability.textContent = 'Checking when you can submit feedback…';
     else if (!eligibility) availability.textContent = 'We could not verify your review availability. Select Check availability to try again.';
     else if (!eligibility.can_submit) availability.textContent = `You have already sent a review. You can submit another on ${nextDate(eligibility)}. One review per account every 7 days.`;

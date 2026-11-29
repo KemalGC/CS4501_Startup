@@ -70,7 +70,7 @@ test('progress panel separates uploading, video processing, and report readiness
     if (url.includes('/uploads/part')) return response({ url: `https://private.s3.amazonaws.com/part` });
     if (url.includes('/uploads/complete')) return response({});
     if (url.endsWith('/analysis/jobs') && options.method === 'POST') return response({ job_id: jobId });
-    if (url.includes('/analysis/jobs/')) return response({ status: stages[stageIndex++] || 'succeeded' });
+    if (url.includes('/analysis/jobs/')) return response({ job_id: jobId, status: stages[stageIndex++] || 'succeeded' });
     if (url.includes('/reports/')) return response({ download_url: 'https://private.s3.amazonaws.com/report.json' });
     if (url.endsWith('/report.json')) return response({ schema_version: 'strokesense-free-report-v1',
       job_id: jobId, report_html: '<html><body>OK</body></html>' });

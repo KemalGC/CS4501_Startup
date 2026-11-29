@@ -18,6 +18,12 @@ JPEG or WebP screenshots from the already downloaded report HTML; no report
 HTML is inserted into the page outside the restricted report iframe. The
 annotated video player is shown only when the backend provides an actual
 private, signed MP4/WebM URL; legacy reports display an unavailable message.
+Annotated playback and the rower frame gallery appear above the written report.
+
+New visits default to dark mode. An explicit saved light or dark preference is
+applied before the stylesheets load. Every account-enabled page loads the shared
+account-header stylesheet so the signed-in name, blue oar badge, and sign-out
+button stay compact.
 
 The uploader includes an unchecked, optional **administrator review** consent.
 The `allow_admin_review` boolean is sent with `POST /uploads/start` and defaults
@@ -58,25 +64,43 @@ not submit a job. A verified OAuth return can restore this fixed public sample;
 private files must still be selected again after login.
 
 The compatible worker can reuse verified pose detections for this exact public
-sample's first 15 seconds. The last five seconds always run fresh inference;
+sample's first 16 seconds (80%). The last four seconds always run fresh inference;
 tracking, measurements, annotated playback, and the report are computed across
 the full 20-second clip. Source/model/runtime mismatches use normal inference.
 Personal videos do not share reports or bypass their own analysis. The page
 shows real upload progress and indeterminate processing, without a simulated
 percentage or a claim that all twenty seconds were newly inferred.
+The prepared detections are part of the worker image; publishing the website or
+Lambda package alone does not activate this optimization. Rebuild and deploy a
+compatible worker image to use the updated 16-second prefix.
 
-The authenticated `GET /account` response supplies the Free meter's remaining,
-reserved, and used bytes, and the actual renewal time. The page refreshes this
-after sign-in, before each new upload, and after relevant upload/analysis
-transitions, and offers a manual Refresh button. The response also supplies
-read-only per-account daily/monthly counts and reset times with
-`admission.scope = "account"` and `policy_version = "account-v1"`. A video exceeding the
+The authenticated `GET /account` response supplies the primary **Daily analyses**
+panel: remaining submissions, the actual daily limit, and a timezone-labeled
+reset time. The deployed policy allows 15 per day; the UI uses server counts
+rather than inventing a balance. Monthly submissions appear on a compact line.
+Remaining upload bytes are secondary, with usage and weekly renewal information
+inside **Upload allowance details**. All these counters retain their distinct
+server-enforced periods.
+
+The page refreshes the account response after sign-in, before each new upload,
+and after relevant upload/analysis transitions, and offers a manual Refresh
+button. Personal submission counts require `admission.scope = "account"` and
+`policy_version = "account-v1"`. A video exceeding the
 remaining bytes or the signed-in account's submission cap disables Start; its click handler repeats
 the guard. An unreadable or malformed current response blocks new uploads.
 Only a 404 from the older, absent account route falls back to existing server
 authorization. No balance is invented. Already admitted jobs can finish and
 open reports at zero remaining allowance. The first seven-day period starts
 with a successful upload reservation, not by viewing the page.
+
+The **Currently analyzing** card retains the active job ID through a refresh,
+then obtains the file name, size, and status from the authenticated job endpoint.
+It resumes status checks without submitting a second analysis or restoring a
+stale browser-only video URL. An uploaded but unsubmitted job needs an explicit
+**Start uploaded analysis** action with a fresh account eligibility check;
+already-reserved bytes are not counted twice. An interrupted multipart upload
+can be explicitly discarded to release its reservation. Sign-out or an account
+change clears the previous account's card, and late responses cannot restore it.
 
 During a backend rollout, an older response with unscoped admission counters is
 treated as a temporary service-availability gate. Its counts are never labeled

@@ -1,14 +1,11 @@
 (function () {
   'use strict';
   const key = 'strokesense-color-theme';
-  let theme = 'light';
+  let theme = 'dark';
   try {
     const saved = window.localStorage.getItem(key);
-    theme = saved === 'dark' || saved === 'light' ? saved :
-      (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-  } catch (_) {
-    theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  }
+    if (saved === 'dark' || saved === 'light') theme = saved;
+  } catch (_) { /* Keep dark mode when preferences cannot be read. */ }
   document.documentElement.dataset.theme = theme;
 
   document.addEventListener('DOMContentLoaded', () => {

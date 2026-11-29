@@ -369,7 +369,7 @@ def main(argv=None):
     ap.add_argument('--threads', type=int, default=None, help='ONNX CPU threads, 1–64')
     ap.add_argument("--fresh", action="store_true", help="ignore previous whole-video pose results")
     ap.add_argument("--prepared-sample-cache", action="store_true",
-                    help="allow verified public-sample prefix detections; always infer the final five seconds again")
+                    help="allow verified public-sample prefix detections; always infer the final four seconds again")
     ap.add_argument("--bounded-media", action="store_true",
                     help="refuse footage whose reported size or length exceeds the public-service limits")
     a = ap.parse_args(argv)

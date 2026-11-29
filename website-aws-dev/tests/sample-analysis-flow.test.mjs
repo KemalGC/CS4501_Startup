@@ -235,7 +235,7 @@ test('the verified 20-second sample goes through real multipart upload, submissi
   assert.equal(app.mediaRenders[0][0].job_id, jobId);
   assert.equal(app.mediaRenders[0][1].annotated_video.available, true);
   assert.ok(app.historyEvents.some(event => event[0] === 'completed' && event[1] === jobId));
-  assert.equal(app.requests.filter(item => item.url === apiBase + '/account').length, 4, 'balance reads happen at auth/preflight/reservation/final outcome, not on every poll');
+  assert.equal(app.requests.filter(item => item.url === apiBase + '/account').length, 5, 'account reads cover auth, preflight, reservation, submission count, and final outcome, not every poll');
   assert.equal(app.element('allowance-meter').value, 300_000_000 - sampleBytes.length);
   assert.match(app.element('account-allowance-detail').textContent, /7\.8 MB used · 0 MB reserved/);
 });
@@ -367,7 +367,7 @@ test('balances include reservations, explain renewal timing, and never invent a 
   assert.equal(app.element('allowance-meter').value, 150_000_000);
   assert.match(app.element('account-allowance-detail').textContent, /100 MB used · 50 MB reserved/);
   assert.match(app.element('account-allowance-renewal').textContent, /Weekly upload allowance renews .+\(.+ remaining\)/);
-  assert.match(app.element('account-allowance-renewal').textContent, /separate from your daily and monthly submission counts/);
+  assert.equal(app.element('account-submissions').textContent, '15 of 15 analyses left today');
   for (const result of [json({}, 404), json({ error: { code: 'forbidden', message: 'PRIVATE ERROR' } }, 403),
     json({ capabilities: { premium_cpu_preview: false }, allowance: { ...initialAllowance(), remaining_bytes: -1 } })]) {
     const unavailable = page({ intercept: url => url === apiBase + '/account' ? result : undefined });
@@ -382,7 +382,7 @@ test('balances include reservations, explain renewal timing, and never invent a 
   }
 });
 
-test('weekly renewal keeps the real remaining days and hours separate from daily and monthly reset dates', async () => {
+test('the primary daily reset and secondary upload renewal show their own dates and time zones', async () => {
   const now = Date.UTC(2026, 10, 29, 16, 36);
   const renewal = Date.UTC(2026, 11, 6, 3, 26) / 1000;
   const admission = initialAdmission();
@@ -392,17 +392,18 @@ test('weekly renewal keeps the real remaining days and hours separate from daily
     used_bytes: 134_000_000, period_start: renewal - 604800, period_end: renewal } });
   await app.ready();
   const weekly = app.element('account-allowance-renewal').textContent;
-  const submissions = app.element('backend-detail').textContent;
+  const submissions = app.element('account-submissions-reset').textContent;
   assert.match(weekly, /6 days 10 hours remaining/);
   assert.doesNotMatch(weekly, /7 days/);
-  assert.match(weekly, /separate from your daily and monthly submission counts/);
   const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
     .formatToParts(new Date(renewal * 1000)).find(part => part.type === 'timeZoneName').value;
   assert.ok(weekly.includes(zone), 'the weekly renewal must identify the displayed time zone');
-  assert.equal(submissions.split(zone).length - 1, 2, 'both submission resets must identify the displayed time zone');
+  assert.ok(submissions.includes(zone), 'the daily reset must identify the displayed time zone');
+  assert.match(submissions, /Daily count resets/);
+  assert.doesNotMatch(app.element('backend-detail').textContent, /count resets|Weekly upload|reserved/);
   if (Intl.DateTimeFormat().resolvedOptions().timeZone === 'America/New_York') {
     assert.match(weekly, /Dec 5, 10:26 PM EST/);
-    assert.match(submissions, /Daily submission count resets Nov 29, 7:00 PM EST; monthly count resets Nov 30, 7:00 PM EST/);
+    assert.match(submissions, /Daily count resets Nov 29, 7:00 PM EST/);
   }
   assert.equal(app.element('account-allowance').textContent, '166 MB left of 300 MB');
   assert.equal(app.posts().length, 0);
@@ -534,6 +535,8 @@ test('cancelling a sample upload refreshes its released reservation without subm
   await app.sample();
   const running = app.click('run-analysis');
   await eventually(() => started && app.element('account-allowance-detail').textContent.includes('reserved for uploads'));
+  assert.equal(app.storage.get(activeJobKey), jobId, 'persist the upload ID before transferring parts so refresh can recover its state');
+  assert.equal(app.element('current-analysis-name').textContent, sampleName);
   assert.ok(app.element('allowance-meter').value < 300_000_000);
   app.click('cancel-upload');
   await running;
@@ -541,6 +544,27 @@ test('cancelling a sample upload refreshes its released reservation without subm
   assert.equal(app.element('account-allowance').textContent, '300 MB left of 300 MB');
   assert.equal(app.requests.filter(item => item.url === apiBase + '/uploads/abort').length, 1);
   assert.equal(app.requests.filter(item => item.url === apiBase + '/analysis/jobs').length, 0);
+});
+
+test('cancelling before a late upload-start or completion response still aborts the same owned reservation', async () => {
+  for (const endpoint of ['/uploads/start', '/uploads/complete']) {
+    const pending = deferred();
+    const app = page({ intercept: url => url === apiBase + endpoint ? pending.promise : undefined });
+    await app.ready();
+    await app.sample();
+    const running = app.click('run-analysis');
+    await eventually(() => app.requests.some(item => item.url === apiBase + endpoint));
+    app.click('cancel-upload');
+    pending.resolve(json(endpoint === '/uploads/start'
+      ? { video_id: jobId, part_size_bytes: partSize, part_count: 2 } : {}));
+    await running;
+    await app.ready();
+    assert.equal(app.requests.filter(item => item.url === apiBase + '/uploads/abort').length, 1, endpoint);
+    assert.equal(app.requests.filter(item => item.url === apiBase + '/analysis/jobs').length, 0, endpoint);
+    assert.equal(app.storage.has(activeJobKey), false, endpoint);
+    assert.equal(app.element('current-analysis').hidden, true, endpoint);
+    assert.match(app.element('upload-feedback').textContent, /Upload cancelled/);
+  }
 });
 
 test('exhausted Free bytes disable new sample analyses even when the click handler is called directly', async () => {
@@ -586,7 +610,8 @@ test('individual daily and monthly caps prevent new uploads and show the account
     await app.sample();
     assert.equal(app.element('run-analysis').disabled, true);
     assert.equal(app.element('run-analysis').textContent, 'Your analysis limit reached');
-    assert.match(app.element('backend-detail').textContent, new RegExp('Your account.*' + period + ' limit.*resets'));
+    assert.match(app.element('run-helper').textContent, new RegExp('Your account.*' + period + ' limit.*resets'));
+    assert.match(app.element('account-submissions-reset').textContent, new RegExp(period === 'monthly' ? 'Monthly count resets' : 'Daily count resets'));
     assert.doesNotMatch(app.element('backend-detail').textContent, /shared|across all accounts/i);
     assert.equal(app.element('account-allowance').textContent, '300 MB left of 300 MB');
     await app.click('run-analysis');
@@ -597,7 +622,7 @@ test('individual daily and monthly caps prevent new uploads and show the account
   }
 });
 
-test('verified per-account counts show only that account remaining submissions and both reset times', async () => {
+test('verified per-account daily counts are primary with compact monthly usage and a real meter', async () => {
   const admission = initialAdmission();
   admission.daily.used = 13;
   admission.daily.remaining = 2;
@@ -605,12 +630,18 @@ test('verified per-account counts show only that account remaining submissions a
   admission.monthly.remaining = 17;
   const app = page({ admission });
   await app.ready();
-  assert.match(app.element('backend-detail').textContent, /Your account: 2 of 15 submissions left today · 17 of 50 left this month/);
-  assert.match(app.element('backend-detail').textContent, /Daily submission count resets .*; monthly count resets /);
+  assert.equal(app.element('account-submissions').textContent, '2 of 15 analyses left today');
+  assert.equal(app.element('account-submissions-detail').textContent, '13 used today · 17 of 50 left this month.');
+  assert.equal(app.element('submission-meter').max, 15);
+  assert.equal(app.element('submission-meter').value, 2);
+  assert.equal(app.element('submission-meter').hidden, false);
+  assert.match(app.element('account-submissions-reset').textContent, /Daily count resets /);
   assert.doesNotMatch(app.element('backend-detail').textContent, /shared|across all accounts/i);
   app.click('google-logout');
-  assert.doesNotMatch(app.element('backend-detail').textContent, /2 of 15|17 of 50/);
-  assert.match(app.element('backend-detail').textContent, /Sign in to see your own/);
+  assert.doesNotMatch(app.element('account-submissions').textContent, /2 of 15|17 of 50/);
+  assert.equal(app.element('submission-meter').hidden, true);
+  assert.equal(app.element('account-submissions-detail').textContent, '');
+  assert.match(app.element('backend-detail').textContent, /Sign in to see your daily/);
 });
 
 test('the analyzer displays the verified server limit instead of hardcoding the new daily default during rollout', async () => {
@@ -618,11 +649,12 @@ test('the analyzer displays the verified server limit instead of hardcoding the 
   admission.daily = { ...admission.daily, limit: 5, used: 1, remaining: 4 };
   const app = page({ admission });
   await app.ready();
-  assert.match(app.element('backend-detail').textContent, /Your account: 4 of 5 submissions left today/);
-  assert.doesNotMatch(app.element('backend-detail').textContent, /of 15/);
+  assert.equal(app.element('account-submissions').textContent, '4 of 5 analyses left today');
+  assert.equal(app.element('submission-meter').max, 5);
+  assert.doesNotMatch(app.element('account-submissions').textContent, /of 15/);
   app.admission(initialAdmission());
   await app.click('refresh-account');
-  assert.match(app.element('backend-detail').textContent, /Your account: 15 of 15 submissions left today/);
+  assert.equal(app.element('account-submissions').textContent, '15 of 15 analyses left today');
 });
 
 test('older service counters are never displayed as personal limits and a rollout to account limits releases the old gate', async () => {
@@ -641,14 +673,17 @@ test('older service counters are never displayed as personal limits and a rollou
   await app.click('refresh-account');
   assert.equal(app.element('run-analysis').disabled, true);
   assert.equal(app.element('run-analysis').textContent, 'Analysis temporarily paused');
-  assert.match(app.element('backend-detail').textContent, /analysis service is temporarily limiting/);
+  assert.match(app.element('backend-detail').textContent, /New analyses are temporarily limited/);
+  assert.equal(app.element('account-submissions').textContent, 'Daily count unavailable');
+  assert.equal(app.element('submission-meter').hidden, true);
   assert.doesNotMatch(app.element('backend-detail').textContent, /Your account has reached|shared|across all accounts/i);
   await app.click('run-analysis');
   assert.equal(app.posts().length, 0);
   app.admission(initialAdmission());
   await app.click('refresh-account');
   assert.equal(app.element('run-analysis').disabled, false);
-  assert.match(app.element('backend-detail').textContent, /Your account: 15 of 15.*50 of 50/);
+  assert.equal(app.element('account-submissions').textContent, '15 of 15 analyses left today');
+  assert.match(app.element('account-submissions-detail').textContent, /50 of 50 left this month/);
 });
 
 test('unknown or incomplete admission scopes cannot be mistaken for personal counters', async () => {
@@ -662,6 +697,8 @@ test('unknown or incomplete admission scopes cannot be mistaken for personal cou
     assert.equal(app.element('run-analysis').disabled, true, JSON.stringify(changes));
     assert.match(app.element('run-helper').textContent, /could not confirm/);
     assert.doesNotMatch(app.element('backend-detail').textContent, /Your account:|15 of 15|50 of 50/);
+    assert.equal(app.element('account-submissions').textContent, 'Daily count unavailable');
+    assert.equal(app.element('submission-meter').hidden, true);
     await app.click('run-analysis');
     assert.equal(app.posts().length, 0);
   }

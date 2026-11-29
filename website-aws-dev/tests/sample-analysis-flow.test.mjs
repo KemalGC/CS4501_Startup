@@ -5,6 +5,9 @@ import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 
 const client = readFileSync(new URL('../assets/aws-client.js', import.meta.url), 'utf8');
+const backendLibrary = readFileSync(new URL('../../strokesense/aws_app/library.py', import.meta.url), 'utf8');
+const historyPageLimit = Number(backendLibrary.match(/^MAX_PAGE_SIZE = (\d+)$/m)?.[1]);
+assert.ok(Number.isSafeInteger(historyPageLimit) && historyPageLimit > 0, 'The history fixture must enforce the backend page-size contract');
 const sampleClient = readFileSync(new URL('../assets/sample-video.js', import.meta.url), 'utf8');
 const sampleBytes = readFileSync(new URL('../sample-media/rowing-20s.mp4', import.meta.url));
 const samplePath = '/sample-media/rowing-20s.mp4';
@@ -20,7 +23,7 @@ const reportHtml = '<html><body>Report generated for this uploaded sample and jo
 const json = (body = {}, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { 'Content-Type': 'application/json' }
 });
-const auth = () => JSON.stringify({ accessToken: 'test-access-token', expiresAt: Date.now() + 600_000 });
+const auth = (now = Date.now()) => JSON.stringify({ accessToken: 'test-access-token', expiresAt: now + 600_000 });
 const initialAllowance = () => ({ policy_version: 'weekly-v1', limit_bytes: 300_000_000,
   remaining_bytes: 300_000_000, reserved_bytes: 0, used_bytes: 0,
   period_seconds: 604800, period_start: null, period_end: null });
@@ -44,14 +47,19 @@ async function eventually(check, message = 'Expected browser state did not arriv
 }
 
 function page({ signedIn = true, storage = new Map(), search = '', preview = false,
-  allowance = initialAllowance(), admission = initialAdmission(), intercept = () => undefined, states = ['runnable', 'running', 'succeeded'] } = {}) {
-  if (signedIn && !storage.has(authKey)) storage.set(authKey, auth());
+  allowance = initialAllowance(), admission = initialAdmission(), intercept = () => undefined, states = ['runnable', 'running', 'succeeded'], now } = {}) {
+  if (signedIn && !storage.has(authKey)) storage.set(authKey, auth(now));
+  const PageDate = now === undefined ? Date : class extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  };
   const elements = new Map();
   const requests = [];
   const navigation = [];
   const historyEvents = [];
   const mediaRenders = [];
   const balanceLabels = [];
+  const feedbackMessages = [];
   const timers = new Map();
   const events = new Map();
   let timerId = 0;
@@ -69,6 +77,7 @@ function page({ signedIn = true, storage = new Map(), search = '', preview = fal
       set textContent(value) {
         this._textContent = String(value);
         if (id === 'account-allowance') balanceLabels.push(this._textContent);
+        if (id === 'upload-feedback') feedbackMessages.push(this._textContent);
       },
       classList: { toggle() {}, add() {}, remove() {} },
       setAttribute(name, value) { this.attributes.set(name, String(value)); },
@@ -102,7 +111,13 @@ function page({ signedIn = true, storage = new Map(), search = '', preview = fal
       headers: { 'Content-Type': 'video/mp4', 'Content-Length': String(sampleBytes.length) }
     });
     if (url === apiBase + '/account') return json({ capabilities: { premium_cpu_preview: capability }, allowance: balance, admission: submissionLimits });
-    if (url.startsWith(apiBase + '/analysis/jobs?')) return json({ jobs: [], next_cursor: null });
+    if (url.startsWith(apiBase + '/analysis/jobs?')) {
+      const pageSize = new URL(url).searchParams.get('limit') || '';
+      if (!/^\d+$/.test(pageSize) || Number(pageSize) < 1 || Number(pageSize) > historyPageLimit) {
+        return json({ error: { code: 'invalid_page_size' } }, 400);
+      }
+      return json({ jobs: [], next_cursor: null });
+    }
     if (url.endsWith('/oauth2/token')) return json({ access_token: 'test-access-token', expires_in: 3600 });
     if (url === apiBase + '/uploads/start') {
       const body = JSON.parse(options.body);
@@ -149,11 +164,11 @@ function page({ signedIn = true, storage = new Map(), search = '', preview = fal
       return replacement === undefined ? defaultRequest(url, options) : replacement;
     },
     crypto: webcrypto, URL: LocalURL, URLSearchParams, File, Blob, Uint8Array, AbortController,
-    TextEncoder, atob, btoa, Date, Promise,
+    TextEncoder, atob, btoa, Date: PageDate, Promise,
     setTimeout(callback, delay) {
       const id = ++timerId;
       if (delay === 5000) queueMicrotask(callback);
-      else timers.set(id, callback);
+      else timers.set(id, { callback, delay });
       return id;
     },
     clearTimeout: id => timers.delete(id)
@@ -161,7 +176,12 @@ function page({ signedIn = true, storage = new Map(), search = '', preview = fal
   runInNewContext(client, context);
   runInNewContext(sampleClient, context);
   return {
-    element, storage, requests, navigation, historyEvents, mediaRenders, balanceLabels, window, events,
+    element, storage, requests, navigation, historyEvents, mediaRenders, balanceLabels, feedbackMessages, window, events,
+    expireTimeouts(delay) {
+      for (const [id, timer] of timers) {
+        if (timer.delay === delay) { timers.delete(id); timer.callback(); }
+      }
+    },
     click: id => element(id).click(),
     async sample() {
       element('use-sample-video').click();
@@ -346,7 +366,8 @@ test('balances include reservations, explain renewal timing, and never invent a 
   assert.equal(app.element('account-allowance').textContent, '150 MB left of 300 MB');
   assert.equal(app.element('allowance-meter').value, 150_000_000);
   assert.match(app.element('account-allowance-detail').textContent, /100 MB used · 50 MB reserved/);
-  assert.match(app.element('account-allowance-renewal').textContent, /Renews .+\(in about 7 days\)/);
+  assert.match(app.element('account-allowance-renewal').textContent, /Weekly upload allowance renews .+\(.+ remaining\)/);
+  assert.match(app.element('account-allowance-renewal').textContent, /separate from your daily and monthly submission counts/);
   for (const result of [json({}, 404), json({ error: { code: 'forbidden', message: 'PRIVATE ERROR' } }, 403),
     json({ capabilities: { premium_cpu_preview: false }, allowance: { ...initialAllowance(), remaining_bytes: -1 } })]) {
     const unavailable = page({ intercept: url => url === apiBase + '/account' ? result : undefined });
@@ -358,6 +379,55 @@ test('balances include reservations, explain renewal timing, and never invent a 
     unavailable.choose(new File(['video'], 'rowing.mp4', { type: 'video/mp4' }));
     assert.equal(unavailable.element('run-analysis').disabled, result.status !== 404,
       'only the older missing account route can fall back to server-side upload authorization');
+  }
+});
+
+test('weekly renewal keeps the real remaining days and hours separate from daily and monthly reset dates', async () => {
+  const now = Date.UTC(2026, 10, 29, 16, 36);
+  const renewal = Date.UTC(2026, 11, 6, 3, 26) / 1000;
+  const admission = initialAdmission();
+  admission.daily.resets_at = Date.UTC(2026, 10, 30) / 1000;
+  admission.monthly.resets_at = Date.UTC(2026, 11, 1) / 1000;
+  const app = page({ now, admission, allowance: { ...initialAllowance(), remaining_bytes: 166_000_000,
+    used_bytes: 134_000_000, period_start: renewal - 604800, period_end: renewal } });
+  await app.ready();
+  const weekly = app.element('account-allowance-renewal').textContent;
+  const submissions = app.element('backend-detail').textContent;
+  assert.match(weekly, /6 days 10 hours remaining/);
+  assert.doesNotMatch(weekly, /7 days/);
+  assert.match(weekly, /separate from your daily and monthly submission counts/);
+  const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
+    .formatToParts(new Date(renewal * 1000)).find(part => part.type === 'timeZoneName').value;
+  assert.ok(weekly.includes(zone), 'the weekly renewal must identify the displayed time zone');
+  assert.equal(submissions.split(zone).length - 1, 2, 'both submission resets must identify the displayed time zone');
+  if (Intl.DateTimeFormat().resolvedOptions().timeZone === 'America/New_York') {
+    assert.match(weekly, /Dec 5, 10:26 PM EST/);
+    assert.match(submissions, /Daily submission count resets Nov 29, 7:00 PM EST; monthly count resets Nov 30, 7:00 PM EST/);
+  }
+  assert.equal(app.element('account-allowance').textContent, '166 MB left of 300 MB');
+  assert.equal(app.posts().length, 0);
+});
+
+test('renewal countdown handles near-boundary times without rounding up or inventing a renewed balance', async () => {
+  const now = Date.UTC(2026, 10, 29, 16, 36);
+  const cases = [
+    [604800, '7 days remaining'],
+    [86399, '23 hours 59 minutes remaining'],
+    [3599, '59 minutes remaining'],
+    [30, 'Less than a minute remaining'],
+    [0, 'renewal time has arrived'],
+    [-60, 'renewal time has arrived']
+  ];
+  for (const [seconds, expected] of cases) {
+    const end = now / 1000 + seconds;
+    const app = page({ now, allowance: { ...initialAllowance(), remaining_bytes: 166_000_000,
+      used_bytes: 134_000_000, period_start: end - 604800, period_end: end } });
+    await app.ready();
+    const text = app.element('account-allowance-renewal').textContent;
+    assert.ok(text.includes(expected), `${seconds}s: ${text}`);
+    if (seconds <= 0) assert.match(text, /Select Refresh.*amount above is from the last check/);
+    assert.equal(app.element('account-allowance').textContent, '166 MB left of 300 MB');
+    assert.equal(app.posts().length, 0);
   }
 });
 
@@ -536,7 +606,7 @@ test('verified per-account counts show only that account remaining submissions a
   const app = page({ admission });
   await app.ready();
   assert.match(app.element('backend-detail').textContent, /Your account: 2 of 15 submissions left today · 17 of 50 left this month/);
-  assert.match(app.element('backend-detail').textContent, /Daily limit resets .*; monthly limit resets /);
+  assert.match(app.element('backend-detail').textContent, /Daily submission count resets .*; monthly count resets /);
   assert.doesNotMatch(app.element('backend-detail').textContent, /shared|across all accounts/i);
   app.click('google-logout');
   assert.doesNotMatch(app.element('backend-detail').textContent, /2 of 15|17 of 50/);
@@ -748,8 +818,8 @@ test('an editable analysis name changes stored display metadata while preserving
 
 test('a normalized duplicate on a later owner-history page prompts an inline rename before reserving bytes', async () => {
   const app = page({ intercept: url => {
-    if (url === apiBase + '/analysis/jobs?limit=50') return json({ jobs: [], next_cursor: 'next-owner-page' });
-    if (url === apiBase + '/analysis/jobs?limit=50&cursor=next-owner-page') return json({ jobs: [
+    if (url === apiBase + '/analysis/jobs?limit=30') return json({ jobs: [], next_cursor: 'next-owner-page' });
+    if (url === apiBase + '/analysis/jobs?limit=30&cursor=next-owner-page') return json({ jobs: [
       { job_id: 'a'.repeat(32), filename: ' ＲＯＷＩＮＧ-test.MP4 ', status: 'succeeded' }
     ], next_cursor: null });
   } });
@@ -809,29 +879,105 @@ test('invalid analysis names are corrected on the website without replacing the 
   assert.equal(app.element('analysis-name-feedback').hidden, true);
 });
 
-test('a history network failure is not called a duplicate and cannot silently skip the name check', async () => {
-  const app = page({ intercept: url => url.startsWith(apiBase + '/analysis/jobs?')
-    ? Promise.reject(new TypeError('Failed to fetch')) : undefined });
+test('the name check uses the page size accepted by the real owner-history API', async () => {
+  const app = page();
   await app.ready();
   app.choose(new File(['local footage'], 'rowing.mp4', { type: 'video/mp4' }));
   await app.click('run-analysis');
-  assert.equal(app.posts().length, 0);
-  assert.match(app.element('upload-feedback').textContent, /Could not check.*connection.*not been uploaded/);
-  assert.doesNotMatch(app.element('upload-feedback').textContent, /already exists|duplicate|Change the analysis name/i);
-  assert.equal(app.element('analysis-name').value, 'rowing.mp4');
-  assert.equal(app.element('analysis-name-feedback').hidden, true);
-  assert.equal(app.element('local-preview').hidden, false);
+  const history = app.requests.find(item => item.url.startsWith(apiBase + '/analysis/jobs?'));
+  assert.ok(Number(new URL(history.url).searchParams.get('limit')) <= historyPageLimit);
+  assert.ok(!app.feedbackMessages.some(message => /names could not be checked/.test(message)));
+  assert.equal(app.element('analysis-result').hidden, false);
 });
 
-test('a repeated history cursor stops the name check with honest retry guidance', async () => {
+test('a history network failure remains advisory while the chosen name and original video are uploaded intact', async () => {
+  const app = page({ intercept: url => url.startsWith(apiBase + '/analysis/jobs?')
+    ? Promise.reject(new TypeError('Failed to fetch')) : undefined });
+  await app.ready();
+  const original = new File(['local footage'], 'rowing.mp4', { type: 'video/mp4' });
+  app.choose(original);
+  app.element('analysis-name').value = 'Morning crew';
+  app.element('analysis-name').listeners.get('input')();
+  await app.click('run-analysis');
+  const start = app.requests.find(item => item.url === apiBase + '/uploads/start');
+  assert.equal(JSON.parse(start.options.body).filename, 'Morning crew');
+  assert.equal(await app.requests.find(item => item.options.method === 'PUT').options.body.text(), await original.text());
+  assert.ok(app.feedbackMessages.some(message => /names could not be checked.*Continuing with your chosen name/.test(message)));
+  assert.ok(!app.feedbackMessages.some(message => /already exists|duplicate|Change the analysis name/i.test(message)));
+  assert.equal(app.element('analysis-name').value, 'Morning crew');
+  assert.equal(app.element('analysis-name-feedback').hidden, true);
+  assert.equal(app.element('local-preview').hidden, false);
+  assert.equal(app.element('analysis-result').hidden, false);
+});
+
+test('a repeated history cursor stops the optional lookup without blocking an authorized upload', async () => {
   const app = page({ intercept: url => url.startsWith(apiBase + '/analysis/jobs?')
     ? json({ jobs: [], next_cursor: 'same-page' }) : undefined });
   await app.ready();
   app.choose(new File(['local footage'], 'rowing.mp4', { type: 'video/mp4' }));
   await app.click('run-analysis');
   assert.equal(app.requests.filter(item => item.url.startsWith(apiBase + '/analysis/jobs?')).length, 2);
-  assert.equal(app.posts().length, 0);
-  assert.match(app.element('upload-feedback').textContent, /full analysis history could not be checked/);
+  assert.equal(app.element('analysis-result').hidden, false);
+  assert.ok(app.feedbackMessages.some(message => /names could not be checked/.test(message)));
+});
+
+test('unavailable or malformed history does not become an upload authorization requirement', async () => {
+  for (const result of [json({}, 404), json({}, 503), json({ jobs: null }), json({ jobs: [], next_cursor: 1 })]) {
+    const app = page({ intercept: url => url.startsWith(apiBase + '/analysis/jobs?') ? result : undefined });
+    await app.ready();
+    app.choose(new File(['local footage'], 'rowing.mp4', { type: 'video/mp4' }));
+    await app.click('run-analysis');
+    assert.equal(app.element('analysis-result').hidden, false);
+    assert.equal(app.requests.filter(item => item.url === apiBase + '/uploads/start').length, 1);
+  }
+});
+
+test('history authentication or access errors still stop before an upload is reserved', async () => {
+  for (const status of [401, 403]) {
+    const app = page({ intercept: url => url.startsWith(apiBase + '/analysis/jobs?')
+      ? json({ error: { code: status === 401 ? 'unauthorized' : 'forbidden' } }, status) : undefined });
+    await app.ready();
+    app.choose(new File(['local footage'], 'rowing.mp4', { type: 'video/mp4' }));
+    await app.click('run-analysis');
+    assert.equal(app.posts().length, 0);
+    assert.equal(app.element('analysis-name').value, 'rowing.mp4');
+    assert.equal(app.element('local-preview').hidden, false);
+    assert.ok(!app.feedbackMessages.some(message => /Continuing with your chosen name/.test(message)));
+  }
+});
+
+test('a stalled history lookup is cancelled after its deadline and cannot indefinitely block an upload', async () => {
+  const app = page({ intercept: url => url.startsWith(apiBase + '/analysis/jobs?') ? new Promise(() => {}) : undefined });
+  await app.ready();
+  app.choose(new File(['local footage'], 'rowing.mp4', { type: 'video/mp4' }));
+  const analysis = app.click('run-analysis');
+  await eventually(() => app.requests.some(item => item.url.startsWith(apiBase + '/analysis/jobs?')));
+  const history = app.requests.find(item => item.url.startsWith(apiBase + '/analysis/jobs?'));
+  app.expireTimeouts(4000);
+  await analysis;
+  assert.equal(history.options.signal.aborted, true);
+  assert.equal(app.element('analysis-result').hidden, false);
+  assert.equal(app.requests.filter(item => item.url === apiBase + '/uploads/start').length, 1);
+});
+
+test('cancelling or changing accounts during optional history lookup never uploads under a different owner', async () => {
+  for (const action of ['cancel', 'signout', 'different-owner']) {
+    const history = deferred();
+    const app = page({ intercept: url => url.startsWith(apiBase + '/analysis/jobs?') ? history.promise : undefined });
+    await app.ready();
+    app.choose(new File(['local footage'], 'rowing.mp4', { type: 'video/mp4' }));
+    const analysis = app.click('run-analysis');
+    await eventually(() => app.requests.some(item => item.url.startsWith(apiBase + '/analysis/jobs?')));
+    if (action === 'cancel') app.click('cancel-upload');
+    else if (action === 'signout') app.storage.delete(authKey);
+    else app.storage.set(authKey, JSON.stringify({ accessToken: 'different-owner', expiresAt: Date.now() + 600_000 }));
+    history.resolve(json({ jobs: [], next_cursor: null }));
+    await analysis;
+    assert.equal(app.posts().length, 0, action);
+    assert.equal(app.element('analysis-name').value, 'rowing.mp4');
+    assert.equal(app.element('local-preview').hidden, false);
+    assert.equal(app.element('analysis-name-feedback').hidden, true);
+  }
 });
 
 test('a private-storage network failure preserves the name and local file without suggesting a duplicate', async () => {

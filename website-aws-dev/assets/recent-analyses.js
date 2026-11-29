@@ -235,7 +235,7 @@
     ui.list.replaceChildren(...jobs.map(job => historyCard(job, expanded.has(job.job_id))));
     ui.list.hidden = jobs.length === 0;
     notice(jobs.length ? 'Your latest ' + jobs.length + ' analysis sessions. Expand any row to review it.'
-      : 'No analyses yet. Your submitted videos will appear here automatically.');
+      : 'Your logbook starts with one clip. Analyze a rowing video to add your first session.');
   }
 
   function signedOut() {

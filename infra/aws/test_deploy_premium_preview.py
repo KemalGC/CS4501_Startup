@@ -515,6 +515,18 @@ class PreviewDeploymentTests(unittest.TestCase):
         self.assertEqual(self.aws.mutations, [])
         self.assertEqual(self.local.calls, [])
 
+    def test_docker_push_failure_stops_before_definition_policy_route_or_lambda_changes(self):
+        original_run = self.local.run
+        def fail_push(args, **kwargs):
+            if args[:2] == ["docker", "push"]:
+                raise preview.DeploymentError("Docker diagnostic [transfer_interrupted].")
+            return original_run(args, **kwargs)
+        with patch.object(self.local, "run", side_effect=fail_push):
+            with self.assertRaisesRegex(preview.DeploymentError, "transfer_interrupted"):
+                self.deploy()
+        self.assertEqual(self.aws.mutations, [])
+        self.assertNotEqual(self.aws.configs[weekly.API_NAME]["CodeSha256"], self.prepared.package_digest)
+
 
 class LocalBuildTests(unittest.TestCase):
     def test_same_immutable_image_benchmarked_at_two_and_four_cpus_and_zip_reused(self):
@@ -567,6 +579,138 @@ class LocalBuildTests(unittest.TestCase):
         self.assertNotIn(TOKEN, str(error.exception))
         self.assertIn("docker info", str(error.exception))
 
+    def test_matching_local_image_and_zip_are_reused_without_rebuilding(self):
+        local = preview.LocalBuild("powershell.exe", announce=lambda _: None)
+        def run(args, **kwargs):
+            if args[:2] == ["docker", "info"]:
+                return "linux\n"
+            if args[:3] == ["docker", "image", "ls"]:
+                return IMAGE_ID
+            if args[0] == "powershell.exe" and "-Tier" in args and "-SkipBuild" in args:
+                return "CPU container benchmark PASSED.\nElapsed seconds: 12.5\nUsable strokes: 9\n"
+            self.fail("Unexpected local mutation: " + repr(args))
+        with patch.object(local, "run", side_effect=run) as commands, \
+                patch.object(local, "commit", return_value=COMMIT), \
+                patch.object(local, "inspect_image", return_value=IMAGE_ID), \
+                patch.object(preview, "sha256", return_value=preview.SAMPLE_SHA256), \
+                patch.object(weekly, "package_hash", return_value="valid-zip"):
+            prepared = local.prepare(COMMIT)
+        self.assertEqual(prepared.image_id, IMAGE_ID)
+        self.assertEqual(prepared.package_digest, "valid-zip")
+        self.assertEqual(sum(call.args[0][0] == "powershell.exe" for call in commands.call_args_list), 2)
+
+    def test_check_reports_matching_artifacts_without_build_benchmark_login_or_push(self):
+        local = preview.LocalBuild("powershell.exe")
+        image = [{"Os": "linux", "Architecture": "amd64", "Id": IMAGE_ID,
+                  "Config": {"Labels": {"org.opencontainers.image.revision": COMMIT},
+                             "Env": ["PRIVATE_VALUE=" + TOKEN, EMAIL, SUBJECT]}}]
+        with patch.object(local, "run", side_effect=[IMAGE_ID, json.dumps(image)]) as commands, \
+                patch.object(weekly, "package_hash", return_value="valid-zip"):
+            result = local.check_artifacts(COMMIT)
+        self.assertEqual(result["docker_image"]["status"], "verified")
+        self.assertEqual(result["docker_image"]["image_id"], IMAGE_ID)
+        self.assertEqual(result["lambda_zip"], {"status": "verified", "matches_application_source": True})
+        self.assertTrue(result["benchmarks_required_on_deploy"])
+        self.assertFalse(result["changes_made"])
+        self.assertEqual([call.args[0][:3] for call in commands.call_args_list],
+                         [["docker", "image", "ls"], ["docker", "image", "inspect"]])
+        for private in (TOKEN, EMAIL, SUBJECT):
+            self.assertNotIn(private, json.dumps(result))
+
+    def test_check_reports_missing_or_unverified_artifacts_without_rebuilding(self):
+        local = preview.LocalBuild("powershell.exe")
+        for exists, status in ((False, "missing"), (True, "not_verified")):
+            with self.subTest(package_exists=exists), patch.object(local, "run", return_value="") as commands, \
+                    patch.object(weekly, "package_hash", side_effect=preview.DeploymentError(TOKEN)), \
+                    patch.object(Path, "is_file", return_value=exists):
+                result = local.check_artifacts(COMMIT)
+            self.assertEqual(result["docker_image"]["status"], "missing")
+            self.assertEqual(result["lambda_zip"]["status"], status)
+            self.assertEqual(commands.call_count, 1)
+            self.assertNotIn(TOKEN, json.dumps(result))
+
+    def test_check_with_unavailable_docker_or_mismatched_image_keeps_details_private(self):
+        local = preview.LocalBuild("powershell.exe")
+        for outputs, status in (([preview.DeploymentError(TOKEN)], "unavailable"),
+                                ([IMAGE_ID, json.dumps([{"Config": {"Env": [EMAIL, TOKEN]}}])], "not_verified")):
+            with self.subTest(status=status), patch.object(local, "run", side_effect=outputs), \
+                    patch.object(weekly, "package_hash", return_value="valid-zip"):
+                result = local.check_artifacts(COMMIT)
+            self.assertEqual(result["docker_image"]["status"], status)
+            self.assertEqual(result["lambda_zip"]["status"], "verified")
+            self.assertNotIn(TOKEN, json.dumps(result))
+            self.assertNotIn(EMAIL, json.dumps(result))
+
+
+class DockerDiagnosticTests(unittest.TestCase):
+    def test_known_push_failures_produce_fixed_safe_guidance(self):
+        cases = (
+            ("denied: Your authorization token has expired.", "authentication_expired"),
+            ("error saving credentials: docker-credential-desktop failed", "credential_store"),
+            ("no basic auth credentials", "authentication_required"),
+            ("not authorized to perform: ecr:PutImage on resource: private", "registry_access_denied"),
+            ("no space left on device", "local_storage_full"),
+            ("Cannot connect to the Docker daemon", "docker_unavailable"),
+            ("proxyconnect tcp: proxy authentication required", "proxy_connection"),
+            ("x509: certificate signed by unknown authority", "tls_certificate"),
+            ("dial tcp: lookup registry: no such host", "dns_resolution"),
+            ("net/http: TLS handshake timeout", "network_timeout"),
+            ("unexpected EOF", "transfer_interrupted"),
+            ("429 Too Many Requests", "registry_rate_limit"),
+            ("image tag already exists and cannot be overwritten because it is immutable", "immutable_tag"),
+            ("manifest invalid", "manifest_rejected"),
+            ("503 Service Unavailable", "registry_unavailable"),
+        )
+        signed_url = "https://user:" + TOKEN + "@registry.invalid/private?X-Amz-Signature=" + TOKEN
+        for raw, code in cases:
+            for stream in ("stdout", "stderr"):
+                with self.subTest(code=code, stream=stream):
+                    result = subprocess.CompletedProcess([], 1, stdout="", stderr="")
+                    setattr(result, stream, "Private: " + EMAIL + " " + SUBJECT + "\n" + signed_url + "\n" + raw)
+                    with patch.object(subprocess, "run", return_value=result) as command:
+                        with self.assertRaises(preview.DeploymentError) as error:
+                            preview.LocalBuild("powershell.exe").run(["docker", "push", "private-reference"], stage="CPU image push")
+                    message = str(error.exception)
+                    self.assertIn("[" + code + "]", message)
+                    self.assertEqual(command.call_count, 1, "failed pushes must not retry automatically")
+                    for secret in (EMAIL, SUBJECT, TOKEN, "registry.invalid", "private-reference", "X-Amz-Signature"):
+                        self.assertNotIn(secret, message)
+
+    def test_only_allowlisted_action_names_are_reported(self):
+        message = preview.safe_docker_diagnostic("", "AccessDenied ecr:PutImage ecr:UploadLayerPart ecr:" + TOKEN)
+        self.assertIn("ecr:PutImage", message)
+        self.assertIn("ecr:UploadLayerPart", message)
+        self.assertNotIn(TOKEN, message)
+
+    def test_credentials_urls_unknown_output_and_old_output_are_withheld(self):
+        raw = ("https://registry.invalid/path?message=AccessDenied&X-Amz-Security-Token=" + TOKEN
+               + "\nAuthorization: Bearer " + TOKEN + " denied\nAWS_SECRET_ACCESS_KEY=" + TOKEN
+               + "\n" + EMAIL + " " + SUBJECT)
+        for value in (raw, raw.encode(), "AccessDenied\n" + "x" * (preview.DOCKER_DIAGNOSTIC_LIMIT + 10)):
+            with self.subTest(value_type=type(value).__name__):
+                message = preview.safe_docker_diagnostic(value, None)
+                self.assertIn("[unrecognized]", message)
+                self.assertLess(len(message), 250)
+                for secret in (EMAIL, SUBJECT, TOKEN, "registry.invalid"):
+                    self.assertNotIn(secret, message)
+
+    def test_login_and_timeout_never_echo_stdin_or_partial_output(self):
+        local = preview.LocalBuild("powershell.exe")
+        failure = subprocess.CompletedProcess([], 1, stdout=TOKEN, stderr="no basic auth credentials " + TOKEN)
+        with patch.object(subprocess, "run", return_value=failure) as command:
+            with self.assertRaises(preview.DeploymentError) as error:
+                local.run(["docker", "login", "--password-stdin"], stage="ECR login", input_text=TOKEN + "\n")
+        self.assertEqual(command.call_args.kwargs["input"], TOKEN + "\n")
+        self.assertNotIn(TOKEN, str(error.exception))
+        failure = subprocess.TimeoutExpired(["docker"], 60, output=(EMAIL + TOKEN).encode(), stderr=b"TLS handshake timeout")
+        with patch.object(subprocess, "run", side_effect=failure) as command:
+            with self.assertRaises(preview.DeploymentError) as error:
+                local.run(["docker", "push", "private"], stage="CPU image push")
+        self.assertEqual(command.call_count, 1)
+        self.assertIn("[network_timeout]", str(error.exception))
+        self.assertNotIn(EMAIL, str(error.exception))
+        self.assertNotIn(TOKEN, str(error.exception))
+
 
 class CliBoundaryTests(unittest.TestCase):
     def test_iam_empty_response_is_accepted_without_weakening_lambda(self):
@@ -594,9 +738,11 @@ class CliBoundaryTests(unittest.TestCase):
         with patch.object(preview, "LocalBuild") as local_type, patch.object(preview, "PreviewRollout") as rollout_type, \
                 patch.object(preview, "PreviewAwsCli"), redirect_stdout(io.StringIO()) as output:
             local_type.return_value.commit.return_value = COMMIT
+            local_type.return_value.check_artifacts.return_value = {"changes_made": False}
             rollout_type.return_value.summary.return_value = {"status": "READY_TO_DEPLOY_PREVIEW", "changes_made": False}
             self.assertEqual(preview.main(["--mode", "Check", "--preview-email", EMAIL]), 0)
         local_type.return_value.prepare.assert_not_called()
+        local_type.return_value.check_artifacts.assert_called_once_with(COMMIT)
         rollout_type.return_value.deploy_preview.assert_not_called()
         self.assertNotIn(EMAIL, output.getvalue())
 

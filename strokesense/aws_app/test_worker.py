@@ -248,9 +248,12 @@ class CpuWorkerContractTests(unittest.TestCase):
         self.assertEqual(args[:4], [worker.sys.executable, "-u", "-m", "strokesense.cli"])
         self.assertIn("--bounded-media", args)
         self.assertIn("--dominant-crew", args)
+        self.assertIn("--prepared-sample-cache", args)
+        self.assertIn("--fresh", args)
         self.assertIn("--threads", args)
         self.assertEqual(args[args.index("--threads") + 1], "2")
         self.assertEqual(run.call_args.kwargs["timeout"], 60)
+        self.assertEqual(run.call_args.kwargs["env"]["ORT_DISABLE_TELEMETRY"], "1")
 
     def test_paid_job_runs_four_threads_and_publishes_private_paid_report(self):
         store = FakeS3()

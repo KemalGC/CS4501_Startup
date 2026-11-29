@@ -157,7 +157,7 @@ class MemoryDynamo:
             if update["TableName"] == "users":
                 user_id = update["Key"]["user_id"]["S"]
                 if user_id.startswith("__strokesense_cpu_admissions__/"):
-                    counter = accounts.setdefault(user_id, {"cpu_job_count": 0})
+                    counter = accounts.setdefault(user_id, {"user_id": user_id, "cpu_job_count": 0})
                     if counter["cpu_job_count"] >= int(values[":limit"]["N"]):
                         self._conditional_failure()
                     counter["cpu_job_count"] += 1
@@ -518,16 +518,20 @@ class BackendTests(unittest.TestCase):
     def test_global_daily_limit_admits_five_and_blocks_sixth_without_batch_cost(self):
         self.s3.final_size = 1_000_000
         test_body = {**self.free_body, "size_bytes": 1_000_000}
-        for _ in range(5):
+        # Six uploads can legitimately start while shared capacity is still
+        # available. The submit transaction must arbitrate the final slot.
+        videos = []
+        for _ in range(6):
             video = self.backend.start_upload("alice", test_body)["video_id"]
             self._complete(video)
+            videos.append(video)
+        for video in videos[:5]:
             self.backend.submit_analysis("alice", {"video_id": video})
         counters = [v for k, v in self.ddb.accounts.items() if k.startswith("__strokesense_cpu_admissions__/")]
         self.assertEqual(len(counters), 2)
         self.assertEqual([v["cpu_job_count"] for v in counters], [5, 5])
 
-        video = self.backend.start_upload("alice", test_body)["video_id"]
-        self._complete(video)
+        video = videos[-1]
         with patch.object(self.batch, "submit_job", wraps=self.batch.submit_job) as submit:
             with self.assertRaises(ApiError) as denied:
                 self.backend.submit_analysis("alice", {"video_id": video})
@@ -535,6 +539,49 @@ class BackendTests(unittest.TestCase):
         submit.assert_not_called()
         self.assertEqual(self.ddb.jobs[video]["status"], "uploaded")
         self.assertTrue(all(v["cpu_job_count"] == 5 for v in counters))
+
+        # Once the full cap is known, do not create another upload or reserve
+        # any bytes, even when the caller bypasses the website's disabled CTA.
+        before = copy.deepcopy((self.ddb.accounts, self.ddb.jobs, self.ddb.transactions))
+        with patch.object(self.s3, "create_multipart_upload") as create, \
+                patch.object(self.s3, "generate_presigned_url") as presign, \
+                patch.object(self.batch, "submit_job") as submit:
+            with self.assertRaises(ApiError) as denied:
+                self.backend.start_upload("bob", test_body)
+        self.assertEqual((denied.exception.status, denied.exception.code), (429, "analysis_limit_reached"))
+        self.assertEqual(before, (self.ddb.accounts, self.ddb.jobs, self.ddb.transactions))
+        create.assert_not_called()
+        presign.assert_not_called()
+        submit.assert_not_called()
+
+    def test_admitted_job_can_finish_when_shared_and_free_limits_are_full(self):
+        self.backend = AwsBackend(
+            Settings("video-bucket", "users", "jobs", batch_queue="cpu-queue", batch_definition="cpu-def",
+                     cpu_global_daily_limit=3, cpu_global_monthly_limit=3),
+            self.ddb, self.s3, self.batch, clock=lambda: self.now,
+        )
+        videos = []
+        for _ in range(3):
+            video = self.backend.start_upload("alice", self.free_body)["video_id"]
+            self._complete(video)
+            self.backend.submit_analysis("alice", {"video_id": video})
+            videos.append(video)
+        account = self.backend.account_status("alice")
+        self.assertEqual(account["allowance"]["remaining_bytes"], 0)
+        self.assertFalse(account["admission"]["allowed"])
+
+        # Admission governs a new attempt, not an analysis already admitted.
+        video = videos[0]
+        self.assertEqual(self.backend.job_status("alice", video)["status"], "running")
+        self.batch.status = "SUCCEEDED"
+        self.s3.objects[self.ddb.jobs[video]["report_key"]] = 1024
+        self.assertEqual(self.backend.job_status("alice", video)["status"], "succeeded")
+        self.assertIn("/get_object/", self.backend.report_url("alice", video)["download_url"])
+        account = self.backend.account_status("alice")
+        self.assertEqual(account["allowance"]["remaining_bytes"], 0)
+        self.assertEqual(account["allowance"]["used_bytes"], 100_000_000)
+        self.assertEqual(account["allowance"]["reserved_bytes"], 200_000_000)
+        self.assertFalse(account["admission"]["allowed"])
 
     def test_global_monthly_limit_persists_across_day_rollover_then_resets(self):
         self.now = int(datetime(2026, 11, 19, 12, tzinfo=timezone.utc).timestamp())

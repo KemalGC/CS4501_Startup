@@ -79,7 +79,11 @@ def ensure_model(path: Path = DEFAULT_MODEL) -> Path:
 
 class PoseDetector:
     def __init__(self, model_path: Path | str = DEFAULT_MODEL, conf: float = 0.25, iou: float = 0.5, *, threads: int | None = None):
+        # Opt out before importing ORT: newer builds can initialize an uploader
+        # before the API-level telemetry switch is available.
+        os.environ["ORT_DISABLE_TELEMETRY"] = "1"
         import onnxruntime as ort
+        ort.disable_telemetry_events()
         model_path = ensure_model(Path(model_path))
         providers = [p for p in ("CUDAExecutionProvider", "DmlExecutionProvider", "CoreMLExecutionProvider")
                      if p in ort.get_available_providers()] + ["CPUExecutionProvider"]
@@ -158,6 +162,19 @@ class PoseDetector:
         from .pose_merge import merge_refined_detections
         return merge_refined_detections(boxes, scores, kpts, conf=self.conf, iou=self.iou,
                                         crop_truncated=np.concatenate(all_edges))
+
+
+def detect_frame(detector, frame, *, tiles=None, source_frame=None):
+    """Optionally attach a decoded frame index to a detector call.
+
+    Ordinary detectors keep their existing call contract. The prepared-sample
+    adapter uses this index to ensure its live tail can never use a prefix hit,
+    including a tail frame whose pixels happen to repeat an earlier frame.
+    """
+    indexed = getattr(detector, "detect_at_frame", None)
+    if callable(indexed):
+        return indexed(frame, tiles=tiles, source_frame=source_frame)
+    return detector(frame, tiles=tiles)
 
 
 # ----------------------------------------------------------------------------- tracking
@@ -497,7 +514,8 @@ def run_video(video_path, detector: PoseDetector | None = None, tiles: int | str
         else:
             if tiles == "auto":
                 tiles = auto_tiles(video_path, detector, start, src_fps, max_width, duration=duration)
-            boxes, _, kpts = detector(frame, tiles=tiles)
+            boxes, _, kpts = detect_frame(detector, frame, tiles=tiles,
+                                          source_frame=int(start * src_fps) + src_i - 1)
         dets.append((boxes, kpts))
         fi += 1
         if progress and fi % 10 == 0:

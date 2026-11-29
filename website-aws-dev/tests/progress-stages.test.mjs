@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 const client = readFileSync(new URL('../assets/aws-client.js', import.meta.url), 'utf8');
 const dashboard = readFileSync(new URL('../demos/index.html', import.meta.url), 'utf8');
 
-test('progress panel separates uploading, video processing, and report readiness', () => {
+test('progress panel separates uploading, video processing, and report readiness', async () => {
   for (const id of ['analysis-stage-upload', 'analysis-stage-analysis', 'analysis-stage-report']) {
     assert.match(dashboard, new RegExp(`id="${id}"`));
   }
@@ -62,6 +62,9 @@ test('progress panel separates uploading, video processing, and report readiness
   const response = payload => ({ ok: true, status: 200, json: async () => payload,
     headers: { get(name) { return name === 'ETag' ? '"etag"' : null; } } });
   const fakeFetch = async (url, options = {}) => {
+    if (url.endsWith('/account')) return response({ allowance: { policy_version: 'weekly-v1',
+      limit_bytes: 300_000_000, remaining_bytes: 300_000_000, reserved_bytes: 0, used_bytes: 0,
+      period_seconds: 604800, period_start: null, period_end: null } });
     if (url.includes('/uploads/start')) return response({ video_id: jobId, part_size_bytes: partSize, part_count: 2 });
     if (url.includes('/uploads/part')) return response({ url: `https://private.s3.amazonaws.com/part` });
     if (url.includes('/uploads/complete')) return response({});
@@ -95,6 +98,8 @@ test('progress panel separates uploading, video processing, and report readiness
     setTimeout: resolve => { resolve(); return 0; },
     clearTimeout() {}
   });
+
+  await new Promise(resolve => setImmediate(resolve));
 
   const video = new Blob([new Uint8Array(partSize + 1234)], { type: 'video/mp4' });
   Object.defineProperty(video, 'name', { value: 'rowing.mp4' });

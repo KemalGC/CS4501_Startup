@@ -1,0 +1,5 @@
+# Keep the worker's detector runtime identical to the verified public sample
+# prefix artifact. Other hosted services continue to use their existing ranges.
+numpy==2.3.5
+opencv-python-headless==4.14.0.94
+onnxruntime==1.32.0

@@ -60,7 +60,7 @@ docker run --rm --platform linux/amd64 "--cpus=$allocatedCpus" "--memory=$($memo
     --env "OMP_NUM_THREADS=$allocatedCpus" --env "OPENBLAS_NUM_THREADS=$allocatedCpus" --env "MKL_NUM_THREADS=$allocatedCpus" `
     --mount $inputMount --mount $outputMount `
     --entrypoint python $ImageTag -m strokesense.cli "/input/$($sample.Name)" `
-    --out /output --fps 10 --dominant-crew --threads $allocatedCpus --fresh --bounded-media
+    --out /output --fps 10 --dominant-crew --threads $allocatedCpus --fresh --bounded-media --prepared-sample-cache
 $runExit = $LASTEXITCODE
 $watch.Stop()
 if ($runExit -ne 0) {
@@ -110,6 +110,20 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $metrics = Get-Content -LiteralPath $metricsPath -Raw | ConvertFrom-Json
+$preparedSampleHash = '05f0e673576a0ceb1f37eb83ca4a31ab9a0645f3535dc8432f0b56cb4a74186b'
+if ($sample.Length -eq 7773815 -and (Get-FileHash -LiteralPath $sample.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -eq $preparedSampleHash) {
+    $processing = $metrics.sync.sample_processing
+    if ($null -eq $processing -or $processing.version -ne 1 -or
+        $processing.source_sha256 -ne $preparedSampleHash -or
+        $processing.report_scope_seconds -ne 20 -or
+        $processing.reused_prefix_detector_calls -ne 154 -or
+        $processing.fresh_detector_calls -ne 51 -or
+        $processing.observed_fresh_tail_sampled_frames -ne 50 -or
+        $processing.full_clip_measurements_recomputed -ne $true) {
+        throw 'The prepared-sample benchmark did not verify prefix reuse and a fresh final five seconds. Do not publish this image.'
+    }
+    Write-Host 'Prepared sample prefix reuse and fresh final five seconds verified.'
+}
 $usableStrokeCount = 0
 foreach ($rower in $metrics.rowers) {
     if ($null -ne $rower.strokes) {

@@ -83,7 +83,7 @@ def isolate(detections,fps,reference=0):
 
 
 def run_video(video, detector, *, target_fps=10., start=0., duration=None, progress=None):
-    from .pose import PoseDetector,run_video as extract
+    from .pose import PoseDetector,detect_frame,run_video as extract
     cap=cv2.VideoCapture(str(video));srcfps=cap.get(cv2.CAP_PROP_FPS);count=cap.get(cv2.CAP_PROP_FRAME_COUNT)
     if not cap.isOpened() or not math.isfinite(srcfps) or srcfps<=0:
         cap.release();raise ValueError('invalid_media')
@@ -93,12 +93,13 @@ def run_video(video, detector, *, target_fps=10., start=0., duration=None, progr
         for t in np.linspace(start,min(start+length-.1,count/srcfps-.1),5):
             cap.set(cv2.CAP_PROP_POS_MSEC,t*1000);ok,image=cap.read()
             if not ok:continue
+            source_frame=int(round(cap.get(cv2.CAP_PROP_POS_FRAMES)))-1
             if image.shape[1]>1920:image=cv2.resize(image,(1920,round(image.shape[0]*1920/image.shape[1])))
             H,W=image.shape[:2]
-            b,_,k=detector(image,tiles=PoseDetector.tile_grid(W,H,tile=480))
+            b,_,k=detect_frame(detector,image,tiles=PoseDetector.tile_grid(W,H,tile=480),source_frame=source_frame)
             found=groups(b,k)
             if not found:
-                b,_,k=detector(image,tiles=PoseDetector.tile_grid(W,H,tile=240));found=groups(b,k)
+                b,_,k=detect_frame(detector,image,tiles=PoseDetector.tile_grid(W,H,tile=240),source_frame=source_frame);found=groups(b,k)
             if found:candidates.append((float(t),choose_group(found)))
     finally:cap.release()
     if not candidates:raise ValueError('dominant_crew_unavailable')

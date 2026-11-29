@@ -55,6 +55,14 @@ ECR repository, queue capacity, IAM policy, and JWT route template agree. It
 prints no email, subject, environment dictionary, password, or access token.
 It does not build an image, upload a file, modify a balance, or submit a job.
 
+The `local_artifacts` object also checks the exact commit-tagged local Docker
+image and the existing Lambda ZIP. `docker_image.status: verified` means the
+image's Linux/amd64 metadata and revision label match the current source;
+`lambda_zip.status: verified` means its application files match this checkout.
+Missing or unverified artifacts are reported without rebuilding them. Docker
+being unavailable is reported separately and does not hide the cloud preflight
+result. `Check` does not run the local benchmarks or perform a registry login.
+
 ## Deploy
 
 After updating the existing `aws-dev` checkout and refreshing the existing AWS
@@ -141,9 +149,41 @@ request fields or the static page.
 ## Stops and retries
 
 Keep the prepared Docker image and ZIP. A rerun verifies them and reuses exact
-matches. Start with `-Mode Check` after an interrupted or failed deployment.
+matches from the same source commit; it still runs both local benchmarks before
+cloud writes. The log explicitly says when the image and ZIP are reused. A new
+source commit requires its own verified image; do not retag an older image as
+the new commit. Start with `-Mode Check` after an interrupted or failed deployment.
 No automatic rollback restores old code or disables weekly allowances.
 No command in the helper submits an analysis merely to test the deployment.
+
+### When Docker push stops
+
+A stop at `CPU image push` occurs before this attempt changes the worker
+definition, IAM policy, API route, Lambda code, or private-preview grant. Keep
+the successfully prepared image and ZIP. The helper reads only the last 16,384
+characters of each captured Docker stream for a known failure signature. It
+prints a fixed diagnostic category and action, plus an allowlisted ECR action
+name when available. Raw lines, signed URLs, credentials, local paths, account
+attributes, and environment values are never echoed. Login still passes the
+ECR password only through standard input.
+
+| Diagnostic | Next check |
+| --- | --- |
+| `authentication_expired` / `authentication_required` | Refresh the existing AWS profile and inspect Docker's credential store. A later Deploy obtains a new registry login. |
+| `credential_store` | Check Docker Desktop's credential helper without sharing its auth configuration. |
+| `registry_access_denied` | Check the current principal's push permissions on the existing repository; the message may name an action such as `ecr:PutImage`. |
+| `network_timeout` / `transfer_interrupted` / `dns_resolution` / `proxy_connection` | Check Docker Desktop's network, DNS, VPN, and proxy configuration. |
+| `tls_certificate` | Check trusted certificates and any inspecting proxy; keep TLS verification enabled. |
+| `local_storage_full` / `docker_unavailable` | Check local Docker disk space or start Docker Desktop in Linux-container mode. |
+| `registry_rate_limit` / `registry_unavailable` | Check registry/service status before a later manual retry. |
+| `immutable_tag` / `manifest_rejected` | Preserve the image and inspect the existing tag or manifest; do not overwrite it. |
+| `unrecognized` | The bounded output did not match a known signature. Keep the artifacts and the safe failure message for further diagnosis. |
+
+A successful registry login does not prove the principal can push an image.
+AWS documents the relevant [Docker/ECR authentication errors](https://docs.aws.amazon.com/AmazonECR/latest/userguide/common-errors-docker.html)
+and [repository push permissions](https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-push-iam.html).
+The helper does not grant these permissions, disable TLS, delete Docker data,
+or retry automatically as part of diagnosis.
 
 The helper is bounded to initial private activation and compatible retries.
 If an already active API relies on the dedicated preview policy for its

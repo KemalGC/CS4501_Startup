@@ -37,6 +37,19 @@ jobs:
         working-directory: website-aws-dev
         run: npm run build
 
+  sample-cache-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ORT_DISABLE_TELEMETRY: '1'
+      PYTHONPATH: strokesense
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install the pinned detector runtime for offline cache tests
+        run: python3 -m pip install -r strokesense/constraints-aws-cpu.txt 'scipy>=1.10'
+      - name: Verify sample identity, integrity, isolation and fresh tail
+        run: python3 -m unittest discover -s strokesense/tests -p 'test_sample_cache.py' -q
+
   terraform-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15

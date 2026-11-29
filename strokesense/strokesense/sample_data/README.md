@@ -1,0 +1,73 @@
+# Prepared sample pose data
+
+These files contain genuine detector outputs for the first 15 seconds of the
+fixed 20-second public rowing sample. They contain no finished report, rower
+identity assignments, technique scores, invented observations, or user data.
+
+The AWS worker enables `--prepared-sample-cache`. The CLI verifies the complete
+source video and pinned model bytes before considering the artifact. Detector
+settings, detector source code, ONNX Runtime, OpenCV and NumPy must also match.
+Source text hashes normalize CRLF to LF for Windows checkouts; media, model and
+array hashes remain exact. Worker-only dependency constraints preserve the
+verified runtime during Docker builds. An incompatible or missing cache falls
+back to real inference.
+
+Each entry identifies a decoded source frame and its exact tile plan. An
+explicit source-frame index is required for reuse. Every frame from index 450
+onward (the last five seconds at 30 fps) invokes the model, even if its pixels
+repeat a prefix frame. Calls without a frame index also invoke the model. The
+preparation tool additionally excludes any prefix pixel hash repeated in the
+tail. No runtime cache is accepted from the browser or the upload request.
+
+At 10 analysis frames per second the complete sample has 200 observations.
+The checked artifact supplies 150 prefix extraction calls and four prefix pilot
+calls. A run performs 50 new tail extraction calls and one new tail pilot call.
+All 200 observations then pass through the normal, single full-clip crew
+tracking, stroke measurement, annotation, snapshot and report pipeline. This
+preserves stroke windows and model identities across the 15-second boundary.
+
+The report's `sync.sample_processing` records eligibility separately from the
+observed reuse/fresh-call counts. It may claim a complete 20-second report only
+after receiving all 200 observations and all 50 fresh tail sample indices. It
+does not describe elapsed processing time as clip duration. Actual worker
+timing remains separately measured. A prior whole-video cache is ignored when
+the prepared-sample option is enabled, so a later run still computes the tail.
+
+The same authenticated upload, byte reservation, submission limits, private
+result storage and expiration rules apply. The complete 7,773,815-byte upload
+counts toward the user's allowance. This feature requires a newly built worker
+image; publishing website files alone cannot activate it.
+
+## Reproduce the artifact
+
+Use the pinned packages in `constraints-aws-cpu.txt` with Python 3.12 and a CPU
+runtime. From the repository root:
+
+```sh
+ORT_DISABLE_TELEMETRY=1 PYTHONPATH=strokesense python -m strokesense.prepare_sample_cache \
+  website-aws-dev/sample-media/rowing-20s.mp4
+```
+
+The utility performs baseline inference on the complete real clip, saves only
+the prefix detector outputs, then runs again with a freshly computed tail.
+It requires exact equality of all 200 final detection arrays, extraction
+metadata and crew-selection audit. It also checks the expected 154 reused and
+51 fresh calls. Regenerate after changing the detector, model, relevant runtime
+versions or the sample itself. A changed sample additionally requires updating
+the explicit source identity and the frontend's sample identity.
+
+The local verification on 2026-11-29 measured 75.39 seconds for complete pose
+extraction and 20.77 seconds for extraction with prefix reuse. Both used two
+inference threads and produced identical complete detection arrays. These
+measurements exclude rendering, report creation, upload and queue time; they
+are not a promised end-to-end speedup or an accuracy claim.
+
+## Telemetry
+
+The worker image and subprocess set `ORT_DISABLE_TELEMETRY=1`. `PoseDetector`
+also sets it before importing ONNX Runtime and then calls
+`disable_telemetry_events()`. The process-level opt-out matters because an
+API-only opt-out can happen after initialization telemetry. See the official
+[ONNX Runtime privacy documentation](https://github.com/microsoft/onnxruntime/blob/main/docs/Privacy.md).
+Preparation and verification use the already verified local model and do not
+upload video, detections or reports to a service.

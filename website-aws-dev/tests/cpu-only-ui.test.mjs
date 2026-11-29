@@ -22,7 +22,8 @@ test('analyzer presents Free analysis and Coming soon Premium with a hidden priv
   assert.match(html, /id="report-frame"/);
   assert.doesNotMatch(html, /id="tier-paid"|name="analysis-tier"/i);
   assert.doesNotMatch(publicText(html + home), /\b(?:AWS|GPU|Cognito|Fargate|Amazon S3)\b|Deep Analysis/i);
-  assert.match(home, /Planned: 2× CPU capacity per analysis/);
+  assert.match(home, /Planned: faster turnaround on your reports/);
+  assert.doesNotMatch(publicText(html + home), /\b(?:CPU|CPUs|vCPU|vCPUs)\b|2×.*(?:faster|speed)/i);
   assert.match(html, /id="premium-private-preview"[^>]*hidden/);
   assert.match(html, /id="premium-preview-toggle"[^>]*disabled/);
   assert.match(home, /class="premium-crown" aria-hidden="true"/);
@@ -42,7 +43,7 @@ test('analyzer presents Free analysis and Coming soon Premium with a hidden priv
 test('browser uploads retain the Free quota tier and request private compute only after a server capability', () => {
   const client = read('assets/aws-client.js');
   assert.match(client, /const cpuAnalysisEnabled = config\.cpuAnalysisEnabled === true/);
-  assert.match(client, /const ready = Boolean\(backendReady && auth && file && !tooLarge && !busy && !pausedJobId && cpuAnalysisEnabled\)/);
+  assert.match(client, /const ready = Boolean\(backendReady && auth && file && !tooLarge && !busy && !pausedJobId && cpuAnalysisEnabled && !block\)/);
   assert.match(client, /if \(!cpuAnalysisEnabled\) return;/);
   assert.match(client, /size_bytes: sourceFile\.size, tier: 'free'/);
   assert.match(client, /premiumPreviewAvailable\(\) && ui\.premiumToggle\?\.checked === true/);

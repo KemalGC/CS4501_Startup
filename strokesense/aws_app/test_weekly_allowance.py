@@ -193,7 +193,8 @@ class WeeklyAllowanceTests(unittest.TestCase):
             def get_item(self, **kwargs):
                 snapshot = super().get_item(**kwargs)
                 wait = False
-                if "user_id" in kwargs["Key"] and "free_weekly_anchor" not in _decode(snapshot.get("Item", {})):
+                if (kwargs["Key"].get("user_id") == {"S": "alice"}
+                        and "free_weekly_anchor" not in _decode(snapshot.get("Item", {}))):
                     with self.read_lock:
                         self.read_count += 1
                         wait = self.read_count <= 2
@@ -205,13 +206,12 @@ class WeeklyAllowanceTests(unittest.TestCase):
         self.backend.ddb = self.ddb
 
         def competitor(offset):
-            ticks = 0
             def clock():
-                nonlocal ticks
-                ticks += 1
-                # The reserve clock is the third tick. After a lost CAS, both
-                # clocks progress past either proposal before retrying.
-                return self.now + (offset if ticks <= 3 else 2)
+                # Both first-anchor reads race, independently of other reads
+                # before reservation. After a winning CAS, both clocks
+                # progress past either proposal before the loser retries.
+                anchored = "free_weekly_anchor" in self.ddb.accounts.get("alice", {})
+                return self.now + (2 if anchored else offset)
             backend = AwsBackend(self.cfg, self.ddb, FakeS3(), self.batch, clock=clock)
             return self.start(backend=backend)
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import replace
+from datetime import datetime, timezone
 import json
 import unittest
 from unittest.mock import patch
@@ -60,7 +61,108 @@ class AccountStatusTests(unittest.TestCase):
         self.assertEqual(result["capabilities"], {"premium_cpu_preview": True})
         self.assertEqual(self.ddb.accounts, {})
         self.assertEqual(self.readonly("bob")["capabilities"], {"premium_cpu_preview": False})
-        self.assertEqual(set(result), {"capabilities", "allowance"})
+        self.assertEqual(set(result), {"capabilities", "allowance", "admission"})
+
+    def set_counter(self, period, count):
+        key = f"__strokesense_cpu_admissions__/{period}"
+        self.ddb.accounts[key] = {"user_id": key, "cpu_job_count": count}
+
+    def test_absent_admission_counters_report_full_capacity_without_creating_rows(self):
+        self.now = int(datetime(2026, 11, 29, 13, 45, tzinfo=timezone.utc).timestamp())
+        self.assertEqual(self.readonly()["admission"], {
+            "allowed": True,
+            "daily": {"limit": 5, "used": 0, "remaining": 5,
+                      "resets_at": int(datetime(2026, 11, 30, tzinfo=timezone.utc).timestamp())},
+            "monthly": {"limit": 50, "used": 0, "remaining": 50,
+                        "resets_at": int(datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp())},
+        })
+        self.assertEqual(self.ddb.accounts, {})
+
+    def test_actual_shared_counts_and_reduced_caps_are_reported_without_writes(self):
+        self.now = int(datetime(2026, 11, 29, 13, 45, tzinfo=timezone.utc).timestamp())
+        self.set_counter("day/2026-11-29", 2)
+        self.set_counter("month/2026-11", 12)
+        result = self.readonly()["admission"]
+        self.assertTrue(result["allowed"])
+        self.assertEqual((result["daily"]["used"], result["daily"]["remaining"]), (2, 3))
+        self.assertEqual((result["monthly"]["used"], result["monthly"]["remaining"]), (12, 38))
+        for period, field, used in (("day/2026-11-29", "daily", 5),
+                                   ("day/2026-11-29", "daily", 8),
+                                   ("month/2026-11", "monthly", 50),
+                                   ("month/2026-11", "monthly", 53)):
+            with self.subTest(period=period, used=used):
+                self.set_counter("day/2026-11-29", 2)
+                self.set_counter("month/2026-11", 12)
+                self.set_counter(period, used)
+                result = self.readonly()["admission"]
+                self.assertFalse(result["allowed"])
+                self.assertEqual((result[field]["used"], result[field]["remaining"]), (used, 0))
+
+    def test_admission_uses_current_utc_windows_at_day_month_and_year_rollover(self):
+        self.now = int(datetime(2026, 12, 30, 23, 59, 59, tzinfo=timezone.utc).timestamp())
+        self.set_counter("day/2026-12-30", 5)
+        self.set_counter("month/2026-12", 50)
+        self.assertFalse(self.readonly()["admission"]["allowed"])
+        self.now += 1
+        result = self.readonly()["admission"]
+        self.assertEqual(result["daily"]["remaining"], 5)
+        self.assertEqual(result["monthly"]["remaining"], 0)
+        self.assertFalse(result["allowed"])
+        next_year = int(datetime(2027, 1, 1, tzinfo=timezone.utc).timestamp())
+        self.assertEqual(result["daily"]["resets_at"], next_year)
+        self.assertEqual(result["monthly"]["resets_at"], next_year)
+        self.now = next_year
+        result = self.readonly()["admission"]
+        self.assertTrue(result["allowed"])
+        self.assertEqual(result["monthly"]["remaining"], 50)
+        self.assertEqual(result["monthly"]["resets_at"], int(datetime(2027, 2, 1, tzinfo=timezone.utc).timestamp()))
+
+    def test_weekly_allowance_renewal_does_not_clear_the_shared_monthly_limit(self):
+        self.now = int(datetime(2026, 11, 10, 12, tzinfo=timezone.utc).timestamp())
+        self.reserve()
+        anchor = self.now
+        self.set_counter("month/2026-11", 50)
+        self.now += FREE_WEEK_SECONDS
+        result = self.readonly()
+        self.assert_balance(result, FREE_BYTES, 0, 0, self.now, self.now + FREE_WEEK_SECONDS)
+        self.assertFalse(result["admission"]["allowed"])
+        self.assertEqual(result["admission"]["monthly"]["remaining"], 0)
+        self.assertNotIn(self.backend._weekly_ledger_key("alice", self.now), self.ddb.accounts)
+        self.assertEqual(self.ddb.accounts[self.backend._weekly_ledger_key("alice", anchor)]["free_reserved_bytes"], 100_000_000)
+
+    def test_malformed_or_unavailable_admission_counter_fails_closed(self):
+        self.now = int(datetime(2026, 11, 29, 12, tzinfo=timezone.utc).timestamp())
+        key = "__strokesense_cpu_admissions__/day/2026-11-29"
+        get_item = self.ddb.get_item
+        malformed = (
+            None, {}, {"user_id": {"S": key}},
+            {"user_id": {"S": "another-counter"}, "cpu_job_count": {"N": "0"}},
+            *({"user_id": {"S": key}, "cpu_job_count": value} for value in (
+                {"N": "-1"}, {"N": "1.5"}, {"N": "01"}, {"N": "1e2"},
+                {"N": "0", "S": "0"}, {"S": "0"}, {"BOOL": False}, {"N": 0},
+            )),
+        )
+        for item in malformed:
+            def read(**kwargs):
+                return {"Item": item} if kwargs["Key"]["user_id"]["S"] == key else get_item(**kwargs)
+            with self.subTest(item=item), patch.object(self.ddb, "get_item", side_effect=read):
+                with self.assertRaises(ApiError) as denied:
+                    self.readonly()
+                self.assertEqual((denied.exception.status, denied.exception.code), (503, "analysis_limit_unavailable"))
+                with self.assertRaises(ApiError) as denied:
+                    self.reserve()
+                self.assertEqual((denied.exception.status, denied.exception.code), (503, "analysis_limit_unavailable"))
+                self.assertEqual((self.ddb.accounts, self.ddb.jobs), ({}, {}))
+
+        def unavailable(**kwargs):
+            if kwargs["Key"]["user_id"]["S"] == key:
+                raise RuntimeError("unavailable internal AWS response")
+            return get_item(**kwargs)
+        with patch.object(self.ddb, "get_item", side_effect=unavailable):
+            with self.assertRaises(ApiError) as denied:
+                self.readonly()
+            self.assertEqual((denied.exception.status, denied.exception.code), (503, "analysis_limit_unavailable"))
+            self.assertNotIn("internal AWS", denied.exception.message)
 
     def test_legacy_account_without_weekly_anchor_gets_unanchored_weekly_balance(self):
         self.backend._account("alice")

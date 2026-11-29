@@ -105,7 +105,9 @@ This verification proves the deployed code and advertised allowance policy. It d
 
 The helper verifies the expected account, region, function names, roles, Python runtime, architecture, handler names, bucket/table bindings, and disabled billing/GPU gates. The public health and essential upload/settlement routes must point to the same unqualified API function. The reconciliation schedule must have exactly one target, the expected unqualified reconciler.
 
-It compares every packaged application module with the current checkout, checks that boto3 and botocore are packaged, and rechecks the ZIP hash before each upload. Each code/configuration write uses the current Lambda `RevisionId` to prevent overwriting a concurrent deployment. A changed ZIP, third-party revision, failed function update, or unexpected policy stops activation.
+It compares every packaged application module with the current checkout, checks that boto3 and botocore are packaged, and rechecks the ZIP hash before each upload. Each code/configuration write uses the current Lambda `RevisionId` to prevent overwriting a concurrent deployment. After the write, it waits for `State=Active` and `LastUpdateStatus=Successful`, verifies the exact intended code hash and environment plus preserved function settings, and confirms the settled revision in two consecutive successful reads. It does not assume the initial update response contains the final revision. AWS's [function-updated-v2 waiter](https://docs.aws.amazon.com/cli/latest/reference/lambda/wait/function-updated-v2.html) likewise tracks `LastUpdateStatus` for update completion.
+
+Before weekly activation, the helper checks that both verified function snapshots still match after the reconciliation wait. Unexpected code, configuration, environment, or a changed settled revision stops the rollout. Dynamic AWS status metadata is not treated as a user configuration change.
 
 Lambda replaces the entire environment map when one variable is changed. The helper therefore carries existing variables forward in memory, changes only the two allowance keys, and sends a private temporary JSON request. It does not print the environment or write a persistent configuration export. The temporary request is removed even if the update fails. AWS documents the replacement behavior and revision safeguard in [Working with Lambda environment variables](https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html); the code-upload revision and hash fields are documented in [update-function-code](https://docs.aws.amazon.com/cli/latest/reference/lambda/update-function-code.html).
 
@@ -123,7 +125,27 @@ The existing shared analysis-admission caps remain in effect. Having weekly mega
 
 If either code update fails, the helper does not enable weekly admissions. A partially updated reconciler is compatible with old lifetime jobs. Resolve the stated issue, rebuild if the source/ZIP changed, and rerun `-Mode Deploy`.
 
-If activation succeeds but health verification fails, the helper restores the previous API allowance gate **only if its activation revision and configuration still match**. Both updated code packages remain deployed. If another operator has changed the function, automatic rollback stops and explains that manual verification is required.
+If activation succeeds but health verification fails, the helper restores the previous API allowance gate **only if its verified settled activation revision and configuration still match**. Both updated code packages remain deployed. If the update outcome was never verified, or another operator changed the function, automatic rollback stops and explains that manual verification is required.
+
+### Retry after the old revision-check error
+
+An earlier helper could stop with `changed after this rollout's update; activation was stopped` even when the intended code update completed under a different final revision. That message alone does not establish that another operator changed the function. The corrected helper verifies the intended final contents and settings, retains revision guards on writes, and uses the settled revision for later checks.
+
+Pull the corrected helper into your `aws-dev` checkout and **keep the existing ZIP**. This correction changes deployment tooling, tests, and this guide; it does not change the packaged `strokesense/aws_app` source, so a ZIP built from `c9426c8` remains usable. The helper still checks every packaged source byte before any upload.
+
+From the repository root, inspect the existing package and current function readiness:
+
+```powershell
+& '.\infra\aws\deploy-weekly-allowance.ps1' -Mode Check -ExpectedAccountId '851226124502' -AwsProfile 'strokesense-admin'
+```
+
+If it reports `READY_TO_DEPLOY`, retry with the same ZIP:
+
+```powershell
+& '.\infra\aws\deploy-weekly-allowance.ps1' -Mode Deploy -ExpectedAccountId '851226124502' -AwsProfile 'strokesense-admin'
+```
+
+If the reconciler already has that exact ZIP, the helper skips its code upload and proceeds with the remaining stages. A readiness failure, different application source, concurrent configuration change, or `DISABLE_WEEKLY_BEFORE_CODE_UPDATE` result requires following the specific reported recovery; do not rebuild or disable safeguards just to bypass the check.
 
 To disable new weekly admissions while keeping ledger-aware code:
 

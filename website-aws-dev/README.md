@@ -90,14 +90,19 @@ upload cap, and three-day report access. The frontend contains no email
 allowlist. See [private preview deployment](../infra/aws/PREMIUM_PREVIEW.md).
 
 The public `/feedback/` page replaces the private feedback-study invitation.
-Visitors can rate website usability from **1–5** and optionally leave a comment
-(up to 1,000 characters), without signing in. The form sends JSON directly to
-the AWS API. If the API isn't configured, submission is unavailable rather
-than silently discarding responses. Old `/study/` links redirect to `/feedback/`.
+Signed-in visitors can rate website usability from **1–5** and optionally leave
+a comment (up to 1,000 characters) once every seven days. The form reads the
+account's authoritative eligibility before submitting and shows its next
+eligible date after acceptance. It retains the draft on rejected or ambiguous
+requests and never automatically repeats a submission. Until the deployed API
+supports the weekly contract, the submit button stays unavailable. The
+server-side cooldown is atomic across browsers/devices; it does not depend on
+local storage. Old `/study/` links redirect to `/feedback/`. See the
+[review API rollout](../infra/aws/REVIEW_COOLDOWN.md).
 
 The `/library/` page is a **private My Analyses history** for the signed-in
 Google account. It requests only owner-scoped history from the AWS API using
-the Cognito access token in this tab's session storage. Entries show file name,
+the Cognito access token from the shared browser session. Entries show file name,
 submission status, clip/analysis duration, dates and report availability, with
 links back to `/demos/?job=<id>` to resume or download an available report.
 Completed cards also offer **Watch annotated video** while the report is
@@ -217,6 +222,27 @@ stable `strokesense-aws-dev.vercel.app` domain once established.
 - The 750 MB upload path uses S3 presigned multipart PUT URLs. Videos never
   pass through Vercel or API Gateway request bodies.
 
+## Remembered sign-in and account controls
+
+The header on every page shows **Sign in**, or the current account name and
+**Sign out**. Header sign-in returns through the registered `/demos/` callback
+and only then follows a fixed same-origin destination for Home, My Analyses,
+Feedback, or staff review. PKCE verifier and OAuth state remain in tab storage.
+
+`assets/session.js` remembers the authenticated Cognito session on the current
+website origin and uses the OAuth refresh-token grant to renew expired access
+tokens without another interactive Google sign-in. It retains or replaces
+refresh tokens as Cognito requires, serializes renewal across tabs when Web
+Locks are available, and preserves the session through temporary network
+errors. Existing access-only tab sessions migrate, but need one interactive
+sign-in after expiry to obtain a refresh token. Browser storage restrictions
+fall back to the current tab and in-memory session.
+
+Explicit sign-out clears both storage copies and tells other open tabs to
+clear account details and private views. Late token or history responses cannot
+restore a signed-out session. AWS remains responsible for access-token
+validation and ownership checks; decoded ID-token fields are display-only.
+
 ## API contract
 
 The client expects an authenticated AWS HTTP API:
@@ -236,7 +262,8 @@ The client expects an authenticated AWS HTTP API:
 | `GET /admin/videos/{job_id}` | Privileged per-click access to a temporary annotated-or-original video URL, requiring current owner consent |
 | `GET /reports/{job_id}` | Return a short-lived private report download URL |
 | `GET /reports/{job_id}/artifacts` | Owner-scoped, short-lived annotated-video playback URL and per-rower snapshot/sequence frames; may be empty for older reports |
-| `POST /feedback` | Public website-usability rating (1–5) with optional comment; no video or account required |
+| `GET /feedback` | Signed-in account's next eligible review date; no review contents |
+| `POST /feedback` | Signed-in website-usability rating (1–5) with optional comment, once per seven days |
 
 The AWS backend must authorize ownership of every video/job and charge/release
 quota atomically, including concurrent uploads, failed jobs and repeated

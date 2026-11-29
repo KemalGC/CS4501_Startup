@@ -13,8 +13,11 @@
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/site.css">
   <link rel="stylesheet" href="/assets/aws-dev.css">
+  <link rel="stylesheet" href="/assets/account-header.css">
   <script src="/assets/site.js" defer></script>
   <script src="/assets/aws-config.js" defer></script>
+  <script src="/assets/session.js" defer></script>
+  <script src="/assets/account-header.js" defer></script>
   <script src="/assets/allowance.js" defer></script>
   <script src="/assets/report-frame.js" defer></script>
   <script src="/assets/aws-client.js" defer></script>
@@ -26,9 +29,9 @@
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header solid">
     <div class="container header-inner">
-      <a class="brand" href="/" aria-label="StrokeSense home"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M2 10c5-6 10-6 15 0s10 6 16 0M2 18c5-6 10-6 15 0s10 6 16 0M2 26c5-6 10-6 15 0s10 6 16 0" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg><span>Stroke<span>Sense</span></span></a>
+      <a class="brand" href="/" aria-label="StrokeSense home"><svg class="strokesense-mark" viewBox="0 0 48 48" fill="none" aria-hidden="true"><rect x="1" y="1" width="46" height="46" rx="14" fill="#142447" stroke="#ffffff50"/><path d="M10 19c4-5 8-5 12 0s8 5 16 0M10 28c4-5 8-5 12 0s8 5 16 0" stroke="#fff" stroke-width="2.7" stroke-linecap="round"/><path d="m30 9 7 7-5 5-7-7z" fill="#ff7770"/><path d="m28 18-12 16" stroke="#ff7770" stroke-width="2.7" stroke-linecap="round"/></svg><span>Stroke<span>Sense</span></span></a>
       <nav class="main-nav" aria-label="Primary navigation"><a href="/">Home</a><a href="/#how-it-works">How it works</a><a href="/demos/" aria-current="page">Analyzer</a><a href="/library/">My Analyses</a><a href="/feedback/">Feedback</a></nav>
-      <div class="header-actions"><button class="theme-toggle" data-theme-toggle type="button" aria-label="Switch to dark mode" aria-pressed="false"><span class="theme-icon" aria-hidden="true">☾</span><span class="theme-label">Dark mode</span></button><a class="pill pill-coral" href="/demos/#analysis-studio">Analyze a video</a><button class="menu-toggle" data-menu-toggle type="button" aria-label="Toggle navigation" aria-controls="mobile-nav" aria-expanded="false">☰</button></div>
+      <div class="header-actions"><button class="theme-toggle" data-theme-toggle type="button" aria-label="Switch to dark mode" aria-pressed="false"><span class="theme-icon" aria-hidden="true">☾</span><span class="theme-label">Dark mode</span></button><div class="site-account" id="site-account" aria-label="Your account"><a class="site-sign-in" id="site-sign-in" href="/demos/?login=analyzer"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.8"/><path d="M5 21v-2a7 7 0 0 1 14 0v2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Sign in</a><div class="site-signed-in" id="site-signed-in" hidden><span class="site-account-avatar" id="site-account-avatar" aria-hidden="true"></span><span class="site-account-name" id="site-account-name"></span><button class="site-sign-out" id="site-sign-out" type="button">Sign out</button></div></div><button class="menu-toggle" data-menu-toggle type="button" aria-label="Toggle navigation" aria-controls="mobile-nav" aria-expanded="false">☰</button></div>
     </div>
     <nav id="mobile-nav" class="mobile-nav" aria-label="Mobile navigation"><a href="/">Home</a><a href="/#how-it-works">How it works</a><a href="/demos/" aria-current="page">Analyzer</a><a href="/library/">My Analyses</a><a href="/feedback/">Feedback</a></nav>
   </header>
@@ -59,7 +62,16 @@
               <p class="sample-note">Analyzing this clip requires Google sign-in and uses about <span data-sample-size>7.8 MB</span> of your 300 MB free allowance.</p>
             </div>
             <video id="local-preview" class="aws-video-preview" controls playsinline preload="metadata" hidden aria-label="Selected rowing video preview"></video>
-            <div id="file-review" class="aws-file-review" hidden><div><strong id="selected-file-name"></strong><p id="selected-file-size"></p></div><button id="clear-file" class="aws-button aws-button-outline" type="button">Remove</button></div>
+            <div id="file-review" class="aws-file-review" hidden>
+              <div class="aws-file-details">
+                <div class="aws-file-original"><strong id="selected-file-name"></strong><span id="selected-file-size"></span></div>
+                <label class="aws-analysis-name-label" for="analysis-name">Analysis name</label>
+                <input id="analysis-name" class="aws-analysis-name-input" type="text" maxlength="128" autocomplete="off" spellcheck="false" aria-describedby="analysis-name-help analysis-name-feedback" aria-invalid="false">
+                <p id="analysis-name-help">Edit this name for My Analyses. Your original file stays unchanged.</p>
+                <p id="analysis-name-feedback" class="aws-analysis-name-feedback" role="status" aria-live="polite" hidden></p>
+              </div>
+              <button id="clear-file" class="aws-button aws-button-outline" type="button">Remove</button>
+            </div>
             <label for="video-upload" class="aws-dropzone" id="dropzone" role="button" tabindex="0" aria-controls="video-upload" aria-describedby="file-requirements"><span class="aws-upload-symbol" aria-hidden="true">+</span><span><strong>Or choose your own video</strong><span>Browse your files or drag one here</span></span></label>
             <p id="file-requirements" class="studio-file-help">MP4, MOV, or WebM · Up to 100 MB. Previewing a file does not upload it.</p>
             <input id="video-upload" type="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm" aria-describedby="file-requirements" hidden>
@@ -138,6 +150,6 @@
       </div>
     </section>
   </main>
-  <footer class="site-footer"><div class="container"><div class="footer-inner"><div><a class="brand" href="/"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M2 10c5-6 10-6 15 0s10 6 16 0M2 18c5-6 10-6 15 0s10 6 16 0M2 26c5-6 10-6 15 0s10 6 16 0" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg><span>Stroke<span>Sense</span></span></a><p>Rowing video analysis and private coaching reports.</p></div><nav class="footer-nav"><a href="/">Home</a><a href="/demos/">Analyzer</a><a href="/library/">My Analyses</a><a href="/feedback/">Feedback</a><a href="/#privacy-and-limits">Help &amp; privacy</a></nav></div><div class="footer-bottom"><span>© 2026 StrokeSense · Experimental coaching feedback</span><span>Review automated feedback with a coach.</span></div></div></footer>
+  <footer class="site-footer"><div class="container"><div class="footer-inner"><div><a class="brand" href="/"><svg class="strokesense-mark" viewBox="0 0 48 48" fill="none" aria-hidden="true"><rect x="1" y="1" width="46" height="46" rx="14" fill="#142447" stroke="#ffffff50"/><path d="M10 19c4-5 8-5 12 0s8 5 16 0M10 28c4-5 8-5 12 0s8 5 16 0" stroke="#fff" stroke-width="2.7" stroke-linecap="round"/><path d="m30 9 7 7-5 5-7-7z" fill="#ff7770"/><path d="m28 18-12 16" stroke="#ff7770" stroke-width="2.7" stroke-linecap="round"/></svg><span>Stroke<span>Sense</span></span></a><p>Rowing video analysis and private coaching reports.</p></div><nav class="footer-nav"><a href="/">Home</a><a href="/demos/">Analyzer</a><a href="/library/">My Analyses</a><a href="/feedback/">Feedback</a><a href="/#privacy-and-limits">Help &amp; privacy</a></nav></div><div class="footer-bottom"><span>© 2026 StrokeSense · Experimental coaching feedback</span><span>Review automated feedback with a coach.</span></div></div></footer>
 </body>
 </html>

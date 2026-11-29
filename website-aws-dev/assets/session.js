@@ -1,0 +1,186 @@
+/* Shared Cognito session. PKCE secrets stay in the current tab; only the
+ * authenticated session is remembered on this device. AWS validates access. */
+(() => {
+  'use strict';
+  const AUTH_KEY = 'strokesense-aws-dev-auth';
+  const STORAGE_VERSION_KEY = 'strokesense-aws-session-version';
+  const config = window.STROKESENSE_AWS_CONFIG || {};
+  const clientId = typeof config.cognitoClientId === 'string' ? config.cognitoClientId.trim() : '';
+  let domain = '';
+  try { const url = new URL(config.cognitoDomain); if (url.protocol === 'https:') domain = url.origin; } catch (_) {}
+  const audience = domain + '/' + clientId;
+  let generation = 0;
+  let refreshing = null;
+  let memory = null;
+  let durable = false;
+
+  function parse(value) {
+    try {
+      const auth = JSON.parse(value || 'null');
+      return auth && typeof auth.accessToken === 'string' && auth.accessToken &&
+        Number.isFinite(auth.expiresAt) && (!auth.audience || auth.audience === audience)
+        ? Object.freeze(auth) : null;
+    } catch (_) { return null; }
+  }
+  function store(auth) {
+    const value = JSON.stringify(auth);
+    // A tab-local mirror supports older views and browsers that block durable
+    // storage. A successful local write is the canonical cross-tab session.
+    try { sessionStorage.setItem(AUTH_KEY, value); } catch (_) {}
+    try {
+      window.localStorage.setItem(AUTH_KEY, value);
+      window.localStorage.setItem(STORAGE_VERSION_KEY, '1');
+      durable = true;
+    } catch (_) { durable = false; /* In-memory and session fallback remain usable. */ }
+  }
+  try {
+    memory = parse(window.localStorage.getItem(AUTH_KEY));
+    durable = Boolean(memory);
+    if (!memory && !window.localStorage.getItem(STORAGE_VERSION_KEY)) {
+      memory = parse(sessionStorage.getItem(AUTH_KEY));
+      if (memory) store(memory);
+    }
+  } catch (_) {
+    try { memory = parse(sessionStorage.getItem(AUTH_KEY)); } catch (_) {}
+  }
+  function get() { return memory && memory.expiresAt > Date.now() + 15_000 ? memory : null; }
+  function claims(auth = memory) {
+    try {
+      const encoded = auth?.idToken?.split('.')[1]?.replace(/-/g, '+').replace(/_/g, '/');
+      const raw = atob(encoded || '');
+      const json = typeof TextDecoder === 'function'
+        ? new TextDecoder().decode(Uint8Array.from(raw, character => character.charCodeAt(0))) : raw;
+      const value = JSON.parse(json);
+      return value && typeof value === 'object' ? value : {};
+    } catch (_) { return {}; }
+  }
+  function user() {
+    const value = claims();
+    const email = typeof value.email === 'string' ? value.email.slice(0, 254) : '';
+    const fullName = typeof value.name === 'string' ? value.name :
+      [value.given_name, value.family_name].filter(part => typeof part === 'string').join(' ');
+    const name = (fullName.trim() || email.split('@')[0] || 'StrokeSense member').slice(0, 100);
+    return { name, email, sub: typeof value.sub === 'string' ? value.sub : '' };
+  }
+  function identity(auth = memory) {
+    const value = claims(auth);
+    return typeof value.sub === 'string' && value.sub ? (value.iss || domain) + '/' + value.sub : auth?.accessToken || '';
+  }
+  function announce(reason) {
+    window.dispatchEvent(new CustomEvent('strokesense:auth-changed', {
+      detail: { signedIn: Boolean(get()), reason }
+    }));
+  }
+  function saveTokens(result, previous = null, reason = 'signin') {
+    if (!result || typeof result.access_token !== 'string' || !result.access_token ||
+        !Number.isFinite(Number(result.expires_in)) || Number(result.expires_in) <= 0) {
+      throw Error('The sign-in service returned an incomplete session. Please try again.');
+    }
+    const next = Object.freeze({
+      accessToken: result.access_token,
+      idToken: typeof result.id_token === 'string' ? result.id_token : previous?.idToken || '',
+      refreshToken: typeof result.refresh_token === 'string' && result.refresh_token
+        ? result.refresh_token : previous?.refreshToken || '',
+      expiresAt: Date.now() + Number(result.expires_in) * 1000,
+      audience
+    });
+    if (previous && claims(previous).sub && claims(next).sub !== claims(previous).sub) {
+      clear({ reason: 'expired', forgetJob: false });
+      return null;
+    }
+    memory = next;
+    generation += 1;
+    store(next);
+    announce(reason);
+    return get();
+  }
+  function clear({ reason = 'signout', forgetJob = true } = {}) {
+    memory = null;
+    durable = false;
+    generation += 1;
+    try {
+      window.localStorage.removeItem(AUTH_KEY);
+      window.localStorage.setItem(STORAGE_VERSION_KEY, '1');
+    } catch (_) {}
+    try {
+      sessionStorage.removeItem(AUTH_KEY);
+      sessionStorage.removeItem('strokesense-aws-dev-pkce');
+      if (forgetJob) sessionStorage.removeItem('strokesense-aws-dev-active-job');
+    } catch (_) {}
+    announce(reason);
+  }
+  function invalidate(accessToken) {
+    // A late response for an earlier sign-in must not sign out a new account.
+    if (memory?.accessToken === accessToken) clear({ reason: 'expired', forgetJob: false });
+  }
+  async function renew() {
+    // Web Locks serialize rotating refresh tokens across tabs. Re-read inside
+    // the lock because another tab might already have renewed or signed out.
+    try {
+      const latest = parse(window.localStorage.getItem(AUTH_KEY));
+      if (latest && latest.accessToken !== memory?.accessToken) {
+        memory = latest;
+        durable = true;
+      } else if (!latest && durable) {
+        // Observe a sign-out even if its storage event has not arrived while
+        // this tab was waiting for another tab's refresh lock.
+        memory = null;
+        durable = false;
+        generation += 1;
+        announce('storage');
+      }
+    } catch (_) {}
+    if (get()) return get();
+    const previous = memory;
+    if (!previous?.refreshToken || !domain || !clientId) return null;
+    const requestGeneration = generation;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const response = await fetch(domain + '/oauth2/token', {
+        method: 'POST', credentials: 'omit', cache: 'no-store', signal: controller.signal,
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'refresh_token', client_id: clientId, refresh_token: previous.refreshToken })
+      });
+      const result = await response.json();
+      if (generation !== requestGeneration || memory !== previous) return get();
+      if (!response.ok) {
+        if (['invalid_grant', 'invalid_token'].includes(result?.error)) {
+          clear({ reason: 'expired', forgetJob: false });
+        }
+        return null;
+      }
+      return saveTokens(result, previous, 'refresh');
+    } catch (_) {
+      // A network outage is not a sign-out. Keep the refresh token so the next
+      // request can recover without sending the visitor through Google again.
+      return null;
+    } finally { clearTimeout(timer); }
+  }
+  function ensure() {
+    if (get()) return Promise.resolve(get());
+    if (refreshing) return refreshing;
+    const lock = window.navigator?.locks;
+    refreshing = (lock?.request ? lock.request('strokesense-session-refresh', renew) : renew())
+      .finally(() => { refreshing = null; });
+    return refreshing;
+  }
+  window.addEventListener('storage', event => {
+    if (event.key !== AUTH_KEY && event.key !== null) return;
+    generation += 1;
+    memory = event.key === AUTH_KEY ? parse(event.newValue) : null;
+    durable = Boolean(memory);
+    try {
+      if (memory) sessionStorage.setItem(AUTH_KEY, JSON.stringify(memory));
+      else {
+        sessionStorage.removeItem(AUTH_KEY);
+        sessionStorage.removeItem('strokesense-aws-dev-active-job');
+      }
+    } catch (_) {}
+    announce('storage');
+  });
+  window.addEventListener('focus', () => { void ensure(); });
+  window.addEventListener('pageshow', () => { void ensure(); });
+  const ready = Promise.resolve().then(ensure);
+  window.StrokeSenseSession = Object.freeze({ get, ensure, saveTokens, clear, invalidate, user, identity, ready });
+})();

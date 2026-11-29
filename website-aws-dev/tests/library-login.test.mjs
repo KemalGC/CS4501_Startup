@@ -145,6 +145,20 @@ test('already signed-in visitor returns directly to Library without restarting O
   assert.equal(storage.has(PKCE_KEY), false);
 });
 
+test('header sign-in preserves the fixed Feedback return path through PKCE', { timeout: 2000 }, async () => {
+  const storage = new Map();
+  const start = analyzer(storage, '?login=feedback');
+  await start.navigation;
+  const pending = JSON.parse(storage.get(PKCE_KEY));
+  assert.equal(pending.returnTo, '/feedback/');
+  const callback = analyzer(storage, '?code=feedback-code&state=' + encodeURIComponent(pending.state),
+    async () => ({ ok: true, status: 200, json: async () => ({
+      access_token: 'feedback-access-token', id_token: '', expires_in: 3600
+    }) }));
+  await callback.navigation;
+  assert.deepEqual(callback.calls.replaced, ['/feedback/']);
+});
+
 test('OAuth error or forged return path never sends a visitor to arbitrary destinations', async () => {
   const storage = new Map([[PKCE_KEY, JSON.stringify({
     state: 'test-state', verifier: 'test-verifier', createdAt: Date.now(),

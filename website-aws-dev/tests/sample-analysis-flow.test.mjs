@@ -102,6 +102,7 @@ function page({ signedIn = true, storage = new Map(), search = '', preview = fal
       headers: { 'Content-Type': 'video/mp4', 'Content-Length': String(sampleBytes.length) }
     });
     if (url === apiBase + '/account') return json({ capabilities: { premium_cpu_preview: capability }, allowance: balance, admission: shared });
+    if (url.startsWith(apiBase + '/analysis/jobs?')) return json({ jobs: [], next_cursor: null });
     if (url.endsWith('/oauth2/token')) return json({ access_token: 'test-access-token', expires_in: 3600 });
     if (url === apiBase + '/uploads/start') {
       const body = JSON.parse(options.body);
@@ -620,4 +621,130 @@ test('an already admitted job restores its report at zero allowance and full sha
   assert.equal(app.element('report-frame').srcdoc, reportHtml);
   assert.equal(app.posts().length, 0);
   assert.equal(app.element('run-analysis').disabled, true);
+});
+
+test('an editable analysis name changes stored display metadata while preserving the exact uploaded video bytes', async () => {
+  const app = page();
+  await app.ready();
+  const original = new File(['unchanged private footage'], 'rowing-test.mp4', { type: 'video/mp4' });
+  app.choose(original);
+  assert.equal(app.element('analysis-name').value, original.name);
+  app.element('analysis-name').value = 'Morning practice — take 2';
+  app.element('analysis-name').listeners.get('input')();
+  assert.equal(app.element('selected-file-name').textContent, original.name);
+  await app.click('run-analysis');
+  const start = app.requests.find(item => item.url === apiBase + '/uploads/start');
+  const body = JSON.parse(start.options.body);
+  assert.equal(body.filename, 'Morning practice — take 2');
+  assert.equal(body.size_bytes, original.size);
+  assert.equal(body.content_type, original.type);
+  const part = app.requests.find(item => item.options.method === 'PUT');
+  assert.equal(await part.options.body.text(), await original.text());
+  assert.equal(original.name, 'rowing-test.mp4');
+  assert.ok(app.historyEvents.some(event => event[0] === 'submitted' && event[2] === body.filename));
+});
+
+test('a normalized duplicate on a later owner-history page prompts an inline rename before reserving bytes', async () => {
+  const app = page({ intercept: url => {
+    if (url === apiBase + '/analysis/jobs?limit=50') return json({ jobs: [], next_cursor: 'next-owner-page' });
+    if (url === apiBase + '/analysis/jobs?limit=50&cursor=next-owner-page') return json({ jobs: [
+      { job_id: 'a'.repeat(32), filename: ' ＲＯＷＩＮＧ-test.MP4 ', status: 'succeeded' }
+    ], next_cursor: null });
+  } });
+  await app.ready();
+  const original = new File(['retained local footage'], 'rowing-test.mp4', { type: 'video/mp4' });
+  app.choose(original);
+  await app.click('run-analysis');
+  await app.ready();
+  assert.equal(app.posts().length, 0, 'a name collision must not reserve bytes, upload, or submit');
+  assert.match(app.element('analysis-name-feedback').textContent, /already exists.*Change the analysis name/);
+  assert.equal(app.element('analysis-name').attributes.get('aria-invalid'), 'true');
+  assert.equal(app.element('analysis-name').focused, true);
+  assert.equal(app.element('analysis-name').disabled, false);
+  assert.equal(app.element('local-preview').hidden, false);
+  assert.equal(app.element('selected-file-name').textContent, original.name);
+  assert.equal(app.element('run-analysis').disabled, true);
+  assert.equal(app.element('account-allowance').textContent, '300 MB left of 300 MB');
+  app.element('analysis-name').value = 'rowing-test-second-session.mp4';
+  app.element('analysis-name').listeners.get('input')();
+  assert.equal(app.element('analysis-name-feedback').hidden, true);
+  assert.equal(app.element('run-analysis').disabled, false);
+  await app.click('run-analysis');
+  assert.equal(JSON.parse(app.requests.find(item => item.url === apiBase + '/uploads/start').options.body).filename,
+    'rowing-test-second-session.mp4');
+  assert.equal(app.element('analysis-result').hidden, false);
+});
+
+test('aborted uploads do not claim an analysis name and cannot force repeated rename attempts', async () => {
+  const app = page({ intercept: url => url.startsWith(apiBase + '/analysis/jobs?')
+    ? json({ jobs: [{ job_id: 'a'.repeat(32), filename: 'retry.mp4', status: 'aborted' }], next_cursor: null })
+    : undefined });
+  await app.ready();
+  app.choose(new File(['retry footage'], 'retry.mp4', { type: 'video/mp4' }));
+  await app.click('run-analysis');
+  assert.ok(app.requests.some(item => item.url === apiBase + '/uploads/start'));
+  assert.equal(app.element('analysis-result').hidden, false);
+});
+
+test('invalid analysis names are corrected on the website without replacing the selected video', async () => {
+  const app = page();
+  await app.ready();
+  app.choose(new File(['local footage'], 'valid.mp4', { type: 'video/mp4' }));
+  for (const value of ['', '   ', '..', 'a'.repeat(129), 'folder/rowing.mp4', 'name\u0000.mp4']) {
+    app.element('analysis-name').value = value;
+    app.element('analysis-name').listeners.get('input')();
+    assert.equal(app.element('run-analysis').disabled, true, JSON.stringify(value));
+    assert.equal(app.element('analysis-name').attributes.get('aria-invalid'), 'true');
+    await app.click('run-analysis');
+    assert.equal(app.posts().length, 0);
+    assert.equal(app.element('local-preview').hidden, false);
+  }
+  app.element('analysis-name').value = 'Evening session';
+  app.element('analysis-name').listeners.get('input')();
+  assert.equal(app.element('run-analysis').disabled, false);
+  app.click('clear-file');
+  assert.equal(app.element('analysis-name').value, '');
+  assert.equal(app.element('analysis-name-feedback').hidden, true);
+});
+
+test('a history network failure is not called a duplicate and cannot silently skip the name check', async () => {
+  const app = page({ intercept: url => url.startsWith(apiBase + '/analysis/jobs?')
+    ? Promise.reject(new TypeError('Failed to fetch')) : undefined });
+  await app.ready();
+  app.choose(new File(['local footage'], 'rowing.mp4', { type: 'video/mp4' }));
+  await app.click('run-analysis');
+  assert.equal(app.posts().length, 0);
+  assert.match(app.element('upload-feedback').textContent, /Could not check.*connection.*not been uploaded/);
+  assert.doesNotMatch(app.element('upload-feedback').textContent, /already exists|duplicate|Change the analysis name/i);
+  assert.equal(app.element('analysis-name').value, 'rowing.mp4');
+  assert.equal(app.element('analysis-name-feedback').hidden, true);
+  assert.equal(app.element('local-preview').hidden, false);
+});
+
+test('a repeated history cursor stops the name check with honest retry guidance', async () => {
+  const app = page({ intercept: url => url.startsWith(apiBase + '/analysis/jobs?')
+    ? json({ jobs: [], next_cursor: 'same-page' }) : undefined });
+  await app.ready();
+  app.choose(new File(['local footage'], 'rowing.mp4', { type: 'video/mp4' }));
+  await app.click('run-analysis');
+  assert.equal(app.requests.filter(item => item.url.startsWith(apiBase + '/analysis/jobs?')).length, 2);
+  assert.equal(app.posts().length, 0);
+  assert.match(app.element('upload-feedback').textContent, /full analysis history could not be checked/);
+});
+
+test('a private-storage network failure preserves the name and local file without suggesting a duplicate', async () => {
+  const app = page({ intercept: (_url, options) => options.method === 'PUT'
+    ? Promise.reject(new TypeError('Failed to fetch')) : undefined });
+  await app.ready();
+  app.choose(new File(['local footage'], 'rowing.mp4', { type: 'video/mp4' }));
+  app.element('analysis-name').value = 'My next session';
+  app.element('analysis-name').listeners.get('input')();
+  await app.click('run-analysis');
+  assert.match(app.element('upload-feedback').textContent, /connection to private video storage was interrupted/i);
+  assert.doesNotMatch(app.element('upload-feedback').textContent, /already exists|duplicate|rename/i);
+  assert.equal(app.element('analysis-name').value, 'My next session');
+  assert.equal(app.element('local-preview').hidden, false);
+  assert.equal(app.element('analysis-name-feedback').hidden, true);
+  assert.ok(app.requests.some(item => item.url === apiBase + '/uploads/abort'));
+  assert.ok(!app.requests.some(item => item.url === apiBase + '/analysis/jobs' && item.options.method === 'POST'));
 });

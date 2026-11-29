@@ -56,7 +56,7 @@
       document.addEventListener('click', event => {
         if (!mobile.contains(event.target) && !menu.contains(event.target)) closeMenu();
       });
-      window.matchMedia('(min-width: 821px)').addEventListener('change', event => {
+      window.matchMedia('(min-width: 1041px)').addEventListener('change', event => {
         if (event.matches) closeMenu();
       });
     }

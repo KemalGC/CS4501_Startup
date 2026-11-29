@@ -65,6 +65,7 @@ test('progress panel separates uploading, video processing, and report readiness
     if (url.endsWith('/account')) return response({ allowance: { policy_version: 'weekly-v1',
       limit_bytes: 300_000_000, remaining_bytes: 300_000_000, reserved_bytes: 0, used_bytes: 0,
       period_seconds: 604800, period_start: null, period_end: null } });
+    if (url.includes('/analysis/jobs?')) return response({ jobs: [], next_cursor: null });
     if (url.includes('/uploads/start')) return response({ video_id: jobId, part_size_bytes: partSize, part_count: 2 });
     if (url.includes('/uploads/part')) return response({ url: `https://private.s3.amazonaws.com/part` });
     if (url.includes('/uploads/complete')) return response({});

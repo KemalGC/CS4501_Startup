@@ -544,7 +544,7 @@
       ui.list.hidden = itemCount === 0;
       setNotice(itemCount
         ? `Showing ${itemCount} of your analyses. Your history is private to your account.`
-        : 'No analyses yet. Upload a rowing video in the analyzer to get started.');
+        : 'Your logbook starts with one clip. Analyze a rowing video to add your first session.');
     } catch (error) {
       setNotice(error && error.name === 'AbortError'
         ? 'The request timed out. Refresh your history to try again.'

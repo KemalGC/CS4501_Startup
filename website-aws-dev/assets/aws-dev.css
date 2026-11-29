@@ -355,8 +355,13 @@ html[data-theme="dark"] .analyzer-shell {
 .studio-controls-panel #run-helper { font-size: .875rem; line-height: 1.75; margin: 20px 0 15px; }
 .studio-controls-panel .aws-run-buttons { flex-direction: column; }
 .studio-controls-panel .aws-run-button { width: 100%; min-height: 55px; }
+/* Decorative oar stays visible when the button's status label changes. */
+.studio-controls-panel .aws-run-button::before { content: ""; width: 20px; height: 20px; flex: 0 0 20px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m14.5 3 6.5 6.5-4 4L10.5 7l4-4Z' fill='black'/%3E%3Cpath d='m12.5 11.5-9 9' stroke='black' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m14.5 3 6.5 6.5-4 4L10.5 7l4-4Z' fill='black'/%3E%3Cpath d='m12.5 11.5-9 9' stroke='black' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat; }
 .studio-controls-panel .aws-progress-wrap { padding-top: 20px; border-top: 1px solid #b35c67; }
 .analyzer-shell .aws-progress-wrap progress { accent-color: var(--coral-text); }
+/* A static line of course buoys; progress remains driven by the real stages. */
+.analyzer-shell .aws-progress-stages { position: relative; padding-bottom: 13px; }
+.analyzer-shell .aws-progress-stages::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: 0; height: 3px; color: var(--coral-text); opacity: .5; background: radial-gradient(circle, currentColor 1px, transparent 1.5px) center / 14px 3px repeat-x; pointer-events: none; }
 .analyzer-shell .aws-progress-stages span { font-size: .75rem; }
 .analyzer-shell .aws-progress-stages span.is-current { border-color: var(--coral-text); background: #b8555d1a; color: var(--coral-text); }
 .analyzer-shell .aws-progress-stages span.is-complete,.analyzer-shell .aws-feedback[data-tone="success"] { color: var(--studio-success); }

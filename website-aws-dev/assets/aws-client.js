@@ -146,32 +146,57 @@
   async function checkAnalysisName(name, signal) {
     // Names are display metadata; storage and processing use unique job IDs.
     // This owner-only UX check avoids confusing duplicate titles before any
-    // upload allowance is reserved. It is not a cross-tab uniqueness lock.
-    let cursor = '';
-    const seen = new Set();
-    for (let page = 0; page < 100; page += 1) {
-      let result;
-      try {
-        result = await api('/analysis/jobs?limit=50' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), { signal });
-      } catch (error) {
-        if (signal.aborted || error?.status === 401) throw error;
-        throw Error('Could not check your existing analysis names. Check your connection and try again. Your video has not been uploaded.');
+    // upload allowance is reserved. History availability is advisory: only
+    // the account and upload endpoints authorize uploads or enforce allowance.
+    const token = readAuth()?.accessToken;
+    const lookup = new AbortController();
+    let interrupt;
+    const interrupted = new Promise(resolve => { interrupt = resolve; });
+    const stopLookup = () => { lookup.abort(); interrupt(null); };
+    const timer = setTimeout(stopLookup, 4000);
+    signal.addEventListener('abort', stopLookup, { once: true });
+    const requireSameSession = () => {
+      if (signal.aborted) throw Error('Upload cancelled.');
+      if (!token || readAuth()?.accessToken !== token) {
+        throw Error('Your sign-in changed. Sign in again before starting this analysis.');
       }
-      if (!Array.isArray(result?.jobs) || (result.next_cursor != null && typeof result.next_cursor !== 'string')) {
-        throw Error('Could not check your existing analysis names. Please refresh and try again. Your video has not been uploaded.');
+    };
+    try {
+      let cursor = '';
+      const seen = new Set();
+      for (let page = 0; page < 100; page += 1) {
+        requireSameSession();
+        let result;
+        try {
+          // The owner-history API accepts at most 30 entries per page.
+          result = await Promise.race([
+            api('/analysis/jobs?limit=30' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), { signal: lookup.signal }),
+            interrupted
+          ]);
+        } catch (error) {
+          requireSameSession();
+          if (error?.status === 401 || error?.status === 403) throw error;
+          return false;
+        }
+        requireSameSession();
+        if (!Array.isArray(result?.jobs)) return false;
+        if (result.jobs.some(job => job && /^[a-f0-9]{32}$/.test(job.job_id) &&
+            !['aborted', 'deleting'].includes(String(job.status).toLowerCase()) && nameKey(job.filename) === nameKey(name))) {
+          const error = Error('An analysis with this name already exists. Change the analysis name above, then select Start analysis.');
+          error.code = 'duplicate_analysis_name';
+          throw error;
+        }
+        if (result.next_cursor == null || result.next_cursor === '') return true;
+        if (typeof result.next_cursor !== 'string' || result.next_cursor.length > 8192 || seen.has(result.next_cursor)) return false;
+        cursor = result.next_cursor;
+        seen.add(cursor);
       }
-      if (result.jobs.some(job => job && /^[a-f0-9]{32}$/.test(job.job_id) &&
-          !['aborted', 'deleting'].includes(String(job.status).toLowerCase()) && nameKey(job.filename) === nameKey(name))) {
-        const error = Error('An analysis with this name already exists. Change the analysis name above, then select Start analysis.');
-        error.code = 'duplicate_analysis_name';
-        throw error;
-      }
-      if (!result.next_cursor) return;
-      if (result.next_cursor.length > 8192 || seen.has(result.next_cursor)) break;
-      cursor = result.next_cursor;
-      seen.add(cursor);
+      return false;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stopLookup);
+      lookup.abort();
     }
-    throw Error('Your full analysis history could not be checked. Please try again later. Your video has not been uploaded.');
   }
 
   function readAuth() {
@@ -220,7 +245,19 @@
   }
   function submissionReset(timestamp) {
     return new Date(timestamp * 1000).toLocaleString(undefined,
-      { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+  }
+  function renewalCountdown(timestamp) {
+    const remaining = timestamp * 1000 - Date.now();
+    if (remaining <= 0) return '';
+    const days = Math.floor(remaining / 86_400_000);
+    const hours = Math.floor(remaining % 86_400_000 / 3_600_000);
+    const minutes = Math.floor(remaining % 3_600_000 / 60_000);
+    const units = [];
+    if (days) units.push(days + (days === 1 ? ' day' : ' days'));
+    if (hours) units.push(hours + (hours === 1 ? ' hour' : ' hours'));
+    if (!days && minutes) units.push(minutes + (minutes === 1 ? ' minute' : ' minutes'));
+    return units.length ? units.join(' ') + ' remaining' : 'Less than a minute remaining';
   }
   function submissionLimitMessage(admission) {
     if (!accountAdmission(admission)) {
@@ -303,13 +340,11 @@
       ui.allowanceDetail.textContent = formatMB(balance.used_bytes) + ' used · ' +
         formatMB(balance.reserved_bytes) + ' reserved for uploads or analyses in progress. Reserved bytes are already excluded from what is left.';
       if (balance.policy_version === 'weekly-v1' && balance.period_end) {
-        const renewal = new Date(balance.period_end * 1000);
-        const hours = Math.ceil((balance.period_end * 1000 - Date.now()) / 3_600_000);
-        ui.allowanceRenewal.textContent = hours > 0
-          ? 'Renews ' + renewal.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' at ' +
-            renewal.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) +
-            ' (in about ' + (hours > 24 ? Math.ceil(hours / 24) + ' days' : hours + (hours === 1 ? ' hour' : ' hours')) + ').'
-          : 'Your renewal time has arrived. Refresh to see the current allowance.';
+        const countdown = renewalCountdown(balance.period_end);
+        ui.allowanceRenewal.textContent = countdown
+          ? 'Weekly upload allowance renews ' + submissionReset(balance.period_end) +
+            ' (' + countdown + '). This is separate from your daily and monthly submission counts.'
+          : 'Your weekly upload renewal time has arrived. Select Refresh to check the new balance; the amount above is from the last check.';
       } else {
         ui.allowanceRenewal.textContent = balance.policy_version === 'weekly-v1'
           ? 'Your first upload starts your seven-day allowance period.'
@@ -465,8 +500,8 @@
         ? submissionLimitMessage(admission)
         : accountAdmission(admission)
           ? 'Your account: ' + admission.daily.remaining + ' of ' + admission.daily.limit + ' submissions left today · ' +
-            admission.monthly.remaining + ' of ' + admission.monthly.limit + ' left this month. Daily limit resets ' +
-            submissionReset(admission.daily.resets_at) + '; monthly limit resets ' + submissionReset(admission.monthly.resets_at) + '.'
+            admission.monthly.remaining + ' of ' + admission.monthly.limit + ' left this month. Daily submission count resets ' +
+            submissionReset(admission.daily.resets_at) + '; monthly count resets ' + submissionReset(admission.monthly.resets_at) + '.'
           : auth
             ? 'Your upload allowance is shown below. Submission availability is checked before each analysis.'
             : 'Sign in to see your own remaining upload allowance and analysis limits.';
@@ -517,7 +552,7 @@
     } else if (tooLarge) {
       ui.helper.textContent = 'Choose a shorter or smaller video. The per-video limit is ' + formatMB(limit()) + '.';
     } else {
-      ui.helper.textContent = 'Your video is ready. Select Start analysis to upload it privately and create your report.';
+      ui.helper.textContent = 'Ready at the catch. Select Start analysis to upload your video privately and create your report.';
     }
   }
 
@@ -951,9 +986,10 @@
     render();
     try {
       progress('Checking analysis name', null, 'Checking your private history before uploading this video.', 'upload');
-      await checkAnalysisName(analysisName, abortController.signal);
+      const namesChecked = await checkAnalysisName(analysisName, abortController.signal);
       if (abortController.signal.aborted) throw Error('Upload cancelled.');
       if (readAuth()?.accessToken !== token) throw Error('Your sign-in changed. Sign in again before starting this analysis.');
+      if (!namesChecked) feedback('Your existing analysis names could not be checked. Continuing with your chosen name.');
       progress('Preparing secure upload', null, 'Checking your remaining allowance and preparing a private upload.', 'upload');
       const sourceFile = file;
       const upload = await api('/uploads/start', {

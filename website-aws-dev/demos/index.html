@@ -56,7 +56,7 @@
             <div id="sample-preview" class="studio-sample-preview">
               <div id="sample-videos" class="sample-media"><video id="sample-video-player" src="/sample-media/rowing-20s.mp4" poster="/sample-media/rowing-20s-poster.jpg" controls playsinline preload="none" aria-label="Preview of the 20-second rowing sample"></video></div>
               <p class="sample-details">20 seconds · <span data-sample-size>7.8 MB</span> · MP4</p>
-              <p class="sample-note">Run this clip through the full analysis process to create your own report and annotated playback.</p>
+              <p class="sample-note">Take a practice run: analyze this 20-second clip to explore your report and annotated playback.</p>
               <div class="sample-actions"><button id="use-sample-video" class="aws-button aws-button-outline" type="button">Use this sample</button><button id="cancel-sample-video" class="aws-button aws-button-outline" type="button" hidden>Cancel sample download</button></div>
               <p id="sample-video-status" class="sample-status" role="status" aria-live="polite" aria-atomic="true">Selecting it does not upload the video or start an analysis.</p>
               <p class="sample-note">Analyzing this clip requires Google sign-in and uses about <span data-sample-size>7.8 MB</span> of your 300 MB free allowance.</p>
@@ -75,7 +75,7 @@
             <label for="video-upload" class="aws-dropzone" id="dropzone" role="button" tabindex="0" aria-controls="video-upload" aria-describedby="file-requirements"><span class="aws-upload-symbol" aria-hidden="true">+</span><span><strong>Or choose your own video</strong><span>Browse your files or drag one here</span></span></label>
             <p id="file-requirements" class="studio-file-help">MP4, MOV, or WebM · Up to 100 MB. Previewing a file does not upload it.</p>
             <input id="video-upload" type="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm" aria-describedby="file-requirements" hidden>
-            <details class="studio-help"><summary>Tips for a useful recording</summary><ul><li>Choose a short, steady clip with the rowers visible throughout several strokes.</li><li>A clear side view and good lighting make movement easier to review.</li><li>If your file is over 100 MB, trim it or export a smaller copy before choosing it here.</li></ul></details>
+            <details class="studio-help"><summary>Before you push off: recording tips</summary><ul><li>Choose a short, steady clip with the rowers visible throughout several strokes.</li><li>A clear side view and good lighting make movement easier to review.</li><li>If your file is over 100 MB, trim it or export a smaller copy before choosing it here.</li></ul></details>
           </section>
 
           <section class="aws-action-panel studio-controls-panel" id="analysis-controls" aria-labelledby="run-heading" tabindex="-1">
@@ -86,7 +86,7 @@
               <div class="aws-auth-actions"><button id="google-login" class="aws-button aws-button-outline" type="button" disabled>Continue with Google</button><button id="google-logout" class="aws-button aws-button-outline" type="button" hidden>Sign out</button></div>
             </section>
             <section class="studio-balance" aria-labelledby="allowance-heading">
-              <div class="studio-balance-heading"><h3 id="allowance-heading">Free allowance</h3><button id="refresh-account" class="studio-text-button" type="button" hidden>Refresh</button></div>
+              <div class="studio-balance-heading"><h3 id="allowance-heading">Free upload allowance</h3><button id="refresh-account" class="studio-text-button" type="button" hidden>Refresh</button></div>
               <p id="account-allowance" class="studio-balance-value" role="status" aria-live="polite">Sign in to see your remaining allowance.</p>
               <progress id="allowance-meter" max="300000000" value="0" aria-label="Free upload allowance remaining" hidden></progress>
               <p id="account-allowance-detail">300 MB <span data-free-allowance-period>Free upload allowance</span> · 100 MB per video.</p>
@@ -121,7 +121,7 @@
               <iframe id="report-frame" title="StrokeSense private technique report" sandbox="allow-same-origin" scrolling="no" referrerpolicy="no-referrer" loading="lazy"></iframe>
             </div>
             <section id="report-media" class="aws-report-media" aria-labelledby="report-media-heading" hidden>
-              <div class="aws-report-media-title"><div><span class="studio-label">Frame review</span><h4 id="report-media-heading">Your rowers, frame by frame</h4></div><p id="rower-media-source">Choose a rower to browse its analyzed frames.</p></div>
+              <div class="aws-report-media-title"><div><span class="studio-label">Catch to finish</span><h4 id="report-media-heading">Your rowers, frame by frame</h4></div><p id="rower-media-source">Choose a rower to browse its analyzed frames.</p></div>
               <div id="rower-media-tabs" class="aws-rower-tabs" role="group" aria-label="Choose a model-tracked rower"></div>
               <div class="aws-media-rower-heading"><h5 id="rower-media-current">Selected rower</h5><span>Scroll horizontally to explore frames</span></div>
               <div id="rower-media-scroll" class="aws-rower-frame-scroll" role="region" aria-label="Selected rower image gallery" tabindex="0"></div>
@@ -137,7 +137,7 @@
         <section class="aws-history-panel" aria-labelledby="recent-analyses-heading">
           <div class="aws-history-heading">
             <div>
-              <span class="studio-label">Your library</span>
+              <span class="studio-label">Your rowing logbook</span>
               <h3 id="recent-analyses-heading">Previous analyses</h3>
               <p>Each submitted video is added to your private analysis library. Expand a completed session to revisit its coaching report, or open its annotated video.</p>
             </div>

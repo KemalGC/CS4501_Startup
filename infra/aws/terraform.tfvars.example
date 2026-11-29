@@ -38,10 +38,11 @@ free_weekly_bytes        = 300000000
 free_lifetime_bytes      = 300000000 # Retained only for old jobs / gate rollback.
 free_max_video_bytes     = 100000000
 paid_max_video_bytes     = 750000000
-cpu_max_vcpus            = 10 # Five concurrent 2-vCPU workers, subject to Fargate quota
+cpu_max_vcpus            = 10 # Shared capacity: free 2 vCPU/job, planned paid 4 vCPU/job
 cpu_global_daily_limit   = 5
 cpu_global_monthly_limit = 50
 enable_cpu_analysis      = false # Public analysis stays off until reviewed guardrails + AWS apply
+enable_paid_cpu_analysis = false # Separate from billing; keep off until the new worker and paid entitlement are reviewed
 # One-job operator smoke test only; restore max 10 for approved public beta:
 # cpu_max_vcpus        = 2
 # worker_image_tag     = "smoke-20261119023607" # Smoke-tested tag; ECR tags can be overwritten, review digest too

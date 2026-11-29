@@ -146,16 +146,21 @@ stable `strokesense-aws-dev.vercel.app` domain once established.
 
 ## Product limits
 
-- Free analysis: **100 MB max per video**, **300 MB cumulative over the
-  account's lifetime**; only successful processing consumes quota.
-- Deep Analysis: **750 MB max per video**, paid credits required, GPU feature
-  disabled until separately approved.
+- Free analysis: **100 MB max per video**, **300 MB every seven days** once
+  the ordered weekly rollout is verified. The UI reads the active policy from
+  the API and does not assume that a code deployment activated weekly renewals.
+- Premium remains **Coming soon**: planned **3 GB per week** and twice the CPU
+  allocation per analysis. The prepared backend profile is 4 vCPUs / 8 GiB /
+  four inference threads; Free uses 2 vCPUs / 4 GiB / two threads. The browser
+  still submits only Free jobs. Billing and the Premium weekly allowance are
+  not implemented. See [Premium CPU notes](../infra/aws/PAID_CPU.md).
 - All sizes are decimal MB (1 MB = 1,000,000 bytes).
-- Free reports: 72 hours; Deep Analysis reports: 30 days.
+- Free reports: 72 hours; the gated paid backend retains reports for 30 days.
 - Public-beta CPU analysis: **at most 5 job submissions per UTC day and
   50 per UTC month across all users**, enforced by DynamoDB transactions.
-  The tested worker uses 2 vCPU and 4 GiB; 10 maximum Batch vCPUs supports
-  up to five concurrent jobs only if the account's Fargate quota allows it.
+  Ten maximum Batch vCPUs supports five Free jobs or two paid jobs plus one
+  Free job, only if the account's Fargate quota allows it. Allocation does
+  not guarantee a proportional reduction in analysis time.
 - A submitted job's identifier is held in per-tab session storage so returning
   to the same tab after a refresh can resume checking its report status.
 - The 750 MB upload path uses S3 presigned multipart PUT URLs. Videos never
@@ -171,7 +176,7 @@ The client expects an authenticated AWS HTTP API:
 | `POST /uploads/part` | Sign the PUT for an upload part |
 | `POST /uploads/complete` | Complete multipart upload using part ETags |
 | `POST /uploads/abort` | Abort unsubmitted upload and release its reservation |
-| `POST /analysis/jobs` | Submit a CPU or GPU analysis job |
+| `POST /analysis/jobs` | Submit a CPU job using the stored, authorized tier |
 | `GET /analysis/jobs/{job_id}` | Poll the owner's analysis status |
 | `GET /analysis/jobs?limit=20&cursor=...` | Paginated owner-scoped private history; returns `jobs` and an opaque `next_cursor` (never enumerate other users) |
 | `POST /analysis/jobs/{job_id}/review` | Owner revokes previously granted staff video review (`{"allow_admin_review":false}`) |

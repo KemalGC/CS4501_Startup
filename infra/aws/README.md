@@ -271,9 +271,12 @@ appropriate frontend *public* environment settings:
 
 The website build uses `STROKESENSE_ENABLE_CPU_ANALYSIS=false` as a separate
 browser-side safety gate. Set it to `true` and redeploy the AWS-dev Vercel
-project **only after** AWS compute is enabled and verified. It also accepts
-`STROKESENSE_ENABLE_DEEP_ANALYSIS=false`, which must stay false until the
-paid GPU path is explicitly implemented. The current
+project **only after** AWS compute is enabled and verified. Premium remains a
+disabled preview. The prepared paid CPU path uses 4 vCPUs / 8 GiB / four
+inference threads, while Free retains 2 vCPUs / 4 GiB / two threads. The paid
+compute gate defaults off and cannot enable billing or grant account credits.
+See [PAID_CPU.md](PAID_CPU.md) for deployment order and local benchmarking.
+The current
 AWS-dev frontend completes Google sign-in on `/demos/`; all callback URLs above
 are exact `/demos/` paths, not the root domain.
 

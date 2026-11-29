@@ -18,7 +18,7 @@ test('staging CSP permits the sandboxed report frame and inline report styles', 
 });
 
 test('report preview requires matching schema/job, keeps its frame sandboxed', () => {
-  assert.match(client, /document\.schema_version !== 'strokesense-free-report-v1'/);
+  assert.match(client, /document\.schema_version !== 'strokesense-' \+ reportTier \+ '-report-v1'/);
   assert.match(client, /document\.job_id !== jobId/);
   assert.match(client, /ui\.reportFrame\.srcdoc = document\.report_html/);
   assert.match(client, /new Blob\(\[document\.report_html\]/);

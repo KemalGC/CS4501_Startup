@@ -43,7 +43,15 @@ resource "aws_lambda_function" "api" {
       RAW_UPLOAD_TTL_SECONDS             = tostring(var.raw_upload_ttl_days * 86400)
       TERMINAL_RECORD_GRACE_SECONDS      = tostring(var.terminal_job_record_grace_days * 86400)
       PAID_BILLING_ENABLED               = "false"
+      PAID_CPU_ANALYSIS_ENABLED          = tostring(var.enable_paid_cpu_analysis)
       PAID_GPU_ENABLED                   = "false"
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = !var.enable_paid_cpu_analysis || (var.enable_cpu_analysis && !var.enable_cpu_smoke_queue && var.cpu_max_vcpus >= 4)
+      error_message = "Paid CPU processing requires the public CPU queue and at least 4 maximum vCPUs; it cannot run in the 2-vCPU smoke configuration."
     }
   }
 

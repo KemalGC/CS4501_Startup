@@ -428,7 +428,7 @@ class BackendTests(unittest.TestCase):
         with self.assertRaises(ApiError) as denied:
             self.backend.start_upload("alice", {"content_type": "video/mp4", "size_bytes": 1, "tier": "paid"})
         self.assertEqual(denied.exception.code, "billing_not_configured")
-        paid = AwsBackend(Settings("video-bucket", "users", "jobs", paid_billing_enabled=True), self.ddb, self.s3, clock=lambda: self.now)
+        paid = AwsBackend(Settings("video-bucket", "users", "jobs", paid_billing_enabled=True, paid_cpu_enabled=True), self.ddb, self.s3, clock=lambda: self.now)
         paid._account("alice")
         self.ddb.accounts["alice"]["paid_credits_available"] = 1  # Simulate future verified webhook.
         video = paid.start_upload("alice", {"content_type": "video/mp4", "size_bytes": 750_000_000, "tier": "paid"})

@@ -5,10 +5,19 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$VideoPath,
 
-    [string]$ImageTag = 'strokesense-aws-cpu:smoke'
+    [string]$ImageTag = 'strokesense-aws-cpu:smoke',
+
+    [ValidateSet('free', 'paid')]
+    [string]$Tier = 'free',
+
+    [switch]$SkipBuild
 )
 
 $ErrorActionPreference = 'Stop'
+$Tier = $Tier.ToLowerInvariant()
+$allocatedCpus = if ($Tier -eq 'paid') { 4 } else { 2 }
+$memoryGiB = if ($Tier -eq 'paid') { 8 } else { 4 }
+$maxVideoBytes = if ($Tier -eq 'paid') { 750000000 } else { 100000000 }
 
 $sample = Get-Item -LiteralPath $VideoPath -ErrorAction Stop
 if ($sample.PSIsContainer) {
@@ -17,8 +26,8 @@ if ($sample.PSIsContainer) {
 if ($sample.Extension.ToLowerInvariant() -notin @('.mp4', '.mov', '.webm')) {
     throw 'Only MP4, MOV and WebM clips are supported.'
 }
-if ($sample.Length -le 0 -or $sample.Length -gt 100000000) {
-    throw 'The real-video CPU benchmark requires a nonempty file no larger than 100 MB.'
+if ($sample.Length -le 0 -or $sample.Length -gt $maxVideoBytes) {
+    throw "The $Tier CPU benchmark requires a nonempty file no larger than $($maxVideoBytes / 1000000) MB."
 }
 
 $strokesenseDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..\strokesense')).Path
@@ -30,21 +39,24 @@ if ($LASTEXITCODE -ne 0 -or $dockerOs.Trim() -ne 'linux') {
     throw 'Start Docker Desktop in Linux-container mode before benchmarking.'
 }
 
-Write-Host 'Building the CPU image for AWS Fargate linux/amd64...'
-docker build --platform linux/amd64 -f (Join-Path $strokesenseDir 'Dockerfile.aws-cpu') -t $ImageTag $strokesenseDir
-if ($LASTEXITCODE -ne 0) {
-    throw 'Docker image build failed. Do not push an unverified image to ECR.'
+if (-not $SkipBuild) {
+    Write-Host 'Building the CPU image for AWS Fargate linux/amd64...'
+    docker build --platform linux/amd64 -f (Join-Path $strokesenseDir 'Dockerfile.aws-cpu') -t $ImageTag $strokesenseDir
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Docker image build failed. Do not push an unverified image to ECR.'
+    }
 }
 
 $inputMount = "type=bind,source=$($sample.DirectoryName),target=/input,readonly"
 $outputMount = "type=bind,source=$reportDir,target=/output"
 
-Write-Host 'Running real-video inference with AWS Batch limits (2 vCPUs, 4 GiB)...'
+Write-Host "Running real-video inference with $Tier limits ($allocatedCpus vCPUs, $memoryGiB GiB)..."
 $watch = [System.Diagnostics.Stopwatch]::StartNew()
-docker run --rm --platform linux/amd64 --cpus=2 --memory=4g --pids-limit=256 `
+docker run --rm --platform linux/amd64 "--cpus=$allocatedCpus" "--memory=$($memoryGiB)g" --pids-limit=256 `
+    --env "OMP_NUM_THREADS=$allocatedCpus" --env "OPENBLAS_NUM_THREADS=$allocatedCpus" --env "MKL_NUM_THREADS=$allocatedCpus" `
     --mount $inputMount --mount $outputMount `
     --entrypoint python $ImageTag -m strokesense.cli "/input/$($sample.Name)" `
-    --out /output --fps 10 --dominant-crew --threads 2 --fresh --bounded-media
+    --out /output --fps 10 --dominant-crew --threads $allocatedCpus --fresh --bounded-media
 $runExit = $LASTEXITCODE
 $watch.Stop()
 if ($runExit -ne 0) {
@@ -62,8 +74,8 @@ if (-not (Test-Path -LiteralPath $metricsPath -PathType Leaf)) {
 
 # Invoke exactly the same validation that the real Batch worker executes
 # before writing report.json to S3 (bounds, metrics shape, nonzero strokes).
-$validateCode = "from pathlib import Path; from aws_app.worker import _report_payload; payload = _report_payload(Path('/output'), '0' * 32); print('Validated worker JSON bytes:', len(payload))"
-docker run --rm --platform linux/amd64 --cpus=2 --memory=4g `
+$validateCode = "from pathlib import Path; from aws_app.worker import _report_payload; payload = _report_payload(Path('/output'), '0' * 32, tier='$Tier'); print('Validated worker JSON bytes:', len(payload))"
+docker run --rm --platform linux/amd64 "--cpus=$allocatedCpus" "--memory=$($memoryGiB)g" `
     --mount $outputMount --entrypoint python $ImageTag -c $validateCode
 if ($LASTEXITCODE -ne 0) {
     throw 'The real AWS worker rejected the generated report. Do not publish the image.'
@@ -81,6 +93,7 @@ if ($usableStrokeCount -le 0) {
 }
 
 Write-Host 'CPU container benchmark PASSED.'
+Write-Host "Profile: $Tier ($allocatedCpus vCPUs, $memoryGiB GiB, $allocatedCpus inference threads)"
 Write-Host "Elapsed seconds: $([math]::Round($watch.Elapsed.TotalSeconds, 1))"
 Write-Host "Usable strokes: $usableStrokeCount"
 Write-Host "Image tag: $ImageTag"

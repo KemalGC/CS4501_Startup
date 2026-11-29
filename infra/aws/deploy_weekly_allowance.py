@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import base64
 from contextlib import contextmanager
+from copy import deepcopy
 import csv
 import hashlib
 import io
@@ -38,6 +39,14 @@ WEEKLY_BYTES = 300_000_000
 MAX_VIDEO_BYTES = 100_000_000
 PERIOD_SECONDS = 604_800
 GATE_KEYS = ("FREE_ALLOWANCE_MODE", "FREE_WEEKLY_BYTES")
+PRESERVED_CONFIGURATION_FIELDS = (
+    "FunctionName", "FunctionArn", "Version", "PackageType", "Role",
+    "Runtime", "Handler", "Architectures", "MemorySize", "Timeout",
+    "Description", "VpcConfig", "DeadLetterConfig", "KMSKeyArn",
+    "FileSystemConfigs", "EphemeralStorage", "TracingConfig", "LoggingConfig",
+    "CapacityProviderConfig", "DurableConfig", "TenancyConfig",
+    "AcceleratorConfig", "RuntimeConfig",
+)
 REQUIRED_ROUTES = {
     "GET /health", "POST /uploads/start", "POST /uploads/part",
     "POST /uploads/complete", "POST /uploads/abort", "POST /analysis/jobs",
@@ -167,6 +176,42 @@ def environment_of(config: dict[str, Any]) -> dict[str, str]:
     return dict(variables)
 
 
+def preserved_configuration(config: dict[str, Any]) -> dict[str, Any]:
+    """Snapshot user-controlled settings, excluding Lambda lifecycle metadata."""
+    settings = {field: deepcopy(config.get(field)) for field in PRESERVED_CONFIGURATION_FIELDS}
+    layers = config.get("Layers", [])
+    if layers is None:
+        layers = []
+    if not isinstance(layers, list) or any(not isinstance(layer, dict) or not layer.get("Arn") for layer in layers):
+        raise DeploymentError("The existing function layer configuration is malformed.")
+    # Layer order affects import precedence; computed size/signing fields do not.
+    settings["LayerArns"] = [layer["Arn"] for layer in layers]
+    vpc = settings["VpcConfig"]
+    if isinstance(vpc, dict):
+        for key in ("SubnetIds", "SecurityGroupIds"):
+            if isinstance(vpc.get(key), list):
+                vpc[key] = sorted(vpc[key])
+    # OptimizationStatus and RuntimeVersionConfig can change during Lambda's
+    # own provisioning. ApplyOn and ImageConfig remain operator-owned inputs.
+    snap_start = config.get("SnapStart") or {}
+    image_config = config.get("ImageConfigResponse") or {}
+    if not isinstance(snap_start, dict) or not isinstance(image_config, dict):
+        raise DeploymentError("The existing function configuration is malformed.")
+    settings["SnapStart.ApplyOn"] = snap_start.get("ApplyOn")
+    settings["ImageConfig"] = deepcopy(image_config.get("ImageConfig"))
+    return settings
+
+
+def settled_identity(config: dict[str, Any]) -> dict[str, Any]:
+    """Bound a confirmed result to its revision and exact retained settings."""
+    return {
+        "RevisionId": config["RevisionId"],
+        "CodeSha256": config["CodeSha256"],
+        "configuration": preserved_configuration(config),
+        "environment": environment_of(config),
+    }
+
+
 def validate_function(config: dict[str, Any], name: str, account: str, *, ready: bool = True) -> None:
     expected_arn = f"arn:aws:lambda:{REGION}:{account}:function:{name}"
     expected_handler = "aws_app.handler.lambda_handler" if name == API_NAME else "aws_app.reconcile.lambda_handler"
@@ -234,21 +279,52 @@ class Rollout:
             raise DeploymentError("The reconciliation schedule must have exactly one target: the expected unqualified function.")
         return api, reconcile
 
-    def wait_ready(self, name: str, code_hash: str, revision: str, before: dict[str, Any]) -> dict[str, Any]:
+    def wait_ready(
+        self, name: str, code_hash: str, revision: str, before: dict[str, Any],
+        *, expected_environment: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         if not revision:
             raise DeploymentError(f"{name} did not return a revision; the update outcome must be checked.")
+        before_environment = environment_of(before)
+        desired_environment = (before_environment if expected_environment is None
+                               else dict(expected_environment))
+        expected_configuration = preserved_configuration(before)
+        before_identity = settled_identity(before)
+        candidate = None
         deadline = self.monotonic() + 180
         while self.monotonic() < deadline:
             current = self.config(name, ready=False)
-            if current.get("CodeSha256") not in (code_hash, before["CodeSha256"]):
-                raise DeploymentError(f"{name} has an unexpected code hash; activation was stopped.")
-            if current["RevisionId"] not in (revision, before["RevisionId"]):
-                raise DeploymentError(f"{name} changed after this rollout's update; activation was stopped.")
             if current.get("State") == "Failed" or current.get("LastUpdateStatus") == "Failed":
                 raise DeploymentError(f"{name} reported an unsuccessful deployment.")
-            if (current.get("State") == "Active" and current.get("LastUpdateStatus") == "Successful"
-                    and current["CodeSha256"] == code_hash and current["RevisionId"] == revision):
+            if current.get("CodeSha256") not in (code_hash, before["CodeSha256"]):
+                raise DeploymentError(f"{name} has an unexpected code hash; activation was stopped.")
+            if preserved_configuration(current) != expected_configuration:
+                raise DeploymentError(f"{name} configuration changed during the rollout; activation was stopped.")
+            current_environment = environment_of(current)
+            if current_environment not in (before_environment, desired_environment):
+                raise DeploymentError(f"{name} environment changed during the rollout; activation was stopped.")
+            successful = current.get("State") == "Active" and current.get("LastUpdateStatus") == "Successful"
+            identity = settled_identity(current)
+            if candidate is not None:
+                # Once success has been observed, any new transition or edit
+                # requires investigation rather than adopting another writer.
+                if not successful or identity != candidate:
+                    raise DeploymentError(f"{name} changed after its first successful readiness check; activation was stopped.")
                 return current
+            if successful:
+                if current["RevisionId"] == before["RevisionId"]:
+                    # A stale successful pre-update snapshot is not evidence
+                    # that the newly requested code/configuration is live.
+                    if identity != before_identity:
+                        raise DeploymentError(f"{name} changed after this rollout's update; its completed state has an inconsistent revision.")
+                    self.sleep(2)
+                    continue
+                if current["CodeSha256"] != code_hash or current_environment != desired_environment:
+                    raise DeploymentError(f"{name} changed after this rollout's update; the completed state does not match the requested change.")
+                # The receipt revision can differ from the completed revision.
+                # Readiness comes from the status and exact desired state, then
+                # two matching reads establish the revision for the next CAS.
+                candidate = identity
             self.sleep(2)
         raise DeploymentError(f"{name} did not finish updating within 3 minutes. Keep the current code and check its status.")
 
@@ -269,11 +345,6 @@ class Rollout:
         if not result.get("RevisionId"):
             raise DeploymentError(f"{name} did not return a verifiable revision. Check status before retrying.")
         after = self.wait_ready(name, digest, result["RevisionId"], before)
-        for field in ("Role", "Runtime", "Architectures", "Handler", "MemorySize", "Timeout"):
-            if before.get(field) != after.get(field):
-                raise DeploymentError(f"{name} configuration changed during the code rollout.")
-        if environment_of(before) != environment_of(after):
-            raise DeploymentError(f"{name} environment changed during the code rollout.")
         return after
 
     def verify_policy(self, weekly: bool) -> dict[str, Any]:
@@ -301,9 +372,13 @@ class Rollout:
             remaining = max(1, int(drain_until - self.monotonic()))
             self.announce(f"Waiting for earlier reconciliation work to finish ({remaining}s remaining)...")
             self.sleep(min(30, remaining + 1))
-        api, reconcile = self.config(API_NAME), self.config(RECONCILE_NAME)
-        if api["CodeSha256"] != digest or reconcile["CodeSha256"] != digest:
+        current_api, current_reconcile = self.config(API_NAME), self.config(RECONCILE_NAME)
+        if current_api["CodeSha256"] != digest or current_reconcile["CodeSha256"] != digest:
             raise DeploymentError("Both functions must have the verified ZIP before weekly admission is enabled.")
+        if (settled_identity(current_api) != settled_identity(api)
+                or settled_identity(current_reconcile) != settled_identity(reconcile)):
+            raise DeploymentError("A function changed after code verification; weekly activation was stopped.")
+        api, reconcile = current_api, current_reconcile
         before = environment_of(api)
         if before.get("FREE_ALLOWANCE_MODE", "lifetime") != "lifetime":
             raise DeploymentError("The API policy changed during deployment; it was not overwritten.")
@@ -312,22 +387,21 @@ class Rollout:
         try:
             self.announce("Both functions are verified. Enabling the 300 MB weekly free allowance...")
             activated = self.aws.set_environment(API_NAME, api["RevisionId"], desired)
-            activation_revision = activated.get("RevisionId")
-            if not activation_revision:
+            receipt_revision = activated.get("RevisionId")
+            if not receipt_revision:
                 raise DeploymentError("Activation returned no revision; its outcome must be checked manually.")
-            ready = self.wait_ready(API_NAME, digest, activation_revision, api)
-            if environment_of(ready) != desired:
-                raise DeploymentError("The API environment did not match the preserved configuration and weekly gate.")
+            ready = self.wait_ready(API_NAME, digest, receipt_revision, api, expected_environment=desired)
+            activation_revision = ready["RevisionId"]
             return self.verify_policy(True)
         except DeploymentError as original:
             if not activation_revision:
-                raise DeploymentError(f"{original} No code rollback was attempted. Check public health and rerun Check.") from original
+                raise DeploymentError(f"{original} Activation was not confirmed; no automatic gate rollback was attempted. Check public health and rerun Check. Keep both updated code packages.") from original
             try:
                 current = self.config(API_NAME)
-                if current["RevisionId"] != activation_revision or current["CodeSha256"] != digest or environment_of(current) != desired:
+                if current["RevisionId"] != activation_revision or settled_identity(current) != settled_identity(ready):
                     raise DeploymentError("Configuration changed after activation; automatic gate rollback was not safe.")
                 rolled = self.aws.set_environment(API_NAME, current["RevisionId"], before)
-                self.wait_ready(API_NAME, digest, rolled.get("RevisionId"), current)
+                self.wait_ready(API_NAME, digest, rolled.get("RevisionId"), current, expected_environment=before)
                 self.verify_policy(False)
             except DeploymentError as rollback_error:
                 raise DeploymentError(f"{original} Weekly activation needs manual verification: {rollback_error} Keep both updated code packages; never restore the old ledger-unaware binaries.") from original
@@ -339,10 +413,8 @@ class Rollout:
             self.announce("Disabling new weekly admissions while retaining ledger-aware code...")
             variables["FREE_ALLOWANCE_MODE"] = "lifetime"
             updated = self.aws.set_environment(API_NAME, api["RevisionId"], variables)
-            ready = self.wait_ready(API_NAME, api["CodeSha256"], updated.get("RevisionId"), api)
-            if environment_of(ready) != variables:
-                raise DeploymentError("The API environment did not match the preserved configuration and disabled gate.")
-        if self.config(RECONCILE_NAME)["CodeSha256"] != reconcile["CodeSha256"]:
+            self.wait_ready(API_NAME, api["CodeSha256"], updated.get("RevisionId"), api, expected_environment=variables)
+        if settled_identity(self.config(RECONCILE_NAME)) != settled_identity(reconcile):
             raise DeploymentError("The reconciler changed during the gate update; check its deployment before proceeding.")
         try:
             return self.verify_policy(False)

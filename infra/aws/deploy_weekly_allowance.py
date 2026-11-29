@@ -347,7 +347,8 @@ def diagnostic_view(name: str, config: dict[str, Any], digest: str) -> dict[str,
     }
 
 
-def validate_function(config: dict[str, Any], name: str, account: str, *, ready: bool = True) -> None:
+def validate_function(config: dict[str, Any], name: str, account: str, *, ready: bool = True,
+                      allowed_modes: tuple[str, ...] = ("lifetime", "weekly")) -> None:
     expected_arn = f"arn:aws:lambda:{REGION}:{account}:function:{name}"
     expected_handler = "aws_app.handler.lambda_handler" if name == API_NAME else "aws_app.reconcile.lambda_handler"
     if (config.get("FunctionName") != name or config.get("FunctionArn") != expected_arn
@@ -364,7 +365,9 @@ def validate_function(config: dict[str, Any], name: str, account: str, *, ready:
     for flag in ("PAID_BILLING_ENABLED", "PAID_GPU_ENABLED", "PAID_CPU_ANALYSIS_ENABLED"):
         if variables.get(flag, "false").lower() != "false":
             raise DeploymentError("A paid/GPU gate is enabled. This rollout must not change or expand those capabilities.")
-    if variables.get("FREE_ALLOWANCE_MODE", "lifetime") not in ("lifetime", "weekly"):
+    # Only the new per-video rollout opts into that policy. Retained weekly/API/
+    # preview helpers must stop instead of changing an already migrated API.
+    if variables.get("FREE_ALLOWANCE_MODE", "lifetime") not in allowed_modes:
         raise DeploymentError("The current free-allowance mode is unrecognized.")
     if variables.get("FREE_MAX_VIDEO_BYTES", str(MAX_VIDEO_BYTES)) != str(MAX_VIDEO_BYTES):
         raise DeploymentError("The configured video-size limit is not the expected 100 MB.")

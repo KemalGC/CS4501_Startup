@@ -27,6 +27,9 @@ const auth = (now = Date.now()) => JSON.stringify({ accessToken: 'test-access-to
 const initialAllowance = () => ({ policy_version: 'weekly-v1', limit_bytes: 300_000_000,
   remaining_bytes: 300_000_000, reserved_bytes: 0, used_bytes: 0,
   period_seconds: 604800, period_start: null, period_end: null });
+const perVideoAllowance = () => ({ policy_version: 'per-video-v1', max_video_bytes: 100_000_000,
+  limit_bytes: null, remaining_bytes: null, reserved_bytes: null, used_bytes: null,
+  period_seconds: null, period_start: null, period_end: null });
 const initialAdmission = () => ({ allowed: true, scope: 'account', policy_version: 'account-v1',
   daily: { limit: 15, used: 0, remaining: 15, resets_at: periodStart + 86400 },
   monthly: { limit: 50, used: 0, remaining: 50, resets_at: periodStart + 2_592_000 } });
@@ -122,8 +125,9 @@ function page({ signedIn = true, storage = new Map(), search = '', preview = fal
     if (url === apiBase + '/uploads/start') {
       const body = JSON.parse(options.body);
       uploadSize = body.size_bytes;
-      balance = { ...balance, remaining_bytes: balance.remaining_bytes - uploadSize,
-        reserved_bytes: balance.reserved_bytes + uploadSize, period_start: periodStart, period_end: periodStart + 604800 };
+      if (balance.policy_version !== 'per-video-v1') balance = { ...balance,
+        remaining_bytes: balance.remaining_bytes - uploadSize, reserved_bytes: balance.reserved_bytes + uploadSize,
+        period_start: periodStart, period_end: periodStart + 604800 };
       return json({ video_id: jobId, part_size_bytes: partSize, part_count: Math.ceil(body.size_bytes / partSize) });
     }
     if (url === apiBase + '/uploads/part') {
@@ -134,14 +138,16 @@ function page({ signedIn = true, storage = new Map(), search = '', preview = fal
     }
     if (url === apiBase + '/uploads/complete') return json({});
     if (url === apiBase + '/uploads/abort') {
-      balance = { ...balance, remaining_bytes: balance.remaining_bytes + uploadSize, reserved_bytes: balance.reserved_bytes - uploadSize };
+      if (balance.policy_version !== 'per-video-v1') balance = { ...balance,
+        remaining_bytes: balance.remaining_bytes + uploadSize, reserved_bytes: balance.reserved_bytes - uploadSize };
       uploadSize = 0;
       return json({});
     }
     if (url === apiBase + '/analysis/jobs' && options.method === 'POST') return json({ job_id: jobId });
     if (url === apiBase + '/analysis/jobs/' + jobId) {
       const status = states[poll++] || 'succeeded';
-      if (status === 'succeeded') balance = { ...balance, used_bytes: balance.used_bytes + balance.reserved_bytes, reserved_bytes: 0 };
+      if (status === 'succeeded' && balance.policy_version !== 'per-video-v1') balance = {
+        ...balance, used_bytes: balance.used_bytes + balance.reserved_bytes, reserved_bytes: 0 };
       return json({ job_id: jobId, status, tier: 'free' });
     }
     if (url === apiBase + '/reports/' + jobId) return json({ download_url: 'https://private-media.example.test/report.json' });
@@ -240,6 +246,192 @@ test('the verified 20-second sample goes through real multipart upload, submissi
   assert.match(app.element('account-allowance-detail').textContent, /7\.8 MB used · 0 MB reserved/);
 });
 
+test('the per-video policy shows daily counts with no second balance, meter, or weekly renewal', async () => {
+  const admission = initialAdmission();
+  admission.daily.used = 3;
+  admission.daily.remaining = 12;
+  admission.monthly.used = 3;
+  admission.monthly.remaining = 47;
+  const app = page({ allowance: perVideoAllowance(), admission });
+  await app.ready();
+  assert.equal(app.element('account-submissions').textContent, '12 of 15 analyses left today');
+  assert.equal(app.element('account-submissions-detail').textContent, '3 used today · 47 of 50 left this month.');
+  assert.equal(app.element('submission-meter').hidden, false);
+  assert.equal(app.element('submission-meter').value, 12);
+  assert.match(app.element('account-submissions-reset').textContent, /Daily count resets/);
+  assert.equal(app.element('legacy-upload-allowance').hidden, true);
+  assert.equal(app.element('account-upload-policy').hidden, true);
+  assert.equal(app.element('allowance-meter').hidden, true);
+  for (const id of ['account-allowance', 'account-allowance-detail', 'account-allowance-renewal', 'account-allowance-checked']) {
+    assert.equal(app.element(id).textContent, '', id);
+  }
+  assert.match(app.element('backend-detail').textContent, /100 MB/);
+  const html = readFileSync(new URL('../demos/index.html', import.meta.url), 'utf8');
+  assert.match(html, /100 MB maximum per video/);
+  assert.match(html, /id="legacy-upload-allowance"[^>]*hidden/);
+  assert.doesNotMatch(html, /300 MB/);
+});
+
+test('four 100 MB videos can complete under the per-video policy while personal submission counts are refreshed', async () => {
+  let submissions = 0;
+  const app = page({ allowance: perVideoAllowance(), states: ['succeeded'], intercept: (url, options) => {
+    if (url === apiBase + '/analysis/jobs' && options.method === 'POST') {
+      submissions += 1;
+      const admission = initialAdmission();
+      for (const period of ['daily', 'monthly']) {
+        admission[period].used = submissions;
+        admission[period].remaining -= submissions;
+      }
+      app.admission(admission);
+    }
+    return undefined;
+  } });
+  await app.ready();
+  // One backing Blob can serve each selection without allocating four videos.
+  const footage = new Blob(Array(100).fill(new Uint8Array(1_000_000)), { type: 'video/mp4' });
+  for (let index = 1; index <= 4; index += 1) {
+    app.choose(new File([footage], 'rowing-session-' + index + '.mp4', { type: 'video/mp4' }));
+    assert.equal(app.element('run-analysis').disabled, false);
+    await app.click('run-analysis');
+    await app.ready();
+    assert.equal(app.element('analysis-status').textContent, 'Report ready');
+    assert.equal(app.element('account-submissions').textContent, (15 - index) + ' of 15 analyses left today');
+    assert.equal(app.element('legacy-upload-allowance').hidden, true);
+  }
+  const starts = app.posts().filter(item => item.url === apiBase + '/uploads/start');
+  assert.equal(starts.length, 4);
+  assert.equal(starts.reduce((sum, item) => sum + JSON.parse(item.options.body).size_bytes, 0), 400_000_000);
+  assert.equal(app.requests.filter(item => item.options.method === 'PUT')
+    .reduce((sum, item) => sum + item.options.body.size, 0), 400_000_000);
+  assert.equal(submissions, 4);
+  assert.equal(app.element('account-submissions-detail').textContent, '4 used today · 46 of 50 left this month.');
+  assert.equal(app.element('account-allowance').textContent, '');
+});
+
+test('the per-video policy still rejects a video one byte over 100 MB before upload', async () => {
+  const app = page({ allowance: perVideoAllowance() });
+  await app.ready();
+  app.choose({ name: 'too-large.mp4', size: 100_000_001, type: 'video/mp4' });
+  assert.equal(app.element('run-analysis').disabled, true);
+  assert.match(app.element('upload-feedback').textContent, /100 MB/);
+  await app.click('run-analysis');
+  assert.equal(app.posts().length, 0);
+});
+
+test('per-video policy parsing rejects missing, non-null, or incompatible contract fields', async () => {
+  const malformed = [
+    { limit_bytes: 300_000_000 }, { remaining_bytes: 0 }, { remaining_bytes: undefined },
+    { used_bytes: 300_000_000 }, { reserved_bytes: 0 }, { period_seconds: 604800 },
+    { period_start: periodStart }, { period_end: periodStart + 604800 },
+    { max_video_bytes: 100_000_001 }, { max_video_bytes: undefined }, { policy_version: 'per-video-v2' }
+  ];
+  for (const change of malformed) {
+    const app = page({ allowance: { ...perVideoAllowance(), ...change } });
+    await app.ready();
+    app.choose(new File(['video'], 'rowing.mp4', { type: 'video/mp4' }));
+    assert.equal(app.element('run-analysis').disabled, true, JSON.stringify(change));
+    assert.match(app.element('run-helper').textContent, /could not confirm/);
+    await app.click('run-analysis');
+    assert.equal(app.posts().length, 0);
+  }
+});
+
+test('the per-video policy cannot bypass missing, legacy, or malformed personal admission', async () => {
+  const legacy = initialAdmission();
+  delete legacy.scope;
+  delete legacy.policy_version;
+  for (const admission of [null, legacy, { ...initialAdmission(), scope: 'global' },
+    { ...initialAdmission(), allowed: undefined }]) {
+    const app = page({ allowance: perVideoAllowance(), admission });
+    await app.ready();
+    app.choose(new File(['video'], 'rowing.mp4', { type: 'video/mp4' }));
+    assert.equal(app.element('run-analysis').disabled, true);
+    assert.match(app.element('run-helper').textContent, /could not confirm your daily and monthly/);
+    await app.click('run-analysis');
+    assert.equal(app.posts().length, 0);
+  }
+});
+
+test('daily and monthly caps still block new uploads after the combined byte budget is removed', async () => {
+  for (const period of ['daily', 'monthly']) {
+    const admission = initialAdmission();
+    admission.allowed = false;
+    admission[period].used = admission[period].limit;
+    admission[period].remaining = 0;
+    const app = page({ allowance: perVideoAllowance(), admission });
+    await app.ready();
+    app.choose(new File(['video'], 'rowing.mp4', { type: 'video/mp4' }));
+    assert.equal(app.element('run-analysis').disabled, true);
+    assert.match(app.element('run-helper').textContent, new RegExp('Your account.*' + period + ' limit'));
+    await app.click('run-analysis');
+    assert.equal(app.posts().length, 0);
+    assert.equal(app.element('legacy-upload-allowance').hidden, true);
+  }
+});
+
+test('per-video preflight catches another tab consuming the last daily slot', async () => {
+  const app = page({ allowance: perVideoAllowance() });
+  await app.ready();
+  app.choose(new File(['video'], 'rowing.mp4', { type: 'video/mp4' }));
+  const admission = initialAdmission();
+  admission.allowed = false;
+  admission.daily.used = 15;
+  admission.daily.remaining = 0;
+  app.admission(admission);
+  await app.click('run-analysis');
+  assert.equal(app.posts().length, 0);
+  assert.equal(app.element('run-analysis').disabled, true);
+  assert.match(app.element('run-helper').textContent, /daily limit of 15/);
+  assert.equal(app.element('selected-file-name').textContent, 'rowing.mp4');
+});
+
+test('losing a previously available account route cannot reopen the old upload fallback', async () => {
+  let unavailable = false;
+  const app = page({ allowance: perVideoAllowance(), intercept: url =>
+    unavailable && url === apiBase + '/account' ? json({}, 404) : undefined });
+  await app.ready();
+  app.choose(new File(['video'], 'rowing.mp4', { type: 'video/mp4' }));
+  assert.equal(app.element('run-analysis').disabled, false);
+  unavailable = true;
+  await app.click('run-analysis');
+  assert.equal(app.element('run-analysis').disabled, true);
+  assert.equal(app.posts().length, 0);
+  await app.click('refresh-account');
+  await app.click('run-analysis');
+  assert.equal(app.element('run-analysis').disabled, true);
+  assert.equal(app.posts().length, 0);
+  assert.equal(app.element('selected-file-name').textContent, 'rowing.mp4');
+});
+
+test('a verified public per-video policy can deny the old-route fallback but cannot authorize uploads itself', async () => {
+  const app = page({ intercept: url => url === apiBase + '/account' ? json({}, 404) : undefined });
+  await app.ready();
+  app.window.StrokeSenseAllowance.isPerVideo = true;
+  app.choose(new File(['video'], 'rowing.mp4', { type: 'video/mp4' }));
+  assert.equal(app.element('run-analysis').disabled, true);
+  await app.click('run-analysis');
+  assert.equal(app.posts().length, 0);
+});
+
+test('an exhausted legacy byte budget remains enforced until a valid account policy activates the update', async () => {
+  const app = page({ allowance: { ...initialAllowance(), remaining_bytes: 0, used_bytes: 300_000_000 } });
+  await app.ready();
+  app.choose(new File(['video'], 'rowing.mp4', { type: 'video/mp4' }));
+  app.window.StrokeSenseAllowance.isPerVideo = true;
+  assert.equal(app.element('run-analysis').disabled, true, 'a public health hint is not upload authorization');
+  assert.equal(app.element('legacy-upload-allowance').hidden, false);
+  assert.match(app.element('account-upload-policy').textContent, /still applying a weekly upload limit/);
+  assert.equal(app.element('account-allowance').textContent, '0 MB left of 300 MB');
+  await app.click('run-analysis');
+  assert.equal(app.posts().length, 0);
+  app.balance(perVideoAllowance());
+  await app.click('refresh-account');
+  assert.equal(app.element('run-analysis').disabled, false);
+  assert.equal(app.element('legacy-upload-allowance').hidden, true);
+  assert.equal(app.element('account-upload-policy').textContent, '');
+  assert.equal(app.element('account-allowance').textContent, '');
+});
+
 test('Google sign-in restores only the fixed public sample without forwarding preview-share parameters or starting analysis', async () => {
   const first = page({ signedIn: false, search: '?_vercel_share=test-preview-share' });
   await first.sample();
@@ -324,7 +516,7 @@ test('the sample receives the normal server quota denial before upload or job su
   await app.click('run-analysis');
   assert.equal(app.posts().length, 1);
   assert.equal(app.requests.some(item => item.options.method === 'PUT'), false);
-  assert.match(app.element('upload-feedback').textContent, /remaining 300 MB weekly allowance/);
+  assert.match(app.element('upload-feedback').textContent, /still applying an upload allowance/);
 });
 
 test('only a current server capability exposes the private preview, which still spends Free allowance', async () => {

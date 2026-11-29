@@ -1,10 +1,10 @@
 """AWS upload, quota, and analysis state management.
 
-All quota transitions are DynamoDB transactions against the account and upload
-record. Free usage is reserved at upload creation, consumed only after a real
-Batch success with an existing report, and refunded on failure/abort. Paid
-credits use the same reservation discipline but are disabled until billing is
-explicitly configured.
+All state and quota transitions use conditional DynamoDB transactions. Free
+per-video uploads have no aggregate byte ledger; individual submission counters
+are charged atomically before Batch submission. Retained lifetime/weekly jobs
+and paid credits still settle the policy reserved at upload creation. Paid
+credits remain disabled until billing is explicitly configured.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from .compute import FREE_CPU_PROFILE, PAID_CPU_PROFILE, profile_for_analysis
 FREE_BYTES = 300_000_000
 FREE_WEEK_SECONDS = 7 * 24 * 60 * 60
 FREE_WEEKLY_POLICY = "weekly-v1"
+FREE_PER_VIDEO_POLICY = "per-video-v1"
 FREE_VIDEO_BYTES = FREE_CPU_PROFILE.max_video_bytes
 PAID_VIDEO_BYTES = PAID_CPU_PROFILE.max_video_bytes
 PART_BYTES = 8 * 1024 * 1024
@@ -171,15 +172,18 @@ class Settings:
     premium_cpu_preview_subs: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if self.free_allowance_mode not in {"lifetime", "weekly"}:
+        if self.free_allowance_mode not in {"lifetime", "weekly", "per_video"}:
             raise ApiError(503, "invalid_allowance_configuration", "The upload allowance is not configured correctly")
-        # The announced free plan is fixed at 300 decimal MB. A mistyped env
-        # value must not silently grant a larger plan or enable Premium.
+        # Retain exact legacy configuration for jobs that already reserved
+        # bytes. Selecting per_video removes the aggregate cap explicitly;
+        # a mistyped legacy limit must not silently select a different policy.
         if type(self.free_weekly_bytes) is not int or self.free_weekly_bytes != FREE_BYTES:
             raise ApiError(503, "invalid_allowance_configuration", "The weekly upload allowance must be 300000000 bytes")
         if (type(self.free_lifetime_bytes) is not int or self.free_lifetime_bytes <= 0
                 or type(self.free_video_bytes) is not int or self.free_video_bytes <= 0):
             raise ApiError(503, "invalid_allowance_configuration", "The upload allowance is not configured correctly")
+        if self.free_allowance_mode == "per_video" and self.free_video_bytes != FREE_VIDEO_BYTES:
+            raise ApiError(503, "invalid_allowance_configuration", "The free video limit must be 100000000 bytes")
         if (type(self.premium_cpu_preview_enabled) is not bool
                 or not isinstance(self.premium_cpu_preview_subs, tuple)
                 or len(self.premium_cpu_preview_subs) > 5
@@ -188,6 +192,13 @@ class Settings:
             raise ApiError(503, "invalid_preview_configuration", "Private CPU preview access is not configured correctly")
 
     def public_free_allowance(self) -> dict[str, Any]:
+        if self.free_allowance_mode == "per_video":
+            return {
+                "policy_version": FREE_PER_VIDEO_POLICY,
+                "period_seconds": None,
+                "limit_bytes": None,
+                "max_video_bytes": self.free_video_bytes,
+            }
         weekly = self.free_allowance_mode == "weekly"
         return {
             "policy_version": FREE_WEEKLY_POLICY if weekly else "lifetime-v1",
@@ -354,6 +365,19 @@ class AwsBackend:
 
     def account_status(self, user_id: str) -> dict[str, Any]:
         """Observe this account's byte and submission allowances without writes."""
+        if self.cfg.free_allowance_mode == "per_video":
+            # Legacy byte ledgers remain intact for their outstanding jobs.
+            # Their balance cannot block or become a fictitious allowance for
+            # new per-video uploads. Submission reads remain fail-closed.
+            return {
+                "capabilities": {"premium_cpu_preview": self._premium_preview_available(user_id)},
+                "admission": self._admission_status(user_id),
+                "allowance": {
+                    **self.cfg.public_free_allowance(),
+                    "remaining_bytes": None, "reserved_bytes": None, "used_bytes": None,
+                    "period_start": None, "period_end": None,
+                },
+            }
         weekly = self.cfg.free_allowance_mode == "weekly"
         limit = self.cfg.free_weekly_bytes if weekly else self.cfg.free_lifetime_bytes
         remaining, reserved, used = limit, 0, 0
@@ -420,6 +444,17 @@ class AwsBackend:
         if not record or record.get("user_id") != user_id:
             raise ApiError(404, "not_found", "Video or job not found")
         return record
+
+    @staticmethod
+    def _per_video_record(record: dict[str, Any]) -> bool:
+        """Recognize only the complete immutable policy of a new Free job."""
+        if record.get("free_quota_policy") != FREE_PER_VIDEO_POLICY:
+            return False
+        size = record.get("size_bytes")
+        if (record.get("tier") != "free" or "free_quota_period_start" in record
+                or type(size) is not int or not 0 < size <= FREE_VIDEO_BYTES):
+            raise ApiError(503, "invalid_quota_state", "This upload's allowance needs review")
+        return True
 
     @staticmethod
     def _weekly_period(record: dict[str, Any]) -> int | None:
@@ -529,19 +564,24 @@ class AwsBackend:
         self, record: dict[str, Any], operation: str, *, next_state: str = "",
         timings: dict[str, int] | None = None, weekly_anchor: int | None = None,
     ) -> None:
-        period = self._weekly_period(record)
-        quota = self._quota_update(record, operation)
-        quota_key = record["user_id"] if period is None else self._weekly_ledger_key(record["user_id"], period)
-        quota.update({"TableName": self.cfg.users_table, "Key": {"user_id": _s(quota_key)}})
-        if period is not None:
-            quota["ConditionExpression"] += (
-                " AND quota_owner_id = :quota_owner AND quota_policy = :quota_policy"
-                " AND quota_period_start = :quota_period"
-            )
-            quota["ExpressionAttributeValues"].update({
-                ":quota_owner": _s(record["user_id"]), ":quota_policy": _s(FREE_WEEKLY_POLICY), ":quota_period": _n(period),
-            })
-        changes: list[dict[str, Any]] = [{"Update": quota}]
+        if operation not in {"reserve", "consume", "refund"}:
+            raise ValueError("Unknown quota operation")
+        per_video = self._per_video_record(record)
+        period = None if per_video else self._weekly_period(record)
+        changes: list[dict[str, Any]] = []
+        if not per_video:
+            quota = self._quota_update(record, operation)
+            quota_key = record["user_id"] if period is None else self._weekly_ledger_key(record["user_id"], period)
+            quota.update({"TableName": self.cfg.users_table, "Key": {"user_id": _s(quota_key)}})
+            if period is not None:
+                quota["ConditionExpression"] += (
+                    " AND quota_owner_id = :quota_owner AND quota_policy = :quota_policy"
+                    " AND quota_period_start = :quota_period"
+                )
+                quota["ExpressionAttributeValues"].update({
+                    ":quota_owner": _s(record["user_id"]), ":quota_policy": _s(FREE_WEEKLY_POLICY), ":quota_period": _n(period),
+                })
+            changes.append({"Update": quota})
         if weekly_anchor is not None:
             if operation != "reserve" or period != weekly_anchor:
                 raise ValueError("The weekly anchor belongs only to the first reservation")
@@ -567,7 +607,10 @@ class AwsBackend:
                 values[key] = _s(value)
                 clauses.append(key)
             condition = f"user_id = :uid AND #state IN ({', '.join(clauses)})"
-            if period is None:
+            if per_video:
+                condition += " AND free_quota_policy = :quota_policy AND attribute_not_exists(free_quota_period_start)"
+                values[":quota_policy"] = _s(FREE_PER_VIDEO_POLICY)
+            elif period is None:
                 condition += " AND attribute_not_exists(free_quota_policy) AND attribute_not_exists(free_quota_period_start)"
             else:
                 condition += " AND free_quota_policy = :quota_policy AND free_quota_period_start = :quota_period"
@@ -674,7 +717,9 @@ class AwsBackend:
             raise ApiError(400, "invalid_consent", "Administrative video review consent must be true or false")
         if not self._admission_status(user_id)["allowed"]:
             raise ApiError(429, "account_analysis_limit_reached", "Your account has reached its daily or monthly analysis limit. Check your allowance for the reset date")
-        self._account(user_id)
+        per_video = tier == "free" and self.cfg.free_allowance_mode == "per_video"
+        if not per_video:
+            self._account(user_id)
         self._expire_stale(user_id)
         video_id = uuid.uuid4().hex
         key = f"uploads/{_user_hash(user_id)}/{video_id}/original{CONTENT_TYPES[content_type]}"
@@ -699,8 +744,12 @@ class AwsBackend:
         }
         if allow_admin_review:
             record["admin_partition"] = "OPTED_IN"
-        # Reserve quota first. S3 create failures are compensated with a
-        # conditional refund, preventing an orphan upload from bypassing quota.
+        if per_video:
+            record["free_quota_policy"] = FREE_PER_VIDEO_POLICY
+        # Persist the owned job before opening S3. Legacy quotas and paid
+        # credits are reserved with it; per-video jobs write no byte ledger.
+        # S3 creation failures conditionally abort the job and refund only an
+        # actual legacy reservation, according to its immutable policy.
         try:
             if tier == "free" and self.cfg.free_allowance_mode == "weekly":
                 self._reserve_weekly(record)
@@ -708,6 +757,8 @@ class AwsBackend:
                 self._quota_transaction(record, "reserve")
         except Exception as exc:
             if _is_conditional(exc):
+                if per_video:
+                    raise ApiError(409, "upload_changed", "The upload changed during this request. Please try again") from exc
                 code = "free_quota_exhausted" if tier == "free" else "paid_credits_exhausted"
                 raise ApiError(409, code, "Insufficient remaining upload allowance") from exc
             raise
@@ -957,8 +1008,9 @@ class AwsBackend:
         record = self._record(video_id, user_id)
         if record.get("status") != "uploaded":
             raise ApiError(409, "invalid_state", "Complete this upload before starting analysis")
-        # The upload record was created only after its allowance/credit was
-        # reserved. Request fields cannot upgrade it or select arbitrary CPUs.
+        # The upload record fixes its profile and quota policy. Any legacy
+        # bytes/paid credits were already reserved. Request fields cannot
+        # upgrade it or select arbitrary CPUs.
         try:
             profile = profile_for_analysis(record.get("tier"), record.get("compute_mode", "standard"))
         except ValueError as exc:

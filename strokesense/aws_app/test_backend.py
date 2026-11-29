@@ -209,8 +209,13 @@ class MemoryDynamo:
                     if "free_quota_policy" in record or "free_quota_period_start" in record:
                         self._conditional_failure()
                 elif ":quota_policy" in values:
-                    if (record.get("free_quota_policy") != values[":quota_policy"]["S"]
-                            or record.get("free_quota_period_start") != int(values[":quota_period"]["N"])):
+                    if record.get("free_quota_policy") != values[":quota_policy"]["S"]:
+                        self._conditional_failure()
+                    if (":quota_period" in values
+                            and record.get("free_quota_period_start") != int(values[":quota_period"]["N"])):
+                        self._conditional_failure()
+                    if ("attribute_not_exists(free_quota_period_start)" in update["ConditionExpression"]
+                            and "free_quota_period_start" in record):
                         self._conditional_failure()
                 record["status"] = values[":next"]["S"]
                 if ":day" in values:

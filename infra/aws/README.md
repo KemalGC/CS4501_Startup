@@ -6,11 +6,13 @@ untouched. **Do not run an unreviewed `terraform apply`.** Review the saved
 plan, expected billing, CPU admission controls, and the exact remote-state
 backend before changing the deployed stack.
 
-For an already active weekly deployment, use [API_UPDATE.md](API_UPDATE.md)
-to deploy a verified downloaded Lambda ZIP with the account display and early
-admission checks. This API-only path is independent of Docker/ECR and preserves
-the weekly policy and existing preview settings. Worker/sample optimization
-and private preview activation use [PREMIUM_PREVIEW.md](PREMIUM_PREVIEW.md).
+For the current Free upload policy, use [FREE_UPLOAD_POLICY.md](FREE_UPLOAD_POLICY.md).
+It deploys the same source-verified ZIP to the existing API and reconciler before
+removing the aggregate 300 MB quota. Each account keeps 15 submissions per UTC
+day, 50 per UTC month, and a maximum of 100 MB per video. This rollout needs no
+Docker or ECR upload and preserves the existing worker and preview settings.
+Worker/sample optimization and private preview activation remain separate work
+described in [PREMIUM_PREVIEW.md](PREMIUM_PREVIEW.md).
 
 ## Architecture
 
@@ -55,10 +57,11 @@ required model benchmarks and EC2/ECS scheduling risks.
 
 | Rule | Deployment value | Enforcement |
 | --- | --- | --- |
-| Free lifetime processing | 300,000,000 bytes total | DynamoDB atomic reservations; successful jobs consume it |
+| Free submissions | 15/account/UTC day and 50/account/UTC month | Independent DynamoDB atomic admission counters |
+| Free aggregate upload bytes | No aggregate byte cap after the per-video rollout | New jobs use `per-video-v1`; previous byte-ledger jobs still settle against their original policy |
 | Free single video | 100,000,000 bytes | API validation before issuing S3 multipart signatures |
 | Paid single video | 750,000,000 bytes | API code limit; **paid billing disabled** in this stack |
-| Failed or aborted free video | Refund reserved bytes | API `POST /uploads/abort` and failed Batch status reconciliation |
+| Failed or aborted legacy free video | Refund its original reserved bytes | API `POST /uploads/abort` and failed Batch status reconciliation retain the original ledger |
 | Free report retention | 72 hours after success | API access expiry; eventual S3 lifecycle delete at 3 days |
 | Paid report retention | 30 days after success | API access expiry; eventual S3 lifecycle delete at 30 days |
 | Raw uploaded videos | Temporary | S3 lifecycle delete after 7 days; incomplete multipart after 1 day |

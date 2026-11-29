@@ -20,6 +20,7 @@
     chooseVideo: $('choose-video'), samplePreview: $('sample-preview'),
     sampleTab: $('preview-sample-video'), footageHeading: $('upload-heading'),
     accountRefresh: $('refresh-account'), allowance: $('account-allowance'),
+    legacyAllowance: $('legacy-upload-allowance'), uploadPolicy: $('account-upload-policy'),
     submissions: $('account-submissions'), submissionMeter: $('submission-meter'),
     submissionDetail: $('account-submissions-detail'), submissionReset: $('account-submissions-reset'),
     allowanceMeter: $('allowance-meter'), allowanceDetail: $('account-allowance-detail'),
@@ -77,6 +78,7 @@
   let accountRequest = 0;
   let accountCheckedAt = null;
   let legacyAccountEndpoint = false;
+  let accountRouteObserved = false;
   let admissionFailure = null;
   let currentJob = null;
   let currentJobOwner = '';
@@ -134,7 +136,9 @@
       starting: ['Currently analyzing', 'Preparing analysis', 'Your video is uploaded and the analysis is starting.'],
       running: ['Currently analyzing', 'Analyzing', 'You can refresh this page or return to My Analyses. This analysis continues without uploading again.'],
       succeeded: ['Analysis complete', 'Complete', 'Your annotated playback and technique report appear below when available.'],
-      failed: ['Analysis stopped', 'Failed', 'Your reserved upload allowance will be returned automatically.'],
+      failed: ['Analysis stopped', 'Failed', allowanceSnapshot()?.policy_version === 'per-video-v1'
+        ? 'Your video is no longer being analyzed. Check your daily and monthly availability before trying again.'
+        : 'Your reserved upload allowance will be returned automatically.'],
       aborted: ['Upload cancelled', 'Cancelled', 'This upload was not submitted for analysis.']
     };
     const display = states[state] || states.checking;
@@ -297,6 +301,13 @@
   function allowanceSnapshot() {
     if (!accountToken || accountToken !== readAuth()?.accessToken) return null;
     const value = accountSnapshot?.allowance;
+    if (value?.policy_version === 'per-video-v1') {
+      // An explicit server contract removes only the aggregate byte budget.
+      // Null is deliberate: never manufacture an enormous or reset balance.
+      return value.max_video_bytes === FREE_VIDEO_BYTES &&
+        ['limit_bytes', 'remaining_bytes', 'reserved_bytes', 'used_bytes',
+          'period_seconds', 'period_start', 'period_end'].every(key => value[key] === null) ? value : null;
+    }
     if (!value || !['weekly-v1', 'lifetime-v1'].includes(value.policy_version) ||
         !['limit_bytes', 'remaining_bytes', 'reserved_bytes', 'used_bytes'].every(key =>
           Number.isSafeInteger(value[key]) && value[key] >= 0) || value.limit_bytes <= 0 ||
@@ -355,10 +366,11 @@
   function analysisBlock() {
     const token = readAuth()?.accessToken;
     if (!token) return null;
-    if (accountLoading) return { label: 'Checking allowance…', message: 'Checking your allowance and analysis availability before upload.' };
+    if (accountLoading) return { label: 'Checking limits…', message: 'Checking your account limits and analysis availability before upload.' };
     const balance = allowanceSnapshot();
     const admission = admissionSnapshot();
-    if (balance && (balance.remaining_bytes === 0 || (file && file.size > balance.remaining_bytes))) {
+    if (balance && balance.policy_version !== 'per-video-v1' &&
+        (balance.remaining_bytes === 0 || (file && file.size > balance.remaining_bytes))) {
       return { label: balance.remaining_bytes === 0 ? 'Allowance used up' : 'Not enough allowance',
         message: balance.remaining_bytes === 0
           ? 'Your Free allowance is fully used or reserved. Check your allowance renewal date, or refresh after an upload is cancelled. Existing analyses can still finish.'
@@ -367,15 +379,20 @@
     }
     if (admission && !admission.allowed) return { label: accountAdmission(admission) ? 'Your analysis limit reached' : 'Analysis temporarily paused',
       message: submissionLimitMessage(admission) };
+    if (balance?.policy_version === 'per-video-v1' && !accountAdmission(admission)) {
+      return { label: 'Refresh limits', message: 'We could not confirm your daily and monthly analysis limits. Select Refresh before starting a new analysis.' };
+    }
     if (admissionFailure?.token === token) return { label: admissionFailure.code === 'account_analysis_limit_reached'
       ? 'Your analysis limit reached' : admissionFailure.code === 'analysis_limit_reached'
-        ? 'Analysis temporarily paused' : admissionFailure.code === 'free_quota_exhausted' ? 'Not enough allowance' : 'Refresh allowance',
+        ? 'Analysis temporarily paused' : admissionFailure.code === 'free_quota_exhausted' ? 'Not enough allowance' : 'Refresh limits',
       message: admissionFailure.message };
     // Only an absent route on the older API may use its existing atomic upload
     // authorization. Unreadable or malformed current account data fails closed.
-    if (accountToken !== token || (!legacyAccountEndpoint && (!balance ||
+    const legacyAuthorization = legacyAccountEndpoint && !accountRouteObserved &&
+      window.StrokeSenseAllowance?.isPerVideo !== true;
+    if (accountToken !== token || (!legacyAuthorization && (!balance ||
         (Object.hasOwn(accountSnapshot || {}, 'admission') && !admission)))) {
-      return { label: 'Refresh allowance', message: 'We could not confirm your remaining allowance or analysis availability. Select Refresh before starting a new analysis.' };
+      return { label: 'Refresh limits', message: 'We could not confirm your account limits or analysis availability. Select Refresh before starting a new analysis.' };
     }
     return null;
   }
@@ -386,7 +403,9 @@
     const admission = admissionSnapshot();
     // These bytes are already reserved. Validate the account response and
     // submission caps without comparing the video against remaining bytes.
-    if (accountToken !== token || !allowanceSnapshot() || !admission) {
+    const balance = allowanceSnapshot();
+    if (accountToken !== token || !balance || !admission ||
+        (balance.policy_version === 'per-video-v1' && !accountAdmission(admission))) {
       return 'Select Refresh to verify your daily and monthly limits before starting this uploaded video.';
     }
     return admission.allowed ? '' : submissionLimitMessage(admission);
@@ -443,10 +462,25 @@
     }
     if (!ui.allowance || !ui.allowanceMeter || !ui.allowanceDetail || !ui.allowanceRenewal) return;
     const balance = allowanceSnapshot();
+    const perVideo = balance?.policy_version === 'per-video-v1';
+    if (ui.legacyAllowance) ui.legacyAllowance.hidden = !auth || !balance || accountLoading || perVideo;
+    if (ui.uploadPolicy) {
+      ui.uploadPolicy.hidden = !auth || perVideo;
+      ui.uploadPolicy.textContent = !auth || perVideo ? '' : accountLoading
+        ? 'Checking upload limits…' : balance
+          ? 'The service is still applying ' + (balance.policy_version === 'weekly-v1' ? 'a weekly' : 'an account-wide') +
+            ' upload limit until the update is activated.'
+          : 'Upload limits could not be confirmed. Select Refresh before starting a new analysis.';
+    }
     if (ui.allowanceChecked) ui.allowanceChecked.textContent = balance && !accountLoading && accountCheckedAt
       ? 'Last checked at ' + new Date(accountCheckedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + '.' : '';
-    ui.allowanceMeter.hidden = !balance || accountLoading;
-    if (!auth) {
+    ui.allowanceMeter.hidden = !balance || accountLoading || perVideo;
+    if (perVideo) {
+      ui.allowance.textContent = '';
+      ui.allowanceDetail.textContent = '';
+      ui.allowanceRenewal.textContent = '';
+      if (ui.allowanceChecked) ui.allowanceChecked.textContent = '';
+    } else if (!auth) {
       ui.allowance.textContent = 'Sign in to see your remaining allowance.';
       ui.allowanceDetail.textContent = 'Your allowance is checked securely for your account.';
       ui.allowanceRenewal.textContent = '';
@@ -511,6 +545,7 @@
       const response = await api('/account');
       if (request !== accountRequest || readAuth()?.accessToken !== token) return;
       accountSnapshot = response;
+      accountRouteObserved = true;
       accountToken = token;
       accountCheckedAt = Date.now();
       legacyAccountEndpoint = false;
@@ -527,7 +562,8 @@
       accountSnapshot = null;
       accountToken = token;
       accountCheckedAt = null;
-      legacyAccountEndpoint = error?.status === 404;
+      legacyAccountEndpoint = error?.status === 404 && !accountRouteObserved &&
+        window.StrokeSenseAllowance?.isPerVideo !== true;
     } finally {
       if (request === accountRequest) {
         accountLoading = false;
@@ -630,8 +666,8 @@
       ui.backendDetail.textContent = admission && !admission.allowed
         ? accountAdmission(admission) ? 'Your account has reached a submission limit. See Daily analyses below for your reset date.'
           : 'New analyses are temporarily limited. Existing analyses can still finish.'
-        : auth ? 'Your daily analyses and upload allowance are shown below.'
-          : 'Sign in to see your daily analyses and upload allowance.';
+        : auth ? 'Your daily analyses are shown below. Each video can be up to 100 MB.'
+          : 'Sign in to see your daily analysis count. Each video can be up to 100 MB.';
     }
     const tooLarge = file && file.size > limit();
     const ready = Boolean(backendReady && auth && file && !tooLarge && !nameIssue && !busy && !pausedJobId && cpuAnalysisEnabled && !block);
@@ -869,11 +905,9 @@
         compute_not_configured: 'Analysis is temporarily unavailable. Please try again later.',
         premium_preview_unavailable: 'The private Premium preview is temporarily unavailable. Turn off the preview to use standard analysis.',
         premium_preview_forbidden: 'Premium preview access is not enabled for this account. Turn off the preview to use standard analysis.',
-        free_quota_exhausted: window.StrokeSenseAllowance?.isWeekly
-          ? 'This video exceeds your remaining 300 MB weekly allowance. Try a smaller video or wait for your next seven-day period.'
-          : 'This video exceeds your remaining 300 MB free allowance. Try a smaller video if you have allowance left.',
+        free_quota_exhausted: 'The service is still applying an upload allowance, and this video exceeds what remains. Select Refresh to check your current limits.',
         account_analysis_limit_reached: 'Your account has reached its daily or monthly analysis limit. Refresh to see when you can submit again.',
-        analysis_limit_reached: 'The analysis service is temporarily limiting new submissions. Please try again later. Your personal upload allowance is shown separately.',
+        analysis_limit_reached: 'The analysis service is temporarily limiting new submissions. Please try again later. Select Refresh to check your current account limits.',
         analysis_limit_unavailable: 'Analysis availability could not be checked. Please refresh before starting a new analysis.',
         video_too_large: 'This video exceeds the 100 MB limit. Trim or compress it before trying again.',
         unsupported_media_type: 'Choose an MP4, MOV, or WebM video.',
@@ -1101,7 +1135,9 @@
       if (['failed', 'cancelled', 'error', 'aborted'].includes(state)) {
         forgetActiveJob(jobId);
         pausedJobId = '';
-        throw Error('Analysis ' + state + '. Your reserved upload allowance will be returned automatically.');
+        throw Error('Analysis ' + state + '. ' + (allowanceSnapshot()?.policy_version === 'per-video-v1'
+          ? 'Check your daily and monthly availability before trying again.'
+          : 'Your reserved upload allowance will be returned automatically.'));
       }
       // The status endpoint does not expose measured frame/processing progress.
       // Show the actual Batch lifecycle, with an indeterminate progress bar.
@@ -1139,8 +1175,8 @@
     const analysisName = selectedAnalysisName();
     busy = true;
     render();
-    // Refresh before reserving bytes: another tab or device on this account
-    // may have used allowance or submitted an analysis since page load.
+    // Refresh before upload: another tab or device on this account may have
+    // submitted an analysis or used a legacy allowance since page load.
     await refreshAccount();
     if (readAuth()?.accessToken !== token || analysisBlock()) {
       busy = false;
@@ -1162,7 +1198,7 @@
       if (abortController.signal.aborted) throw Error('Upload cancelled.');
       if (readAuth()?.accessToken !== token) throw Error('Your sign-in changed. Sign in again before starting this analysis.');
       if (!namesChecked) feedback('Your existing analysis names could not be checked. Continuing with your chosen name.');
-      progress('Preparing secure upload', null, 'Checking your remaining allowance and preparing a private upload.', 'upload');
+      progress('Preparing secure upload', null, 'Checking your account limits and preparing a private upload.', 'upload');
       const sourceFile = file;
       const upload = await api('/uploads/start', {
         method: 'POST', body: {

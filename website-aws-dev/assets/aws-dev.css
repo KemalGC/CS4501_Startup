@@ -343,7 +343,10 @@ html[data-theme="dark"] .analyzer-shell {
 .studio-balance-renewal:empty { display: none; }
 .studio-upload-balance { display: grid; gap: 2px; padding-top: 13px; margin-top: 14px; border-top: 1px solid var(--line); }
 .studio-upload-balance > span { color: var(--muted); font-size: .875rem; }
-.studio-balance .studio-upload-balance #account-allowance { margin: 0; color: var(--ink); font-weight: 750; font-size: .875rem; }
+.studio-balance .studio-upload-balance > p { margin: 0; color: var(--ink); font-weight: 750; font-size: .875rem; }
+.studio-balance .studio-upload-policy { font-size: .875rem; }
+.studio-legacy-allowance { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.studio-balance .studio-legacy-allowance > p { color: var(--ink); font-size: .875rem; }
 .studio-upload-details { margin-top: 11px; color: var(--muted); font-size: .875rem; }
 .studio-upload-details summary { cursor: pointer; padding-block: 5px; text-decoration: underline; text-underline-offset: 3px; }
 .studio-current-analysis { padding: 20px; margin-bottom: 20px; border: 1px solid var(--line); border-left: 3px solid var(--coral-text); border-radius: 16px; background: var(--soft); }

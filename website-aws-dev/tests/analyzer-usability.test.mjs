@@ -231,8 +231,8 @@ test('the deployed free allowance denial explains the limit and stops before sub
   await app.settle();
   app.select(video());
   await app.click('run-analysis');
-  assert.match(app.element('upload-feedback').textContent, /remaining 300 MB free allowance/);
-  assert.match(app.element('upload-feedback').textContent, /smaller video/);
+  assert.match(app.element('upload-feedback').textContent, /still applying an upload allowance/);
+  assert.match(app.element('upload-feedback').textContent, /Select Refresh to check your current limits/);
   const uploads = app.requests.filter(item => item.options.method === 'POST');
   assert.equal(uploads.length, 1);
   assert.equal(uploads[0].url, apiBase + '/uploads/start');

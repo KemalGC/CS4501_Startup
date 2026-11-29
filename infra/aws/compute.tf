@@ -93,8 +93,8 @@ resource "aws_batch_job_queue" "cpu" {
       error_message = "Operator-only smoke mode and public API submissions cannot be enabled together."
     }
     precondition {
-      condition     = !(var.enable_cpu_analysis || var.enable_cpu_smoke_queue) || var.worker_image_tag != "cpu-latest"
-      error_message = "Set worker_image_tag to the unique tag of a locally benchmarked ECR image before enabling CPU Batch."
+      condition     = !(var.enable_cpu_analysis || var.enable_cpu_smoke_queue) || var.worker_image_digest != "" || var.worker_image_tag != "cpu-latest"
+      error_message = "Set worker_image_digest or a unique worker_image_tag for a locally benchmarked ECR image before enabling CPU Batch."
     }
   }
 
@@ -117,7 +117,7 @@ resource "aws_batch_job_definition" "cpu" {
   propagate_tags        = true
 
   container_properties = jsonencode({
-    image            = "${aws_ecr_repository.cpu_worker.repository_url}:${var.worker_image_tag}"
+    image            = var.worker_image_digest != "" ? "${aws_ecr_repository.cpu_worker.repository_url}@${var.worker_image_digest}" : "${aws_ecr_repository.cpu_worker.repository_url}:${var.worker_image_tag}"
     command          = var.worker_command
     jobRoleArn       = aws_iam_role.cpu_job.arn
     executionRoleArn = aws_iam_role.batch_execution.arn

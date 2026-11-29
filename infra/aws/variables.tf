@@ -129,6 +129,17 @@ variable "worker_image_tag" {
   description = "ECR image tag supplied by the existing CPU analysis worker build."
 }
 
+variable "worker_image_digest" {
+  type        = string
+  default     = ""
+  description = "Optional verified sha256 image digest in the existing CPU repository. Takes precedence over worker_image_tag; use the private preview helper's verified digest when reconciling Terraform."
+
+  validation {
+    condition     = var.worker_image_digest == "" || can(regex("^sha256:[0-9a-f]{64}$", var.worker_image_digest))
+    error_message = "worker_image_digest must be empty or a sha256 digest with 64 lowercase hexadecimal characters."
+  }
+}
+
 variable "enable_cpu_analysis" {
   type        = bool
   default     = false

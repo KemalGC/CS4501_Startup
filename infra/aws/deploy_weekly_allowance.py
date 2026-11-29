@@ -53,10 +53,114 @@ REQUIRED_ROUTES = {
     "GET /analysis/jobs/{id}", "GET /reports/{id}",
 }
 ROOT = Path(__file__).resolve().parents[2]
+SAFE_CLI_ACTIONS = {
+    ("sts", "get-caller-identity"), ("lambda", "get-function-configuration"),
+    ("lambda", "update-function-code"), ("lambda", "update-function-configuration"),
+    ("apigatewayv2", "get-integrations"), ("apigatewayv2", "get-routes"),
+    ("events", "list-targets-by-rule"),
+}
+ERROR_GUIDANCE = {
+    "access_denied": "The current identity lacks permission. Check access for this operation and resource.",
+    "credentials_expired": "The AWS session credentials expired. Run aws login for the existing profile before another command.",
+    "credentials": "Check the existing AWS CLI profile and credential configuration.",
+    "request_expired": "Check the device clock and request expiry before another command.",
+    "revision_conflict": "The function changed since it was read. Inspect its current state before another deployment.",
+    "resource_conflict": "A function operation may still be in progress. Inspect its current update status before retrying.",
+    "resource_not_found": "Check the selected account, region, and expected function resources.",
+    "package_invalid": "Check the verified ZIP, Lambda package limits, runtime, and signing requirements.",
+    "storage_limit": "The account's Lambda code storage limit was reached. Review storage before another upload.",
+    "kms": "Check the function's KMS key availability, state, and access permissions.",
+    "throttled": "AWS throttled the request. Inspect the function before a later manual retry.",
+    "service_error": "AWS reported an internal service error. Inspect the function before a later manual retry.",
+    "tls": "TLS certificate validation failed. Check the device clock and configured certificate or proxy trust.",
+    "proxy": "The configured proxy could not be reached. Check the local network and proxy configuration.",
+    "endpoint": "The AWS endpoint could not be reached. Check the network, DNS, and proxy configuration.",
+    "read_timeout": "The response timed out; an upload may already have been accepted. Use Diagnose to inspect its outcome before retrying.",
+    "connect_timeout": "The connection timed out. Check connectivity and inspect the function before retrying an upload.",
+    "local_file": "The CLI could not read a local request file. Check that the verified deployment package is still available.",
+    "arguments": "The CLI rejected its arguments. Check the installed CLI and deployment command.",
+    "cli_timeout": "The CLI did not finish in time; an upload may already have been accepted. Use Diagnose before retrying.",
+    "cli_unavailable": "The AWS CLI could not be started. Check its local installation and executable permissions.",
+    "unknown_cli_error": "No recognized safe error category was returned. Raw CLI output was withheld; inspect current function status before retrying.",
+}
+SERVICE_ERROR_CATEGORIES = {
+    code: category for category, codes in (
+        ("access_denied", ("AccessDenied", "AccessDeniedException", "UnauthorizedOperation")),
+        ("credentials_expired", ("ExpiredToken", "ExpiredTokenException", "UnauthorizedSSOTokenError")),
+        ("credentials", ("InvalidClientTokenId", "UnrecognizedClientException", "InvalidSignatureException", "SignatureDoesNotMatch", "NoCredentialsError", "PartialCredentialsError", "ProfileNotFound", "CredentialRetrievalError", "TokenRetrievalError")),
+        ("request_expired", ("RequestExpired", "RequestTimeTooSkewed")),
+        ("revision_conflict", ("PreconditionFailedException",)),
+        ("resource_conflict", ("ResourceConflictException",)),
+        ("resource_not_found", ("ResourceNotFoundException",)),
+        ("package_invalid", ("InvalidParameterValueException", "InvalidRuntimeException", "InvalidZipFileException", "RequestEntityTooLargeException", "CodeVerificationFailedException", "InvalidCodeSignatureException", "ValidationException")),
+        ("storage_limit", ("CodeStorageExceededException",)),
+        ("kms", ("KMSAccessDeniedException", "KMSDisabledException", "KMSInvalidStateException", "KMSNotFoundException")),
+        ("throttled", ("TooManyRequestsException", "Throttling", "ThrottlingException")),
+        ("service_error", ("ServiceException", "InternalFailure", "InternalServerError")),
+        ("tls", ("SSLError",)), ("proxy", ("ProxyConnectionError",)),
+        ("endpoint", ("EndpointConnectionError", "ConnectionClosedError")),
+        ("read_timeout", ("ReadTimeoutError",)), ("connect_timeout", ("ConnectTimeoutError",)),
+        ("local_file", ("FileNotFoundError",)),
+        ("arguments", ("UnknownArgumentError", "ParamValidationError")),
+    ) for code in codes
+}
+FUNCTION_STATES = frozenset(("Pending", "Active", "Inactive", "Failed", "Deactivating", "Deactivated", "ActiveNonInvocable", "Deleting"))
+UPDATE_STATUSES = frozenset(("Successful", "Failed", "InProgress"))
+FUNCTION_REASON_CODES = frozenset((
+    "Idle", "Creating", "Restoring", "EniLimitExceeded", "InsufficientRolePermissions",
+    "InvalidConfiguration", "InternalError", "SubnetOutOfIPAddresses", "InvalidSubnet",
+    "InvalidSecurityGroup", "ImageDeleted", "ImageAccessDenied", "InvalidImage",
+    "KMSKeyAccessDenied", "KMSKeyNotFound", "InvalidStateKMSKey", "DisabledKMSKey",
+    "EFSIOError", "EFSMountConnectivityError", "EFSMountFailure", "EFSMountTimeout",
+    "InvalidRuntime", "InvalidZipFileException", "FunctionError", "DrainingDurableExecutions",
+    "VcpuLimitExceeded", "CapacityProviderScalingLimitExceeded", "InsufficientCapacity",
+    "EC2RequestLimitExceeded", "FunctionError.InitTimeout", "FunctionError.RuntimeInitError",
+    "FunctionError.ExtensionInitError", "FunctionError.InvalidEntryPoint", "FunctionError.InvalidWorkingDirectory",
+    "FunctionError.PermissionDenied", "FunctionError.TooManyExtensions", "FunctionError.InitResourceExhausted",
+    "DisallowedByVpcEncryptionControl", "DependencyError",
+))
 
 
 class DeploymentError(RuntimeError):
     """A deliberately bounded error; never include raw CLI output or variables."""
+
+
+def safe_cli_error(arguments: tuple[str, ...], stderr: str) -> str:
+    """Classify CLI failures without ever returning their message or raw text."""
+    text = stderr[:65536] if isinstance(stderr, str) else ""
+    code = None
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict) and isinstance(parsed.get("Code"), str):
+            code = parsed["Code"]
+    except (ValueError, TypeError):
+        pass
+    if code is None:
+        legacy = re.search(r"(?:^|\n)\s*(?:aws:\s*\[ERROR\]:\s*)?An error occurred \(([A-Za-z0-9.]{1,100})\) when calling", text)
+        if legacy:
+            code = legacy.group(1)
+    category = SERVICE_ERROR_CATEGORIES.get(code, "unknown_cli_error")
+    if category == "unknown_cli_error":
+        lowered = text.lower()
+        # TLS expiration is distinct from session expiration. Never classify
+        # an arbitrary occurrence of 'expired' as an authentication failure.
+        for candidate, markers in (
+            ("tls", ("ssl validation failed", "certificate verify failed", "certificate_verify_failed", "certificate has expired", "sslerror", "tls handshake")),
+            ("proxy", ("failed to connect to proxy", "proxyconnectionerror")),
+            ("read_timeout", ("read timeout", "read timed out", "readtimeouterror")),
+            ("connect_timeout", ("connect timeout", "connect timed out", "connection timed out", "connecttimeouterror")),
+            ("endpoint", ("could not connect to the endpoint", "endpointconnectionerror", "connection was closed", "connection reset", "name or service not known", "temporary failure in name resolution")),
+            ("credentials_expired", ("security token included in the request is expired", "sso session associated with this profile has expired", "token has expired")),
+            ("credentials", ("unable to locate credentials", "partial credentials found", "error when retrieving credentials", "error loading sso token", "config profile")),
+            ("local_file", ("unable to load paramfile", "no such file or directory", "error parsing parameter '--zip-file'", "error parsing parameter '--cli-input-json'")),
+            ("arguments", ("unknown options:", "the following arguments are required:", "usage: aws", "parameter validation failed")),
+        ):
+            if any(marker in lowered for marker in markers):
+                category = candidate
+                break
+    action = " ".join(arguments[:2]) if arguments[:2] in SAFE_CLI_ACTIONS else "request"
+    known_code = f": {code}" if code in SERVICE_ERROR_CATEGORIES else ""
+    return f"AWS {action} failed [{category}{known_code}]. {ERROR_GUIDANCE[category]}"
 
 
 def package_hash(path: Path, source_dir: Path) -> str:
@@ -126,7 +230,8 @@ class AwsCli:
 
     def call(self, *arguments: str) -> Any:
         environment = dict(os.environ)
-        environment.update(AWS_PAGER="", AWS_CLI_AUTO_PROMPT="off", PYTHONIOENCODING="utf-8")
+        environment.update(AWS_PAGER="", AWS_CLI_AUTO_PROMPT="off", PYTHONIOENCODING="utf-8",
+                           AWS_CLI_ERROR_FORMAT="json", AWS_MAX_ATTEMPTS="1")
         try:
             result = subprocess.run(
                 [self.executable, *arguments, "--profile", self.profile, "--region", REGION,
@@ -134,13 +239,14 @@ class AwsCli:
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=180, check=False, env=environment,
             )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise DeploymentError(f"AWS {' '.join(arguments[:2])} did not complete. Its outcome must be checked before retrying.") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise DeploymentError(f"AWS CLI failed [cli_timeout]. {ERROR_GUIDANCE['cli_timeout']}") from exc
+        except OSError as exc:
+            raise DeploymentError(f"AWS CLI failed [cli_unavailable]. {ERROR_GUIDANCE['cli_unavailable']}") from exc
         if result.returncode:
-            action = " ".join(arguments[:2])
-            if "expired" in result.stderr.lower() or "ExpiredToken" in result.stderr:
-                raise DeploymentError(f"AWS {action} failed because the session expired. Run aws login --profile {self.profile} and retry.")
-            raise DeploymentError(f"AWS {action} failed (exit {result.returncode}). Check access and current function status; raw output is withheld to protect environment values.")
+            raise DeploymentError(f"{safe_cli_error(arguments, result.stderr)} (CLI exit {result.returncode}.)")
+        if not result.stdout.strip() and arguments[:2] == ("lambda", "update-function-code") and "--dry-run" in arguments:
+            return {}  # Lambda may return no body for a successful dry run.
         try:
             return json.loads(result.stdout)
         except (ValueError, TypeError) as exc:
@@ -212,6 +318,27 @@ def settled_identity(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def diagnostic_view(name: str, config: dict[str, Any], digest: str) -> dict[str, Any]:
+    """Expose only fixed names, enum values, and a package-match Boolean."""
+    def enum(value: Any, allowed: frozenset[str], *, missing: Any = "Unknown") -> Any:
+        return value if isinstance(value, str) and value in allowed else missing
+
+    environment = config.get("Environment")
+    variables = environment.get("Variables") if isinstance(environment, dict) else None
+    mode = variables.get("FREE_ALLOWANCE_MODE", "lifetime") if isinstance(variables, dict) else None
+    return {
+        "name": name,
+        "state": enum(config.get("State"), FUNCTION_STATES),
+        "last_update_status": enum(config.get("LastUpdateStatus"), UPDATE_STATUSES),
+        "state_reason_code": enum(config.get("StateReasonCode"), FUNCTION_REASON_CODES, missing=None),
+        "last_update_status_reason_code": enum(config.get("LastUpdateStatusReasonCode"), FUNCTION_REASON_CODES, missing=None),
+        "code_matches_package": config.get("CodeSha256") == digest,
+        "free_allowance_mode": enum(mode, frozenset(("lifetime", "weekly"))),
+        "configuration_valid": False,
+        "error": None,
+    }
+
+
 def validate_function(config: dict[str, Any], name: str, account: str, *, ready: bool = True) -> None:
     expected_arn = f"arn:aws:lambda:{REGION}:{account}:function:{name}"
     expected_handler = "aws_app.handler.lambda_handler" if name == API_NAME else "aws_app.reconcile.lambda_handler"
@@ -253,6 +380,99 @@ class Rollout:
         result = self.aws.call("lambda", "get-function-configuration", "--function-name", name)
         validate_function(result, name, self.account, ready=ready)
         return result
+
+    def _diagnostic_read(self, name: str, digest: str) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        current = None
+        view = diagnostic_view(name, {}, digest)
+        try:
+            current = self.aws.call("lambda", "get-function-configuration", "--function-name", name)
+            if not isinstance(current, dict):
+                current = None
+                raise DeploymentError("Function metadata was not a valid object.")
+            view = diagnostic_view(name, current, digest)
+            validate_function(current, name, self.account, ready=False)
+            settled_identity(current)  # Also validate the retained-setting shape.
+            view["configuration_valid"] = True
+        except DeploymentError as exc:
+            view["error"] = str(exc)
+        except (TypeError, ValueError, KeyError):
+            view["error"] = "Function metadata could not be validated safely."
+        return current, view
+
+    def diagnose(self, package: Path, digest: str) -> dict[str, Any]:
+        """Read current state and optionally validate an upload without writing it."""
+        identity = self.aws.call("sts", "get-caller-identity")
+        if not isinstance(identity, dict) or identity.get("Account") != self.account:
+            raise DeploymentError("The current AWS login is not the expected account.")
+        names = {"api": API_NAME, "reconciler": RECONCILE_NAME}
+        initial, views = {}, {}
+        for label, name in names.items():
+            initial[label], views[label] = self._diagnostic_read(name, digest)
+        report = {
+            "status": "DIAGNOSTIC", "account": self.account, "region": REGION,
+            "changes_made": False, "functions": views,
+            "api_upload_check": {"status": "blocked", "error": None},
+            "configuration_changed_during_diagnosis": None,
+            "post_read_errors": {}, "deployment_preflight_required": True,
+        }
+        check = report["api_upload_check"]
+        if not all(view["configuration_valid"] for view in views.values()):
+            check["error"] = "Expected function configuration could not be verified; no upload dry run was attempted."
+        else:
+            # Re-read immediately before choosing the revision for a dry run.
+            # A previously ambiguous upload might have completed since the
+            # initial observation; do not upload again just to diagnose it.
+            api, api_view = self._diagnostic_read(API_NAME, digest)
+            report["functions"]["api"] = api_view
+            if not api_view["configuration_valid"]:
+                check["error"] = "The API configuration changed or could not be verified; no upload dry run was attempted."
+            elif api_view["state"] != "Active" or api_view["last_update_status"] != "Successful":
+                check.update(status="not_ready", error="The API update is not in a successful ready state. Inspect the reported state and reason codes before retrying.")
+            elif api_view["code_matches_package"]:
+                check["status"] = "already_present"
+            else:
+                try:
+                    current_digest = base64.b64encode(hashlib.sha256(package.read_bytes()).digest()).decode("ascii")
+                    if current_digest != digest:
+                        raise DeploymentError("The deployment ZIP changed after verification; no upload dry run was attempted.")
+                except OSError:
+                    check["error"] = "The verified deployment ZIP could not be read; no upload dry run was attempted."
+                except DeploymentError as exc:
+                    check["error"] = str(exc)
+                else:
+                    try:
+                        self.aws.call(
+                            "lambda", "update-function-code", "--function-name", API_NAME,
+                            "--zip-file", "fileb://" + str(package), "--revision-id", api["RevisionId"],
+                            "--dry-run", "--no-publish",
+                        )
+                        check["status"] = "dry_run_passed"
+                    except DeploymentError as exc:
+                        check.update(status="dry_run_failed", error=str(exc))
+        # Always retain useful observations even if an upload check or a later
+        # read fails. This can reveal that the earlier real upload completed;
+        # diagnostic results never cause an automatic deployment or retry.
+        changed, uncertain = False, False
+        for label, name in names.items():
+            current, view = self._diagnostic_read(name, digest)
+            if current is None:
+                report["post_read_errors"][label] = view["error"]
+                uncertain = True
+                continue
+            report["functions"][label] = view
+            if view["error"]:
+                report["post_read_errors"][label] = view["error"]
+            try:
+                if initial[label] is None:
+                    uncertain = True
+                else:
+                    def observed(config: dict[str, Any]) -> tuple[Any, ...]:
+                        return (settled_identity(config), config.get("State"), config.get("LastUpdateStatus"))
+                    changed = changed or observed(current) != observed(initial[label])
+            except (DeploymentError, TypeError, ValueError, KeyError):
+                uncertain = True
+        report["configuration_changed_during_diagnosis"] = True if changed else (None if uncertain else False)
+        return report
 
     def preflight(self) -> tuple[dict[str, Any], dict[str, Any]]:
         identity = self.aws.call("sts", "get-caller-identity")
@@ -424,7 +644,7 @@ class Rollout:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("Check", "Deploy", "DisableWeekly"), default="Check")
+    parser.add_argument("--mode", choices=("Check", "Deploy", "DisableWeekly", "Diagnose"), default="Check")
     parser.add_argument("--expected-account-id", default="851226124502")
     parser.add_argument("--profile", default="strokesense-admin")
     parser.add_argument("--package", type=Path, default=Path(__file__).parent / "dist/strokesense-api-lambda.zip")
@@ -435,6 +655,9 @@ def main(argv=None) -> int:
         package = args.package.expanduser().resolve()
         digest = package_hash(package, ROOT / "strokesense/aws_app") if args.mode != "DisableWeekly" else None
         rollout = Rollout(AwsCli(args.profile), args.expected_account_id)
+        if args.mode == "Diagnose":
+            print(json.dumps(rollout.diagnose(package, digest), indent=2))
+            return 0
         api, reconcile = rollout.preflight()
         if args.mode == "Check":
             health = rollout.health()
@@ -455,7 +678,8 @@ def main(argv=None) -> int:
                           "free_allowance": policy, "worker_or_gpu_changes": False, "user_data_edits": False}, indent=2))
         return 0
     except DeploymentError as exc:
-        print("Deployment stopped: " + str(exc), file=sys.stderr)
+        prefix = "Diagnostics stopped: " if args.mode == "Diagnose" else "Deployment stopped: "
+        print(prefix + str(exc), file=sys.stderr)
         return 1
 
 

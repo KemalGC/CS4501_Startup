@@ -110,6 +110,8 @@ resource "aws_lambda_function" "reconcile" {
       CPU_BATCH_JOB_DEFINITION           = aws_batch_job_definition.cpu.arn
       AWS_S3_US_EAST_1_REGIONAL_ENDPOINT = "regional"
       FREE_LIFETIME_BYTES                = tostring(var.free_lifetime_bytes)
+      FREE_ALLOWANCE_MODE                = var.free_allowance_mode
+      FREE_WEEKLY_BYTES                  = tostring(var.free_weekly_bytes)
       FREE_MAX_VIDEO_BYTES               = tostring(var.free_max_video_bytes)
       PAID_MAX_VIDEO_BYTES               = tostring(var.paid_max_video_bytes)
       FREE_REPORT_TTL_SECONDS            = tostring(var.free_report_ttl_days * 86400)

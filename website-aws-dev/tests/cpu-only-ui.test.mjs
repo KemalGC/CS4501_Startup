@@ -21,7 +21,12 @@ test('analyzer presents one free analysis flow without infrastructure branding',
   assert.match(html, /id="download-report"/);
   assert.match(html, /id="report-frame"/);
   assert.doesNotMatch(html, /id="tier-paid"|name="analysis-tier"/i);
-  assert.doesNotMatch(publicText(html + home), /\b(?:CPU|AWS|GPU|Cognito|Fargate|Amazon S3)\b|Deep Analysis|Premium/i);
+  assert.doesNotMatch(publicText(html + home), /\b(?:CPU|AWS|GPU|Cognito|Fargate|Amazon S3)\b|Deep Analysis/i);
+  assert.match(home, /Premium is coming soon<\/button>/);
+  assert.match(home, /<button[^>]+disabled>Premium is coming soon/);
+  assert.match(home, /3 GB/);
+  assert.match(home, /10× the weekly upload allowance/);
+  assert.doesNotMatch(html + home, /href="[^"]*(?:checkout|subscribe)|id="tier-paid"/i);
   for (const page of ['index.html', 'demos/index.html', 'library/index.html', 'admin/index.html', 'feedback/index.html', 'study/index.html']) {
     const source = read(page);
     const accessibleCopy = [...source.matchAll(/\b(?:aria-label|title|alt|content)="([^"]*)"/g)]

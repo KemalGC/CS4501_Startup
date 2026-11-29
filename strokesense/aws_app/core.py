@@ -26,6 +26,8 @@ from . import artifacts
 
 
 FREE_BYTES = 300_000_000
+FREE_WEEK_SECONDS = 7 * 24 * 60 * 60
+FREE_WEEKLY_POLICY = "weekly-v1"
 FREE_VIDEO_BYTES = 100_000_000
 PAID_VIDEO_BYTES = 750_000_000
 PART_BYTES = 8 * 1024 * 1024
@@ -150,6 +152,28 @@ class Settings:
     raw_upload_ttl_seconds: int = DEFAULT_RAW_UPLOAD_TTL_SECONDS
     admin_audit_table: str = ""
     terminal_record_grace_seconds: int = TERMINAL_RECORD_GRACE_SECONDS
+    free_allowance_mode: str = "lifetime"
+    free_weekly_bytes: int = FREE_BYTES
+
+    def __post_init__(self) -> None:
+        if self.free_allowance_mode not in {"lifetime", "weekly"}:
+            raise ApiError(503, "invalid_allowance_configuration", "The upload allowance is not configured correctly")
+        # The announced free plan is fixed at 300 decimal MB. A mistyped env
+        # value must not silently grant a larger plan or enable Premium.
+        if type(self.free_weekly_bytes) is not int or self.free_weekly_bytes != FREE_BYTES:
+            raise ApiError(503, "invalid_allowance_configuration", "The weekly upload allowance must be 300000000 bytes")
+        if (type(self.free_lifetime_bytes) is not int or self.free_lifetime_bytes <= 0
+                or type(self.free_video_bytes) is not int or self.free_video_bytes <= 0):
+            raise ApiError(503, "invalid_allowance_configuration", "The upload allowance is not configured correctly")
+
+    def public_free_allowance(self) -> dict[str, Any]:
+        weekly = self.free_allowance_mode == "weekly"
+        return {
+            "policy_version": FREE_WEEKLY_POLICY if weekly else "lifetime-v1",
+            "period_seconds": FREE_WEEK_SECONDS if weekly else None,
+            "limit_bytes": self.free_weekly_bytes if weekly else self.free_lifetime_bytes,
+            "max_video_bytes": self.free_video_bytes,
+        }
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -157,6 +181,10 @@ class Settings:
         missing = [key for key in needed if not os.environ.get(key)]
         if missing:
             raise ApiError(503, "backend_not_configured", "AWS backend is not configured")
+        try:
+            weekly_bytes = int(os.getenv("FREE_WEEKLY_BYTES", FREE_BYTES))
+        except (TypeError, ValueError) as exc:
+            raise ApiError(503, "invalid_allowance_configuration", "The weekly upload allowance must be 300000000 bytes") from exc
         return cls(
             bucket=os.environ["S3_BUCKET"],
             users_table=os.environ["USERS_TABLE"],
@@ -174,6 +202,8 @@ class Settings:
             raw_upload_ttl_seconds=int(os.getenv("RAW_UPLOAD_TTL_SECONDS", DEFAULT_RAW_UPLOAD_TTL_SECONDS)),
             admin_audit_table=os.getenv("ADMIN_AUDIT_TABLE", ""),
             terminal_record_grace_seconds=int(os.getenv("TERMINAL_RECORD_GRACE_SECONDS", TERMINAL_RECORD_GRACE_SECONDS)),
+            free_allowance_mode=os.getenv("FREE_ALLOWANCE_MODE", "lifetime"),
+            free_weekly_bytes=weekly_bytes,
         )
 
 
@@ -218,6 +248,81 @@ class AwsBackend:
             raise ApiError(404, "not_found", "Video or job not found")
         return record
 
+    @staticmethod
+    def _weekly_period(record: dict[str, Any]) -> int | None:
+        """A job's immutable reservation policy controls every later settlement."""
+        policy = record.get("free_quota_policy")
+        period = record.get("free_quota_period_start")
+        if policy is None and period is None:
+            return None  # Existing lifetime and paid-credit jobs stay unchanged.
+        if record.get("tier") != "free" or policy != FREE_WEEKLY_POLICY or type(period) is not int or period <= 0:
+            raise ApiError(503, "invalid_quota_state", "This upload's allowance needs review")
+        return period
+
+    @staticmethod
+    def _weekly_ledger_key(user_id: str, period_start: int) -> str:
+        owner = hashlib.sha256(user_id.encode("utf-8")).hexdigest()
+        return f"__strokesense_free_weekly__/{owner}/{period_start}"
+
+    def _weekly_anchor(self, user_id: str) -> int | None:
+        result = self.ddb.get_item(
+            TableName=self.cfg.users_table, Key={"user_id": _s(user_id)}, ConsistentRead=True,
+        )
+        account = _decode(result.get("Item", {}))
+        if not account:
+            raise ApiError(503, "invalid_quota_state", "This account's allowance needs review")
+        anchor = account.get("free_weekly_anchor")
+        if anchor is not None and (type(anchor) is not int or anchor <= 0):
+            raise ApiError(503, "invalid_quota_state", "This account's allowance needs review")
+        return anchor
+
+    def _reserve_weekly(self, record: dict[str, Any]) -> None:
+        """Reserve in fixed seven-day windows anchored by the first reservation.
+
+        The anchor and first job are committed in the SAME transaction. A
+        competing first upload must adopt the winner's anchor before retrying.
+        Ledger initialization can leave an unused row after a race, but that
+        row has no jobs and cannot become another usable weekly budget.
+        """
+        for _attempt in range(4):
+            anchor = self._weekly_anchor(record["user_id"])
+            now = self._now()
+            first = anchor is None
+            if first:
+                anchor = now
+            if anchor > now:
+                raise ApiError(503, "allowance_clock_unavailable", "The upload allowance is temporarily unavailable")
+            period = anchor + ((now - anchor) // FREE_WEEK_SECONDS) * FREE_WEEK_SECONDS
+            record["free_quota_policy"] = FREE_WEEKLY_POLICY
+            record["free_quota_period_start"] = period
+            try:
+                self.ddb.put_item(
+                    TableName=self.cfg.users_table,
+                    Item=_item({
+                        "user_id": self._weekly_ledger_key(record["user_id"], period),
+                        "quota_owner_id": record["user_id"],
+                        "quota_policy": FREE_WEEKLY_POLICY,
+                        "quota_period_start": period,
+                        "quota_period_end": period + FREE_WEEK_SECONDS,
+                        "quota_limit_bytes": self.cfg.free_weekly_bytes,
+                        "free_available_bytes": self.cfg.free_weekly_bytes,
+                        "free_reserved_bytes": 0,
+                        "free_used_bytes": 0,
+                    }),
+                    ConditionExpression="attribute_not_exists(user_id)",
+                )
+            except Exception as exc:
+                if not _is_conditional(exc):
+                    raise
+            try:
+                self._quota_transaction(record, "reserve", weekly_anchor=anchor if first else None)
+                return
+            except Exception as exc:
+                if first and _is_conditional(exc) and self._weekly_anchor(record["user_id"]) is not None:
+                    continue  # The anchor CAS lost. Never reserve a second window.
+                raise
+        raise ApiError(409, "allowance_changed", "The allowance changed during this request. Please try again")
+
     def _quota_update(self, record: dict[str, Any], operation: str) -> dict[str, Any]:
         """Atomic quota delta for reserve, consume or refund of one upload."""
         tier = record["tier"]
@@ -249,11 +354,31 @@ class AwsBackend:
 
     def _quota_transaction(
         self, record: dict[str, Any], operation: str, *, next_state: str = "",
-        timings: dict[str, int] | None = None,
+        timings: dict[str, int] | None = None, weekly_anchor: int | None = None,
     ) -> None:
+        period = self._weekly_period(record)
         quota = self._quota_update(record, operation)
-        quota.update({"TableName": self.cfg.users_table, "Key": {"user_id": _s(record["user_id"])}})
+        quota_key = record["user_id"] if period is None else self._weekly_ledger_key(record["user_id"], period)
+        quota.update({"TableName": self.cfg.users_table, "Key": {"user_id": _s(quota_key)}})
+        if period is not None:
+            quota["ConditionExpression"] += (
+                " AND quota_owner_id = :quota_owner AND quota_policy = :quota_policy"
+                " AND quota_period_start = :quota_period"
+            )
+            quota["ExpressionAttributeValues"].update({
+                ":quota_owner": _s(record["user_id"]), ":quota_policy": _s(FREE_WEEKLY_POLICY), ":quota_period": _n(period),
+            })
         changes: list[dict[str, Any]] = [{"Update": quota}]
+        if weekly_anchor is not None:
+            if operation != "reserve" or period != weekly_anchor:
+                raise ValueError("The weekly anchor belongs only to the first reservation")
+            changes.append({"Update": {
+                "TableName": self.cfg.users_table,
+                "Key": {"user_id": _s(record["user_id"])},
+                "UpdateExpression": "SET free_weekly_anchor = :anchor",
+                "ConditionExpression": "attribute_exists(user_id) AND attribute_not_exists(free_weekly_anchor)",
+                "ExpressionAttributeValues": {":anchor": _n(weekly_anchor)},
+            }})
         if operation == "reserve":
             changes.append({"Put": {
                 "TableName": self.cfg.jobs_table,
@@ -269,6 +394,11 @@ class AwsBackend:
                 values[key] = _s(value)
                 clauses.append(key)
             condition = f"user_id = :uid AND #state IN ({', '.join(clauses)})"
+            if period is None:
+                condition += " AND attribute_not_exists(free_quota_policy) AND attribute_not_exists(free_quota_period_start)"
+            else:
+                condition += " AND free_quota_policy = :quota_policy AND free_quota_period_start = :quota_period"
+                values.update({":quota_policy": _s(FREE_WEEKLY_POLICY), ":quota_period": _n(period)})
             # Pending reservations must not have a DynamoDB TTL: automatic
             # deletion without the matching account transaction would leak
             # reserved quota indefinitely. Only terminal records expire.
@@ -379,7 +509,10 @@ class AwsBackend:
         # Reserve quota first. S3 create failures are compensated with a
         # conditional refund, preventing an orphan upload from bypassing quota.
         try:
-            self._quota_transaction(record, "reserve")
+            if tier == "free" and self.cfg.free_allowance_mode == "weekly":
+                self._reserve_weekly(record)
+            else:
+                self._quota_transaction(record, "reserve")
         except Exception as exc:
             if _is_conditional(exc):
                 code = "free_quota_exhausted" if tier == "free" else "paid_credits_exhausted"

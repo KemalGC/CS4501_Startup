@@ -15,8 +15,10 @@
   <link rel="stylesheet" href="/assets/aws-dev.css">
   <script src="/assets/site.js" defer></script>
   <script src="/assets/aws-config.js" defer></script>
+  <script src="/assets/allowance.js" defer></script>
   <script src="/assets/report-frame.js" defer></script>
   <script src="/assets/aws-client.js" defer></script>
+  <script src="/assets/sample-video.js" defer></script>
   <script src="/assets/recent-analyses.js" defer></script>
   <script src="/assets/report-media.js" type="module"></script>
 </head>
@@ -36,6 +38,30 @@
     <section class="interior-hero aws-hero" aria-labelledby="demo-heading">
       <div class="container"><span class="eyebrow">Your video. A clearer view.</span><h1 id="demo-heading">Review your <span class="accent">rowing.</span></h1><p>Choose a clip to explore stroke timing, annotated footage, and technique feedback. Sign in to start and keep your results together.</p><a class="studio-text-link" href="/library/">Looking for a previous report? Open My Analyses</a></div>
     </section>
+    <section class="page-section sample-section" id="sample-videos" aria-labelledby="sample-heading">
+      <div class="container">
+        <span class="eyebrow">Try it first</span>
+        <h2 id="sample-heading">Try a sample video.</h2>
+        <article class="sample-card" aria-labelledby="sample-title">
+          <div class="sample-media">
+            <video id="sample-video-player" src="/sample-media/prepared-rowing.mp4" controls playsinline preload="none" aria-label="Preview of the prepared crew rowing sample"></video>
+          </div>
+          <div class="sample-copy">
+            <h3 id="sample-title">Crew rowing sample</h3>
+            <p class="sample-details">12.8 seconds · 13.4 MB · MP4</p>
+            <p>Watch this prepared clip for free, without signing in. Use it to try the same analysis flow as your own footage.</p>
+            <p class="sample-note">Analyzing this clip requires Google sign-in and uses 13.4 MB of your 300 MB free allowance. Sign in below, then select the sample. Selecting it does not upload the video or start an analysis.</p>
+            <div class="sample-actions">
+              <button id="use-sample-video" class="aws-button aws-button-primary" type="button">Use this sample</button>
+              <button id="cancel-sample-video" class="aws-button aws-button-outline" type="button" hidden>Cancel sample download</button>
+              <a class="studio-text-link" href="#analysis-studio">Go to workspace</a>
+            </div>
+            <p id="sample-video-status" class="sample-status" role="status" aria-live="polite" aria-atomic="true">Preview here, or select the sample to prepare an analysis below.</p>
+            <p class="sample-note">From the public prepared video on the <a href="https://strokesense-review.vercel.app/demos/" target="_blank" rel="noopener noreferrer">StrokeSense review site</a>.</p>
+          </div>
+        </article>
+      </div>
+    </section>
     <section class="page-section" id="analysis-studio" aria-labelledby="studio-heading">
       <div class="container aws-workspace">
         <div class="aws-environment-banner" role="status" aria-live="polite">
@@ -53,11 +79,14 @@
 
         <aside class="studio-limits" aria-label="Free analysis limits">
           <div><strong>Free analysis</strong><span>100 MB maximum per video</span></div>
-          <div><strong>300 MB total</strong><span>Lifetime allowance per account</span></div>
+          <div><strong>300 MB</strong><span data-free-allowance-period>Free upload allowance</span></div>
           <div><strong>Save within 3 days</strong><span>Reports expire after that</span></div>
           <p id="free-allowance" class="studio-allowance">Remaining allowance is checked when you start an analysis. Failed analyses return the allowance used.</p>
+          <p class="studio-allowance" data-free-allowance-detail>Your allowance is checked when you start an analysis.</p>
         </aside>
         </div>
+
+        <aside class="premium-preview" aria-label="Upcoming Premium plan"><div><strong>Premium · Coming soon</strong><p>3 GB per week planned — 10× the weekly upload allowance.</p></div><a class="studio-text-link" href="/#plans">View plans</a></aside>
 
         <section class="aws-upload-panel" aria-labelledby="upload-heading">
           <div class="aws-section-heading"><div><span class="studio-label">2 · Choose a video</span><h3 id="upload-heading">Select your rowing footage</h3></div><span class="aws-allowed-size" id="file-limit">Up to 100 MB</span></div>

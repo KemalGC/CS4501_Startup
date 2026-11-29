@@ -30,7 +30,12 @@
   let viewing = false;
   let viewerGeneration = 0;
   let activeVideoJob = null;
+  let videoRequest = null;
   let videoLinkExpiryTimer = null;
+  let videoLinkExpired = false;
+  let activeVideoUrl = '';
+  let savedPlaybackTime = 0;
+  let pendingPlaybackTime = null;
   let requestedVideoId = '';
   try {
     const requested = new URLSearchParams(window.location?.search || '').get('video');
@@ -130,11 +135,26 @@
     return wrapper;
   }
 
+  function hasCompleteSignature(url) {
+    const params = url.searchParams;
+    const populated = names => names.every(name => Boolean(params.get(name)?.trim()));
+    const positiveInteger = name => /^\d+$/.test(params.get(name) || '') &&
+      Number.isSafeInteger(Number(params.get(name))) && Number(params.get(name)) > 0;
+    const sigV4 = params.get('X-Amz-Algorithm') === 'AWS4-HMAC-SHA256' &&
+      populated(['X-Amz-Credential', 'X-Amz-Date', 'X-Amz-SignedHeaders', 'X-Amz-Signature']) &&
+      positiveInteger('X-Amz-Expires');
+    // Existing links from the service can use the legacy signing format.
+    // The storage service verifies the signature; this guard limits its shape
+    // and destination without treating a signature parameter alone as enough.
+    const sigV2 = populated(['AWSAccessKeyId', 'Signature']) && positiveInteger('Expires');
+    return sigV4 || sigV2;
+  }
+
   function validVideoUrl(value) {
     try {
       const url = new URL(value);
-      if (url.protocol !== 'https:' || url.username || url.password || url.hash ||
-          !url.searchParams.get('X-Amz-Signature') || ![
+      if (url.protocol !== 'https:' || url.username || url.password || url.hash || url.port ||
+          !hasCompleteSignature(url) || !url.pathname.endsWith('/annotated.mp4') || ![
             MEDIA_BUCKET + '.s3.us-east-1.amazonaws.com',
             MEDIA_BUCKET + '.s3.amazonaws.com'
           ].includes(url.hostname.toLowerCase())) return null;
@@ -144,9 +164,16 @@
 
   function clearVideo() {
     viewerGeneration += 1;
+    if (videoRequest) videoRequest.abort();
+    videoRequest = null;
+    viewing = false;
     activeVideoJob = null;
     if (videoLinkExpiryTimer !== null) clearTimeout(videoLinkExpiryTimer);
     videoLinkExpiryTimer = null;
+    videoLinkExpired = false;
+    activeVideoUrl = '';
+    savedPlaybackTime = 0;
+    pendingPlaybackTime = null;
     if (typeof ui.video.pause === 'function') ui.video.pause();
     ui.video.removeAttribute('src');
     if (typeof ui.video.load === 'function') ui.video.load();
@@ -162,15 +189,21 @@
     const auth = readAuth();
     if (!auth) { signedOut('Your sign-in expired. Sign in again to watch your annotated video.'); return; }
     if (!apiBase) { setNotice('Video access is temporarily unavailable. Please try again later.', 'error'); return; }
-    viewing = true;
+    const sameJob = activeVideoJob?.job_id === job.job_id;
+    const currentTime = Number(ui.video.currentTime);
+    const resumeAt = sameJob && ui.video.src && Number.isFinite(currentTime) && currentTime >= 0
+      ? currentTime : sameJob ? savedPlaybackTime : 0;
     clearVideo();
     const generation = viewerGeneration;
     activeVideoJob = job;
+    savedPlaybackTime = resumeAt;
+    viewing = true;
     ui.videoPanel.hidden = false;
     ui.videoTitle.textContent = 'Annotated video · ' + displayFilename(job.filename);
     ui.refreshVideo.disabled = true;
     ui.videoNotice.textContent = 'Requesting temporary access to your annotated video…';
     const controller = new AbortController();
+    videoRequest = controller;
     const timeout = setTimeout(() => controller.abort(), 15000);
     try {
       const response = await fetch(apiBase + '/reports/' + encodeURIComponent(job.job_id) + '/artifacts', {
@@ -191,38 +224,52 @@
       if (!response.ok) throw Error('The annotated video could not be loaded.');
       const data = await response.json();
       if (generation !== viewerGeneration) return;
-      if (!data || data.job_id !== job.job_id || !data.video_url) {
+      if (!data || data.job_id !== job.job_id) {
         clearVideo();
-        setNotice('No annotated video was saved for this analysis. The written report may still be available.', 'error');
+        setNotice('The video response did not match this analysis. Refresh your history and try again.', 'error');
+        return;
+      }
+      if (!data.video_url) {
+        ui.videoNotice.textContent = 'No annotated video was saved for this analysis. The written report may still be available.';
+        setNotice(ui.videoNotice.textContent, 'error');
         return;
       }
       const videoUrl = validVideoUrl(data.video_url);
       if (!videoUrl) throw Error('The video service returned an invalid secure media link.');
       // This owner-authorized presigned URL is kept only in the player and
       // temporary open link; it is never stored or displayed as text.
-      ui.video.src = videoUrl.toString();
+      activeVideoUrl = videoUrl.toString();
+      pendingPlaybackTime = { generation, seconds: savedPlaybackTime };
+      ui.video.src = activeVideoUrl;
       if (typeof ui.video.load === 'function') ui.video.load();
       const seconds = Number.isFinite(Number(data.expires_in))
         ? Math.min(900, Math.max(1, Math.round(Number(data.expires_in)))) : 60;
-      ui.videoLink.href = videoUrl.toString();
+      ui.videoLink.href = activeVideoUrl;
       ui.videoLink.hidden = false;
       videoLinkExpiryTimer = setTimeout(() => {
         if (generation !== viewerGeneration) return;
         ui.videoLink.removeAttribute('href');
         ui.videoLink.hidden = true;
-        ui.videoNotice.textContent = 'This video link has expired. Refresh temporary video access to open it again.';
+        videoLinkExpired = true;
+        ui.videoNotice.textContent = 'Temporary video access has expired. Select Refresh video access if playback or seeking stops.';
         videoLinkExpiryTimer = null;
       }, seconds * 1000);
       ui.videoNotice.textContent = `Annotated video link lasts up to ${seconds} seconds. Refresh video access if seeking stops.`;
     } catch (error) {
       if (generation !== viewerGeneration) return;
-      clearVideo();
-      setNotice(error && error.name === 'AbortError' ? 'Video access timed out. Please try again.'
-        : 'Unable to open annotated video. Please try again later.', 'error');
+      // A temporary request failure must not discard the verified job or hide
+      // its refresh action. Authorization failures above still clear access.
+      ui.videoNotice.textContent = error && error.name === 'AbortError'
+        ? 'Video access timed out. Select Refresh video access to try again.'
+        : 'The annotated video could not be loaded. Select Refresh video access to try again.';
+      setNotice(ui.videoNotice.textContent, 'error');
     } finally {
       clearTimeout(timeout);
-      viewing = false;
-      ui.refreshVideo.disabled = false;
+      if (generation === viewerGeneration) {
+        if (videoRequest === controller) videoRequest = null;
+        viewing = false;
+        ui.refreshVideo.disabled = false;
+      }
     }
   }
 
@@ -268,7 +315,7 @@
     const status = String(job.status || '').toLowerCase();
     if (!['succeeded', 'failed', 'aborted'].includes(status)) return;
     if (!window.confirm(
-      'Permanently delete "' + displayFilename(job.filename) + '"? This removes the original upload, annotated video, coaching report, and library entry. It also unpublishes any shared copy. This cannot be undone, and completed analyses still count toward your lifetime free allowance. Previously downloaded copies cannot be recalled.'
+      'Permanently delete "' + displayFilename(job.filename) + '"? This removes the original upload, annotated video, coaching report, and library entry. It also unpublishes any shared copy. This cannot be undone. Deleting a completed analysis does not return the allowance it used. Previously downloaded copies cannot be recalled.'
     )) return;
     const auth = readAuth();
     if (!auth) { signedOut('Please sign in again to delete this analysis.'); return; }
@@ -492,6 +539,28 @@
   ui.closeVideo.addEventListener('click', clearVideo);
   ui.refreshVideo.addEventListener('click', () => {
     if (activeVideoJob) watchAnnotatedVideo(activeVideoJob);
+  });
+  ui.video.addEventListener('loadedmetadata', () => {
+    const pending = pendingPlaybackTime;
+    if (!pending || pending.generation !== viewerGeneration || !activeVideoJob ||
+        ui.video.src !== activeVideoUrl || (ui.video.currentSrc && ui.video.currentSrc !== activeVideoUrl)) return;
+    const duration = Number(ui.video.duration);
+    const seconds = Number.isFinite(duration) && duration > 0
+      ? Math.min(pending.seconds, Math.max(0, duration - 0.01)) : pending.seconds;
+    try {
+      if (seconds > 0) ui.video.currentTime = seconds;
+      savedPlaybackTime = seconds;
+      pendingPlaybackTime = null;
+    } catch (_) { /* Playback still works if this browser cannot restore a seek. */ }
+  });
+  ui.video.addEventListener('error', () => {
+    if (!activeVideoJob || ui.videoPanel.hidden || viewing || !ui.video.src) return;
+    const currentTime = Number(ui.video.currentTime);
+    if (Number.isFinite(currentTime) && currentTime >= 0) savedPlaybackTime = currentTime;
+    ui.videoNotice.textContent = videoLinkExpired
+      ? 'Temporary video access has expired. Select Refresh video access to continue.'
+      : 'Playback failed. Select Refresh video access, or open the annotated video using the link below. If it still fails, the saved video may not be playable in this browser.';
+    ui.refreshVideo.disabled = false;
   });
   loadHistory(true);
 })();

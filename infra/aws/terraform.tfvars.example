@@ -32,7 +32,10 @@ cognito_domain_prefix = "strokesense-dev"
 api_reserved_concurrency       = -1
 reconcile_reserved_concurrency = -1
 
-free_lifetime_bytes      = 300000000
+# First migration: use deploy-weekly-allowance.ps1 before any Terraform apply.
+free_allowance_mode      = "weekly"
+free_weekly_bytes        = 300000000
+free_lifetime_bytes      = 300000000 # Retained only for old jobs / gate rollback.
 free_max_video_bytes     = 100000000
 paid_max_video_bytes     = 750000000
 cpu_max_vcpus            = 10 # Five concurrent 2-vCPU workers, subject to Fargate quota

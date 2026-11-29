@@ -5,7 +5,11 @@ import { runInNewContext } from 'node:vm';
 
 const source = readFileSync(new URL('../assets/admin.js', import.meta.url), 'utf8');
 const JOB_ID = '8d323d41ed3a4ffcaee778201670098e';
-const VIDEO_URL = 'https://strokesense-aws-dev-851226124502-us-east-1.s3.us-east-1.amazonaws.com/reports/test/video.mp4?X-Amz-Signature=sensitive';
+const VIDEO_URL = 'https://strokesense-aws-dev-851226124502-us-east-1.s3.us-east-1.amazonaws.com/reports/test/annotated.mp4' +
+  '?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=test-key%2F20261129%2Fus-east-1%2Fs3%2Faws4_request' +
+  '&X-Amz-Date=20261129T120000Z&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=sensitive';
+// SDK-generated shape with fake credentials, never a live media link.
+const LEGACY_VIDEO_URL = 'https://strokesense-aws-dev-851226124502-us-east-1.s3.amazonaws.com/reports/free/bbbbbbbbbbbbbbbbbbbbbbbb/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/annotated.mp4?AWSAccessKeyId=test-key-not-real&Signature=lAWvGpery3bRNCreT4hSZ%2FYDnlg%3D&x-amz-security-token=test-token-not-real&Expires=1795915853';
 
 class FakeElement {
   constructor(tagName = 'div') {
@@ -143,6 +147,21 @@ test('video is requested only when clicked, with consent rechecked server-side',
   assert.equal(page.elements.get('admin-video-panel').hidden, true);
 });
 
+test('staff annotated playback accepts complete legacy signatures after the consented API request', async () => {
+  const page = browser({ responses: [
+    { payload: { jobs: [optedInJob()], next_cursor: null } },
+    { payload: { job_id: JOB_ID, video_url: LEGACY_VIDEO_URL, video_type: 'annotated', expires_in: 60 } }
+  ] });
+  await page.settle();
+  assert.equal(page.requests.length, 1);
+  walk(page.elements.get('admin-list').children[0]).find(element => element.tagName === 'button').click();
+  await page.settle();
+  assert.equal(page.elements.get('admin-video-player').src, LEGACY_VIDEO_URL);
+  assert.equal(page.requests[1].options.headers.Authorization, 'Bearer privileged-test-access');
+  assert.match(page.elements.get('admin-video-notice').textContent, /Annotated analysis/);
+  assert.doesNotMatch(page.elements.get('admin-video-notice').textContent, /AWSAccessKeyId|Signature|test-token/);
+});
+
 test('admin review pagination preserves opaque cursor and deduplicates jobs', async () => {
   const cursor = 'TmV4dC9jdXJzb3I/Kys=';
   const page = browser({ responses: [
@@ -171,11 +190,22 @@ test('admin rejects a non-S3 video URL rather than rendering it', async () => {
 });
 
 test('staff video URL must use this site\'s bucket and be presigned without credentials or fragments', async () => {
+  const missing = (url, name) => {
+    const value = new URL(url);
+    value.searchParams.delete(name);
+    return value.toString();
+  };
   const disallowed = [
-    'https://other-bucket.s3.us-east-1.amazonaws.com/video.mp4?X-Amz-Signature=test',
+    VIDEO_URL.replace('strokesense-aws-dev-851226124502-us-east-1', 'other-bucket'),
     'https://strokesense-aws-dev-851226124502-us-east-1.s3.us-east-1.amazonaws.com/video.mp4',
-    'https://user:password@strokesense-aws-dev-851226124502-us-east-1.s3.us-east-1.amazonaws.com/video.mp4?X-Amz-Signature=test',
-    'https://strokesense-aws-dev-851226124502-us-east-1.s3.us-east-1.amazonaws.com/video.mp4?X-Amz-Signature=test#fragment'
+    VIDEO_URL.replace('https://', 'https://user:password@'),
+    VIDEO_URL + '#fragment',
+    LEGACY_VIDEO_URL.replace('https://', 'http://'),
+    VIDEO_URL.replace('X-Amz-Expires=60', 'X-Amz-Expires=0'),
+    LEGACY_VIDEO_URL.replace('Expires=1795915853', 'Expires=not-a-time'),
+    ...['X-Amz-Algorithm', 'X-Amz-Credential', 'X-Amz-Date', 'X-Amz-Expires', 'X-Amz-SignedHeaders', 'X-Amz-Signature']
+      .map(name => missing(VIDEO_URL, name)),
+    ...['AWSAccessKeyId', 'Signature', 'Expires'].map(name => missing(LEGACY_VIDEO_URL, name))
   ];
   for (const video_url of disallowed) {
     const page = browser({ responses: [

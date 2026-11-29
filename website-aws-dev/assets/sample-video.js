@@ -1,0 +1,152 @@
+/* One verified public example. Selecting it never uploads or starts a job. */
+(() => {
+  'use strict';
+  const SAMPLE = Object.freeze({
+    path: '/sample-media/prepared-rowing.mp4',
+    filename: 'strokesense-crew-sample.mp4',
+    bytes: 13_447_997,
+    sha256: '4ef24792190ca9f6cfed0887b5a0ae5dd1787ababd857a66d3f26d42167299d3'
+  });
+  const useButton = document.getElementById('use-sample-video');
+  const cancelButton = document.getElementById('cancel-sample-video');
+  const status = document.getElementById('sample-video-status');
+  const preview = document.getElementById('sample-video-player');
+  if (!useButton || !cancelButton || !status) return;
+  let active = null;
+
+  function notice(message, tone = '') {
+    status.textContent = message;
+    status.dataset.state = tone;
+  }
+
+  function setLoading(loading) {
+    useButton.disabled = loading;
+    useButton.textContent = loading ? 'Preparing sample…' : 'Use this sample';
+    cancelButton.hidden = !loading;
+  }
+
+  function isCurrent(request) {
+    return active === request && !request.controller.signal.aborted;
+  }
+
+  function cancelDownload(showNotice = true) {
+    if (!active) return;
+    const request = active;
+    active = null;
+    request.controller.abort();
+    clearTimeout(request.timeout);
+    setLoading(false);
+    if (showNotice) notice('Sample download cancelled. Your selected video has not changed.');
+  }
+
+  async function boundedBytes(response, request) {
+    if (!response.ok || response.status !== 200) throw Error('sample_unavailable');
+    const type = (response.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+    if (type !== 'video/mp4') throw Error('sample_unavailable');
+    const declared = response.headers.get('Content-Length');
+    if (declared && (!/^\d+$/.test(declared) || Number(declared) !== SAMPLE.bytes)) {
+      throw Error('sample_changed');
+    }
+    // Do not fall back to an unbounded arrayBuffer() download. Verify the
+    // actual body length even when a proxy omits or changes Content-Length.
+    if (!response.body || typeof response.body.getReader !== 'function') throw Error('stream_unavailable');
+    const reader = response.body.getReader();
+    const bytes = new Uint8Array(SAMPLE.bytes);
+    let received = 0;
+    let complete = false;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (!isCurrent(request)) throw Error('sample_cancelled');
+        if (done) break;
+        if (!(value instanceof Uint8Array) || received + value.byteLength > SAMPLE.bytes) {
+          throw Error('sample_changed');
+        }
+        bytes.set(value, received);
+        received += value.byteLength;
+        notice('Preparing sample: ' + Math.floor(received / SAMPLE.bytes * 100) + '% downloaded. Nothing has been uploaded.');
+      }
+      if (received !== SAMPLE.bytes) throw Error('sample_changed');
+      complete = true;
+      return bytes;
+    } finally {
+      if (!complete) void reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
+
+  async function useSample() {
+    if (active) return;
+    const selection = window.StrokeSenseSampleSelection;
+    if (!selection || typeof selection.revision !== 'function' ||
+        typeof selection.canSelect !== 'function' || typeof selection.select !== 'function') {
+      notice('The sample selector is unavailable. Reload the page, or choose your own video below.', 'error');
+      return;
+    }
+    if (!selection.canSelect()) {
+      notice('Finish or check your current analysis before choosing a sample. Your current video has been kept.', 'error');
+      return;
+    }
+    if (!window.crypto?.subtle || typeof File !== 'function') {
+      notice('This browser cannot prepare the sample securely. You can still preview it or choose your own video below.', 'error');
+      return;
+    }
+    const request = {
+      controller: new AbortController(), revision: selection.revision(),
+      timedOut: false, timeout: null
+    };
+    active = request;
+    request.timeout = setTimeout(() => {
+      request.timedOut = true;
+      request.controller.abort();
+    }, 90_000);
+    setLoading(true);
+    notice('Downloading the sample to your browser. Nothing has been uploaded.');
+    try {
+      const response = await fetch(SAMPLE.path, {
+        method: 'GET', credentials: 'omit', cache: 'no-cache', redirect: 'error',
+        signal: request.controller.signal
+      });
+      if (!isCurrent(request)) throw Error('sample_cancelled');
+      const bytes = await boundedBytes(response, request);
+      notice('Checking the sample before selecting it…');
+      const hash = await window.crypto.subtle.digest('SHA-256', bytes);
+      if (!isCurrent(request)) throw Error('sample_cancelled');
+      const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+      if (hex !== SAMPLE.sha256) throw Error('sample_changed');
+      const file = new File([bytes], SAMPLE.filename, { type: 'video/mp4', lastModified: 0 });
+      if (!selection.select(file, request.revision)) {
+        notice('Your selection or analysis changed while the sample downloaded. Your current choice was kept. Try Use this sample again when ready.');
+        return;
+      }
+      if (preview && typeof preview.pause === 'function') preview.pause();
+      notice('Sample selected. Continue to the workspace below, sign in if needed, then choose Start analysis.', 'success');
+    } catch (error) {
+      if (active !== request) return;
+      request.controller.abort();
+      if (request.timedOut) {
+        notice('The sample download took too long. Try again, or choose your own video below.', 'error');
+      } else if (error?.message === 'sample_changed') {
+        notice('The sample could not be verified and was not selected. Please try again later or choose your own video.', 'error');
+      } else {
+        notice('The sample could not be loaded. Try again, or choose your own video below. Your current selection was kept.', 'error');
+      }
+    } finally {
+      clearTimeout(request.timeout);
+      if (active === request) {
+        active = null;
+        setLoading(false);
+      }
+    }
+  }
+
+  useButton.addEventListener('click', () => void useSample());
+  cancelButton.addEventListener('click', () => cancelDownload());
+  preview?.addEventListener('error', () => {
+    if (!active) notice('The sample preview is temporarily unavailable. Try again later or choose your own video below.', 'error');
+  });
+  window.addEventListener('pagehide', () => {
+    cancelDownload(false);
+    if (preview && typeof preview.pause === 'function') preview.pause();
+  });
+})();

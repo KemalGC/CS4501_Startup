@@ -70,12 +70,17 @@ def _build_service() -> AwsBackend:
     # Lambda execution roles supply credentials implicitly; no access keys are
     # accepted from requests or loaded from application configuration.
     import boto3
+    from botocore.config import Config
 
     settings = Settings.from_env()
     return AwsBackend(
         settings,
         dynamodb=boto3.client("dynamodb"),
-        s3=boto3.client("s3"),
+        # S3 can otherwise default presigned URLs to the legacy signer in
+        # us-east-1, while browser media uses Signature Version 4 URLs.
+        s3=boto3.client("s3", config=Config(
+            signature_version="s3v4", s3={"addressing_style": "virtual"},
+        )),
         batch=boto3.client("batch") if settings.batch_queue and settings.batch_definition else None,
     )
 
@@ -115,7 +120,14 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
         path = str(event.get("rawPath") or event.get("path") or "")
 
         if method == "GET" and path == "/health":
-            return _response(200, {"status": "ok"})
+            # Advertise only the allowance this deployed API actually enforces.
+            # Reading configuration does not create AWS clients or touch data.
+            settings = Settings.from_env()
+            return _response(200, {
+                "status": "ok",
+                "quota_ledger_version": 1,
+                "free_allowance": settings.public_free_allowance(),
+            })
 
         if method == "POST" and path == "/feedback":
             return _response(201, _submit_public_feedback(event))

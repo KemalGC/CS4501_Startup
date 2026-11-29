@@ -17,6 +17,19 @@ function s3Bucket(hostname) {
   return match ? match[1].toLowerCase() : '';
 }
 
+export function hasPrivateMediaSignature(url) {
+  const query = url.searchParams;
+  const positiveSeconds = value => /^\d+$/.test(value || '') &&
+    Number.isSafeInteger(Number(value)) && Number(value) > 0;
+  if (query.get('X-Amz-Algorithm') === 'AWS4-HMAC-SHA256' &&
+      ['X-Amz-Credential', 'X-Amz-Date', 'X-Amz-SignedHeaders', 'X-Amz-Signature'].every(key => query.get(key)) &&
+      positiveSeconds(query.get('X-Amz-Expires'))) return true;
+  // Older links produced in this region can use Signature Version 2. They
+  // remain private signed URLs; accepting them does not allow unsigned media.
+  const expiry = query.get('Expires');
+  return Boolean(query.get('AWSAccessKeyId') && query.get('Signature') && positiveSeconds(expiry));
+}
+
 export function safePrivateMediaUrl(candidate, reportDownloadUrl, kind = '') {
   if (typeof candidate !== 'string' || typeof reportDownloadUrl !== 'string') return '';
   try {
@@ -24,7 +37,7 @@ export function safePrivateMediaUrl(candidate, reportDownloadUrl, kind = '') {
     const report = new URL(reportDownloadUrl);
     if (media.protocol !== 'https:' || report.protocol !== 'https:' ||
         media.username || media.password || media.hash ||
-        !media.searchParams.has('X-Amz-Signature')) return '';
+        !hasPrivateMediaSignature(media)) return '';
     if (kind === 'image' && !/\.(?:jpe?g|png|webp)$/i.test(media.pathname)) return '';
     if (kind === 'video' && !/\.(?:mp4|webm)$/i.test(media.pathname)) return '';
     const mediaBucket = s3Bucket(media.hostname);

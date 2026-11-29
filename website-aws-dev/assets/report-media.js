@@ -1,4 +1,4 @@
-import { extractLegacyReportFrames, normalizeMediaArtifacts } from './report-media-model.mjs';
+import { extractLegacyReportFrames, hasPrivateMediaSignature, normalizeMediaArtifacts } from './report-media-model.mjs';
 
 // This viewer uses only browser DOM creation and textContent. The source report
 // stays inside its separately sandboxed iframe, and none of the original HTML
@@ -15,6 +15,9 @@ const videoRetry = document.getElementById('annotated-video-refresh');
 let currentMediaJob = '';
 let activeLinkExpiry = 0;
 let renewing = false;
+let mediaGeneration = 0;
+let refreshController = null;
+let pendingVideoRestore = null;
 
 function currentAccessToken() {
   try {
@@ -28,19 +31,34 @@ function validSecureMediaUrl(value) {
     const bucket = 'strokesense-aws-dev-851226124502-us-east-1';
     const hosts = [bucket + '.s3.us-east-1.amazonaws.com', bucket + '.s3.amazonaws.com'];
     return url.protocol === 'https:' && hosts.includes(url.hostname.toLowerCase()) &&
-      !url.username && !url.password && !url.hash && url.searchParams.has('X-Amz-Signature') &&
+      !url.username && !url.password && !url.hash && hasPrivateMediaSignature(url) &&
       url.pathname.endsWith('/annotated.mp4') ? url.href : '';
   } catch (_) { return ''; }
 }
 function setVideoLink(url, expiresIn) {
   const safe = validSecureMediaUrl(url);
   if (!safe) return false;
+  // A replacement access link must not send a viewer back to the first frame.
+  // Wait for the new resource's metadata before seeking or resuming playback.
+  pendingVideoRestore = {
+    generation: mediaGeneration, url: safe,
+    time: Number.isFinite(video.currentTime) ? video.currentTime : 0,
+    playing: !video.paused && !video.ended
+  };
   video.src = safe;
   video.hidden = false;
   video.load();
   if (videoOpenLink) { videoOpenLink.href = safe; videoOpenLink.hidden = false; }
   activeLinkExpiry = Date.now() + Math.max(1, Math.min(900, Number(expiresIn) || 60)) * 1000;
-  videoNote.textContent = 'Annotated video ready. If playback stops, select Refresh video access or Open / download annotated video.';
+  videoNote.textContent = 'Loading annotated video…';
+  return true;
+}
+function refreshIsCurrent(generation, accessToken) {
+  if (generation !== mediaGeneration) return false;
+  if (currentAccessToken() !== accessToken) {
+    clearMedia();
+    return false;
+  }
   return true;
 }
 async function refreshAnnotatedVideo() {
@@ -53,31 +71,94 @@ async function refreshAnnotatedVideo() {
   catch (_) { videoNote.textContent = 'The private video service is not configured.'; return; }
   renewing = true;
   if (videoRetry) videoRetry.disabled = true;
+  const job = currentMediaJob;
+  const generation = mediaGeneration;
   const controller = new AbortController();
+  refreshController = controller;
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const response = await fetch(origin + '/reports/' + encodeURIComponent(currentMediaJob) + '/artifacts', {
+    videoNote.textContent = 'Refreshing temporary video access…';
+    const response = await fetch(origin + '/reports/' + encodeURIComponent(job) + '/artifacts', {
       method: 'GET', credentials: 'omit', cache: 'no-store',
       headers: { Authorization: 'Bearer ' + accessToken }, signal: controller.signal
     });
-    if (!response.ok) throw Error('Unable to refresh video access. The annotated video may have expired.');
+    if (!refreshIsCurrent(generation, accessToken)) return;
+    if (response.status === 401) {
+      try { sessionStorage.removeItem('strokesense-aws-dev-auth'); } catch (_) {}
+      clearMedia();
+      window.StrokeSenseRecentAnalyses?.signedOut();
+      const notice = document.getElementById('upload-feedback');
+      if (notice) {
+        notice.textContent = 'Your sign-in expired. Reload this page, then choose Continue with Google to sign in again and reopen your analysis.';
+        notice.setAttribute('data-tone', 'error');
+        notice.hidden = false;
+      }
+      return;
+    }
+    if (response.status === 403 || response.status === 404 || response.status === 410) {
+      throw Error('This annotated video is unavailable or has expired. Open My Analyses to check the report.');
+    }
+    if (!response.ok) throw Error('Video access is temporarily unavailable. Select Refresh video access to try again.');
     const payload = await response.json();
-    if (!payload || payload.job_id !== currentMediaJob || !setVideoLink(payload.video_url, payload.expires_in)) {
+    if (!refreshIsCurrent(generation, accessToken)) return;
+    if (!payload || payload.job_id !== job) {
+      throw Error('The video response did not match this analysis. Select Refresh video access to try again.');
+    }
+    if (!payload.video_url) {
       throw Error('No annotated video was saved for this analysis.');
     }
-  } catch (error) { videoNote.textContent = error?.message || 'Could not refresh video access.'; }
-  finally { clearTimeout(timeout); renewing = false; if (videoRetry) videoRetry.disabled = false; }
+    if (!setVideoLink(payload.video_url, payload.expires_in)) {
+      throw Error('The video service returned an invalid media link. Select Refresh video access to try again.');
+    }
+  } catch (error) {
+    if (refreshIsCurrent(generation, accessToken)) videoNote.textContent = error?.name === 'AbortError'
+      ? 'Video access timed out. Select Refresh video access to try again.'
+      : error?.message || 'Could not refresh video access.';
+  } finally {
+    clearTimeout(timeout);
+    if (generation === mediaGeneration) {
+      refreshController = null;
+      renewing = false;
+      if (videoRetry) videoRetry.disabled = false;
+    }
+  }
 }
 if (videoRetry) videoRetry.addEventListener('click', () => void refreshAnnotatedVideo());
+if (video) video.addEventListener('loadedmetadata', () => {
+  const restore = pendingVideoRestore;
+  if (!restore || restore.generation !== mediaGeneration || video.hidden ||
+      (video.currentSrc || video.src) !== restore.url) return;
+  pendingVideoRestore = null;
+  if (restore.time > 0) {
+    const duration = Number(video.duration);
+    video.currentTime = Number.isFinite(duration) ? Math.min(restore.time, Math.max(0, duration - 0.01)) : restore.time;
+  }
+  if (restore.playing) video.play()?.catch(() => {});
+  videoNote.textContent = 'Annotated video ready. Use the player controls to watch or seek through your footage.';
+});
 if (video) video.addEventListener('error', () => {
   if (video.hidden || !videoNote) return;
+  if (activeLinkExpiry && Date.now() >= activeLinkExpiry && !renewing) {
+    // Retry only an expired access link. Codec and missing-file failures must
+    // not create a background retry loop or submit another analysis.
+    activeLinkExpiry = 0;
+    void refreshAnnotatedVideo();
+    return;
+  }
   videoNote.textContent = Date.now() >= activeLinkExpiry
-    ? 'The temporary video link has expired. Select Refresh video access.'
-    : 'Playback failed. Try Refresh video access, or use Open / download annotated video. If neither works, this report may not contain a playable video.';
+    && activeLinkExpiry > 0 ? 'The temporary video link has expired. Select Refresh video access.'
+    : video.error?.code === 3 || video.error?.code === 4
+      ? 'This video could not be played in your browser. Try Open / download annotated video. If the file also fails there, a new analysis is needed to generate a playable copy.'
+      : 'The video could not be loaded. Select Refresh video access to retry, or use Open / download annotated video.';
 });
 
 function clearMedia() {
   if (!section) return;
+  mediaGeneration += 1;
+  refreshController?.abort();
+  refreshController = null;
+  renewing = false;
+  pendingVideoRestore = null;
   section.hidden = true;
   if (tabs) tabs.replaceChildren();
   if (strip) {
@@ -96,7 +177,7 @@ function clearMedia() {
   currentMediaJob = '';
   activeLinkExpiry = 0;
   if (videoOpenLink) { videoOpenLink.hidden = true; videoOpenLink.removeAttribute('href'); }
-  if (videoRetry) videoRetry.hidden = true;
+  if (videoRetry) { videoRetry.hidden = true; videoRetry.disabled = false; }
 }
 
 function renderFrames(rower) {
@@ -167,8 +248,9 @@ function showRowers(rowers) {
 function renderMedia(reportDocument, artifacts, reportDownloadUrl) {
   if (!section || !tabs || !strip || !rowerHeading || !rowerHint || !video || !videoNote) return;
   clearMedia();
-  const structured = normalizeMediaArtifacts(artifacts, reportDownloadUrl);
-  currentMediaJob = /^[a-f0-9]{32}$/.test(artifacts?.job_id) ? artifacts.job_id : '';
+  currentMediaJob = /^[a-f0-9]{32}$/.test(reportDocument?.job_id) ? reportDocument.job_id : '';
+  const matchingArtifacts = currentMediaJob && artifacts?.job_id === currentMediaJob;
+  const structured = normalizeMediaArtifacts(matchingArtifacts ? artifacts : null, reportDownloadUrl);
   const containsStructuredFrames = structured.rowers.some(rower => rower.frames.length);
   const rowers = containsStructuredFrames ? structured.rowers :
     extractLegacyReportFrames(reportDocument?.report_html, reportDocument?.metrics?.rowers);
@@ -192,7 +274,11 @@ function renderMedia(reportDocument, artifacts, reportDownloadUrl) {
   if (structured.videoUrl && setVideoLink(structured.videoUrl, artifacts?.expires_in)) {
     if (videoRetry) videoRetry.hidden = false;
   } else {
-    videoNote.textContent = 'No annotated video was saved for this analysis, or the video has expired. You can still explore the report frames.';
+    videoNote.textContent = !matchingArtifacts
+      ? 'Video access could not be checked. Select Refresh video access to try again.'
+      : artifacts?.video_url
+        ? 'The video service returned an invalid media link. Select Refresh video access to try again.'
+        : 'No annotated video was saved for this analysis. You can still explore the report frames.';
     if (videoRetry && currentMediaJob) videoRetry.hidden = false;
   }
   section.hidden = false;

@@ -180,12 +180,25 @@
     return card;
   }
 
+  function hasCompleteSignature(url) {
+    const params = url.searchParams;
+    const populated = names => names.every(name => Boolean(params.get(name)?.trim()));
+    const positiveInteger = name => /^\d+$/.test(params.get(name) || '') &&
+      Number.isSafeInteger(Number(params.get(name))) && Number(params.get(name)) > 0;
+    const sigV4 = params.get('X-Amz-Algorithm') === 'AWS4-HMAC-SHA256' &&
+      populated(['X-Amz-Credential', 'X-Amz-Date', 'X-Amz-SignedHeaders', 'X-Amz-Signature']) &&
+      positiveInteger('X-Amz-Expires');
+    // Older links from the same authorized endpoint may use legacy signing.
+    const sigV2 = populated(['AWSAccessKeyId', 'Signature']) && positiveInteger('Expires');
+    return sigV4 || sigV2;
+  }
+
   function validVideoUrl(value) {
     try {
       const url = new URL(value);
       const host = url.hostname.toLowerCase();
-      if (url.protocol !== 'https:' || url.username || url.password || url.hash ||
-          !url.searchParams.has('X-Amz-Signature') || !url.searchParams.get('X-Amz-Signature') ||
+      if (url.protocol !== 'https:' || url.username || url.password || url.hash || url.port ||
+          !hasCompleteSignature(url) ||
           ![
             MEDIA_BUCKET + '.s3.us-east-1.amazonaws.com',
             MEDIA_BUCKET + '.s3.amazonaws.com'

@@ -50,8 +50,12 @@
   let pausedJobId = '';
   let lastFileError = '';
   let signInPending = false;
+  let selectionRevision = 0;
 
   function clearReport() {
+    // Invalidate a sample download that started before a new selection,
+    // analysis, report resume, or sign-out.
+    selectionRevision += 1;
     window.StrokeSenseMediaViewer?.clear();
     if (downloadedReportUrl) URL.revokeObjectURL(downloadedReportUrl);
     downloadedReportUrl = '';
@@ -247,6 +251,18 @@
     render();
   }
 
+  // Public samples use the same local selection and authenticated upload path
+  // as a visitor's file. This interface cannot submit jobs or bypass quotas.
+  window.StrokeSenseSampleSelection = Object.freeze({
+    revision: () => selectionRevision,
+    canSelect: () => !busy && !pausedJobId,
+    select(nextFile, expectedRevision) {
+      if (busy || pausedJobId || expectedRevision !== selectionRevision) return false;
+      setFile(nextFile);
+      return file === nextFile;
+    }
+  });
+
   const base64url = bytes => btoa(String.fromCharCode(...bytes))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
@@ -351,7 +367,9 @@
         unauthorized: 'Your sign-in expired. Sign in with Google again.',
         backend_not_configured: 'Analysis is temporarily unavailable. Please try again later.',
         compute_not_configured: 'Analysis is temporarily unavailable. Please try again later.',
-        free_quota_exhausted: 'This video exceeds your remaining 300 MB lifetime allowance. Try a smaller video if you have allowance left.',
+        free_quota_exhausted: window.StrokeSenseAllowance?.isWeekly
+          ? 'This video exceeds your remaining 300 MB weekly allowance. Try a smaller video or wait for your next seven-day period.'
+          : 'This video exceeds your remaining 300 MB free allowance. Try a smaller video if you have allowance left.',
         analysis_limit_reached: 'The shared daily or monthly analysis limit has been reached. Please try again later.',
         video_too_large: 'This video exceeds the 100 MB limit. Trim or compress it before trying again.',
         unsupported_media_type: 'Choose an MP4, MOV, or WebM video.',
@@ -464,17 +482,26 @@
       const state = String(job.status || '').toLowerCase();
       if (['completed', 'succeeded', 'finished'].includes(state)) {
         pausedJobId = '';
+        const reportAccessToken = readAuth()?.accessToken;
+        const requireReportOwner = () => {
+          if (signal.aborted || !reportAccessToken || readAuth()?.accessToken !== reportAccessToken) {
+            clearReport();
+            throw Error(signal.aborted ? 'Report loading stopped. Check analysis status to reopen it.'
+              : 'Your sign-in expired. Sign in again to reopen your private report.');
+          }
+        };
         progress('Preparing your report', null, 'Your analysis is complete. Opening your private report.', 'report');
         const report = await api('/reports/' + encodeURIComponent(jobId), { signal });
+        requireReportOwner();
         if (!report.download_url || new URL(report.download_url).protocol !== 'https:') {
           throw Error('The report is complete but a secure download URL is unavailable.');
         }
         ui.download.href = report.download_url;
         ui.download.textContent = 'Download report data (JSON)';
         ui.result.hidden = false;
-        // S3 links are short-lived, but a successful download is available
-        // even if this optional browser preview fails. The sandbox allows no
-        // scripts, forms, navigation or same-origin privileges.
+        // The report and media are independent: a failed optional HTML preview
+        // must not prevent an owner from opening the annotated video.
+        let reportDocument = { job_id: jobId };
         try {
           const response = await fetch(report.download_url, {
             method: 'GET', credentials: 'omit', cache: 'no-store', signal
@@ -485,6 +512,8 @@
           if (document.schema_version !== 'strokesense-free-report-v1' ||
               document.job_id !== jobId || typeof document.report_html !== 'string' ||
               document.report_html.length > 24 * 1024 * 1024) throw Error('preview_unavailable');
+          requireReportOwner();
+          reportDocument = document;
           window.StrokeSenseAutoReportFrame?.attach(ui.reportFrame);
           ui.reportFrame.srcdoc = document.report_html;
           ui.reportPreview.hidden = false;
@@ -496,19 +525,21 @@
           ui.download.textContent = 'Download HTML report';
           // Browser download policies differ; the visible link always remains.
           if (autoDownload) ui.download.click();
-          // Artifacts are private and owner-scoped. Older reports contain only
-          // bounded embedded frame images; the viewer handles that fallback.
-          let artifacts = {};
-          try {
-            artifacts = await api('/reports/' + encodeURIComponent(jobId) + '/artifacts', { signal });
-          } catch (_) { /* The legacy report iframe/download remains usable. */ }
-          try {
-            window.StrokeSenseMediaViewer?.render(document, artifacts, report.download_url);
-          } catch (_) { /* A gallery issue must never invalidate a finished report. */ }
         } catch (_) {
           ui.reportPreview.hidden = true;
           ui.reportFrame.removeAttribute('srcdoc');
         }
+        requireReportOwner();
+        // Null means access was not checked successfully; it does not mean
+        // the completed analysis has no video. Keep its job ID for retry.
+        let artifacts = null;
+        try {
+          artifacts = await api('/reports/' + encodeURIComponent(jobId) + '/artifacts', { signal });
+        } catch (_) { /* The media viewer offers an owner-authorized retry. */ }
+        requireReportOwner();
+        try {
+          window.StrokeSenseMediaViewer?.render(reportDocument, artifacts, report.download_url);
+        } catch (_) { /* A gallery issue must never invalidate a finished report. */ }
         feedback('Your report is ready. Download a copy to keep it; the online copy expires in 3 days.', 'success');
         progress('Report ready', 100, 'Your analysis is complete. You can view or download your report below.', 'complete');
         window.StrokeSenseRecentAnalyses?.notifyCompleted(jobId);

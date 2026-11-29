@@ -20,6 +20,7 @@ function page({ signedIn = true, savedJob = '', request = async () => response({
   const storage = new Map();
   const requests = [];
   const objectUrls = [];
+  const mediaRenders = [];
   if (signedIn) storage.set(authKey, JSON.stringify({ accessToken: 'test-token', expiresAt: Date.now() + 600_000 }));
   if (savedJob) storage.set(jobKey, savedJob);
   const element = id => {
@@ -37,12 +38,14 @@ function page({ signedIn = true, savedJob = '', request = async () => response({
   class TestURL extends URL {}
   TestURL.createObjectURL = object => { objectUrls.push(object); return 'blob:test-' + objectUrls.length; };
   TestURL.revokeObjectURL = () => {};
-  runInNewContext(source, {
-    window: {
+  const window = {
       STROKESENSE_AWS_CONFIG: { apiBaseUrl: apiBase, cognitoDomain: 'https://login.example.test',
         cognitoClientId: 'public-test-client', cpuAnalysisEnabled: true },
-      location: { origin: 'https://strokesense.example.test', search: '', hash: '' }
-    },
+      location: { origin: 'https://strokesense.example.test', search: '', hash: '' },
+      StrokeSenseMediaViewer: { clear() {}, render: (...args) => mediaRenders.push(args) }
+  };
+  runInNewContext(source, {
+    window,
     document: { getElementById: element },
     sessionStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value),
       removeItem: key => storage.delete(key) },
@@ -50,7 +53,7 @@ function page({ signedIn = true, savedJob = '', request = async () => response({
     URL: TestURL, URLSearchParams, AbortController, Blob, Date, Promise, setTimeout, clearTimeout
   });
   return {
-    element, handlers, storage, requests, objectUrls,
+    element, handlers, storage, requests, objectUrls, mediaRenders, window,
     async settle() { await new Promise(resolve => setImmediate(resolve)); },
     select(file) { element('video-upload').files = [file]; handlers.get('video-upload:change')(); },
     click(id) { return handlers.get(id + ':click')(); }
@@ -219,9 +222,76 @@ test('the deployed free allowance denial explains the limit and stops before sub
   await app.settle();
   app.select(video());
   await app.click('run-analysis');
-  assert.match(app.element('upload-feedback').textContent, /remaining 300 MB lifetime allowance/);
+  assert.match(app.element('upload-feedback').textContent, /remaining 300 MB free allowance/);
   assert.match(app.element('upload-feedback').textContent, /smaller video/);
   assert.equal(app.requests.length, 1);
   assert.equal(app.requests[0].url, apiBase + '/uploads/start');
   assert.equal(app.storage.has(jobKey), false);
+});
+
+test('annotated media remains available when the optional report HTML cannot load', async () => {
+  const artifacts = { job_id: jobId, video_url: 'https://media.example.test/annotated.mp4' };
+  const app = page({ savedJob: jobId, request: async url => {
+    if (url.endsWith('/analysis/jobs/' + jobId)) return response({ status: 'succeeded' });
+    if (url.endsWith('/reports/' + jobId)) return response({ download_url: 'https://media.example.test/report.json' });
+    if (url.endsWith('/report.json')) throw TypeError('Report download temporarily unavailable');
+    if (url.endsWith('/artifacts')) return response(artifacts);
+    return response({});
+  } });
+  await app.settle();
+  assert.equal(app.element('analysis-result').hidden, false);
+  assert.equal(app.element('report-preview').hidden, true);
+  assert.equal(app.mediaRenders.length, 1);
+  assert.equal(app.mediaRenders[0][0].job_id, jobId);
+  assert.equal(app.mediaRenders[0][1], artifacts);
+  assert.equal(app.requests.filter(item => item.url.endsWith('/artifacts')).length, 1);
+});
+
+test('an artifact outage preserves the report and the authorized job ID for video retry', async () => {
+  const app = page({ savedJob: jobId, request: async url => {
+    if (url.endsWith('/analysis/jobs/' + jobId)) return response({ status: 'succeeded' });
+    if (url.endsWith('/reports/' + jobId)) return response({ download_url: 'https://media.example.test/report.json' });
+    if (url.endsWith('/report.json')) return response({ schema_version: 'strokesense-free-report-v1', job_id: jobId, report_html: '<p>Real report</p>' });
+    if (url.endsWith('/artifacts')) return response({}, 503);
+    return response({});
+  } });
+  await app.settle();
+  assert.equal(app.element('report-preview').hidden, false);
+  assert.equal(app.mediaRenders.length, 1);
+  assert.equal(app.mediaRenders[0][0].job_id, jobId);
+  assert.equal(app.mediaRenders[0][1], null, 'an outage must not be described as a missing video');
+  assert.match(app.element('upload-feedback').textContent, /Your report is ready/);
+});
+
+test('sample selection cannot overwrite a newer local choice or submit an analysis', async () => {
+  const app = page();
+  await app.settle();
+  const picker = app.window.StrokeSenseSampleSelection;
+  const revision = picker.revision();
+  app.select(video('my-new-clip.mp4'));
+  assert.equal(picker.select(video('sample.mp4'), revision), false);
+  assert.equal(app.element('selected-file-name').textContent, 'my-new-clip.mp4');
+  const sample = video('sample.mp4');
+  assert.equal(picker.select(sample, picker.revision()), true);
+  assert.equal(app.element('selected-file-name').textContent, 'sample.mp4');
+  assert.equal(app.requests.length, 0);
+  assert.equal(app.storage.has(jobKey), false);
+});
+
+test('expired authentication while loading media clears the private report and offers sign-in recovery', async () => {
+  const app = page({ savedJob: jobId, request: async url => {
+    if (url.endsWith('/analysis/jobs/' + jobId)) return response({ status: 'succeeded' });
+    if (url.endsWith('/reports/' + jobId)) return response({ download_url: 'https://media.example.test/report.json' });
+    if (url.endsWith('/report.json')) return response({ schema_version: 'strokesense-free-report-v1', job_id: jobId, report_html: '<p>Private report</p>' });
+    if (url.endsWith('/artifacts')) return response({ error: { code: 'unauthorized' } }, 401);
+    return response({});
+  } });
+  await app.settle();
+  assert.equal(app.storage.has(authKey), false);
+  assert.equal(app.storage.get(jobKey), jobId, 'the owner can reconnect after signing in');
+  assert.equal(app.element('analysis-result').hidden, true);
+  assert.equal(app.element('report-preview').hidden, true);
+  assert.equal(app.mediaRenders.length, 0);
+  assert.equal(app.element('resume-analysis').hidden, false);
+  assert.match(app.element('upload-feedback').textContent, /sign-in expired/i);
 });

@@ -5,8 +5,11 @@ from __future__ import annotations
 import copy
 import io
 import json
+import os
 import unittest
 from datetime import datetime, timezone
+from functools import wraps
+from threading import RLock
 from unittest.mock import patch
 
 from aws_app.core import (
@@ -28,15 +31,26 @@ class FakeAwsError(Exception):
         self.response = {"Error": {"Code": code}, "CancellationReasons": reasons or []}
 
 
+def _serialized(method):
+    """Give the fake the same indivisible transaction boundary as DynamoDB."""
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return call
+
+
 class MemoryDynamo:
     """Only the DynamoDB operations and atomic conditions used by this service."""
 
     def __init__(self):
+        self._lock = RLock()
         self.accounts: dict[str, dict] = {}
         self.jobs: dict[str, dict] = {}
         self.admin_audits: dict[str, dict] = {}
         self.transactions: list[list[dict]] = []
 
+    @_serialized
     def put_item(self, **kwargs):
         account = _decode(kwargs["Item"])
         uid = account["user_id"]
@@ -44,10 +58,14 @@ class MemoryDynamo:
             raise FakeAwsError("ConditionalCheckFailedException")
         self.accounts[uid] = account
 
+    @_serialized
     def get_item(self, **kwargs):
-        job_id = kwargs["Key"]["job_id"]["S"]
-        return {"Item": _item(self.jobs[job_id])} if job_id in self.jobs else {}
+        field = "user_id" if "user_id" in kwargs["Key"] else "job_id"
+        records = self.accounts if field == "user_id" else self.jobs
+        key = kwargs["Key"][field]["S"]
+        return {"Item": _item(records[key])} if key in records else {}
 
+    @_serialized
     def query(self, **kwargs):
         values = kwargs["ExpressionAttributeValues"]
         if kwargs["IndexName"] == "user_id-created_at-index":
@@ -104,6 +122,7 @@ class MemoryDynamo:
     def _conditional_failure():
         raise FakeAwsError("TransactionCanceledException", [{"Code": "ConditionalCheckFailed"}])
 
+    @_serialized
     def transact_write_items(self, **kwargs):
         accounts = copy.deepcopy(self.accounts)
         jobs = copy.deepcopy(self.jobs)
@@ -143,7 +162,19 @@ class MemoryDynamo:
                         self._conditional_failure()
                     counter["cpu_job_count"] += 1
                     continue
-                account = accounts[user_id]
+                account = accounts.get(user_id)
+                if account is None:
+                    self._conditional_failure()
+                if expression == "SET free_weekly_anchor = :anchor":
+                    if "free_weekly_anchor" in account:
+                        self._conditional_failure()
+                    account["free_weekly_anchor"] = int(values[":anchor"]["N"])
+                    continue
+                if ":quota_owner" in values:
+                    if (account.get("quota_owner_id") != values[":quota_owner"]["S"]
+                            or account.get("quota_policy") != values[":quota_policy"]["S"]
+                            or account.get("quota_period_start") != int(values[":quota_period"]["N"])):
+                        self._conditional_failure()
                 amount = int(values[":amount"]["N"])
                 is_free = "free_" in expression
                 prefix = "free_" if is_free else "paid_credits_"
@@ -173,6 +204,13 @@ class MemoryDynamo:
                 expected = [value["S"] for key, value in values.items() if key.startswith(":state")]
                 if record["status"] not in expected:
                     self._conditional_failure()
+                if "attribute_not_exists(free_quota_policy)" in update["ConditionExpression"]:
+                    if "free_quota_policy" in record or "free_quota_period_start" in record:
+                        self._conditional_failure()
+                elif ":quota_policy" in values:
+                    if (record.get("free_quota_policy") != values[":quota_policy"]["S"]
+                            or record.get("free_quota_period_start") != int(values[":quota_period"]["N"])):
+                        self._conditional_failure()
                 record["status"] = values[":next"]["S"]
                 if ":day" in values:
                     record["admission_day"] = values[":day"]["S"]
@@ -190,6 +228,7 @@ class MemoryDynamo:
         self.jobs = jobs
         self.admin_audits = admin_audits
 
+    @_serialized
     def update_item(self, **kwargs):
         job_id = kwargs["Key"]["job_id"]["S"]
         job = self.jobs[job_id]
@@ -765,9 +804,11 @@ class HandlerTests(unittest.TestCase):
         make.assert_not_called()
 
     def test_health_needs_no_credentials_and_does_not_connect_to_aws(self):
-        with patch("aws_app.handler._build_service") as make:
+        with patch.dict(os.environ, {"S3_BUCKET": "media", "USERS_TABLE": "users", "JOBS_TABLE": "jobs"}, clear=True), \
+                patch("aws_app.handler._build_service") as make:
             result = lambda_handler(self.event(path="/health", method="GET", user=None), None)
         self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(json.loads(result["body"])["free_allowance"]["policy_version"], "lifetime-v1")
         make.assert_not_called()
 
     def test_route_passes_authorizer_subject_not_user_body(self):

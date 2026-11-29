@@ -200,7 +200,29 @@ variable "cpu_job_timeout_seconds" {
 variable "free_lifetime_bytes" {
   type        = number
   default     = 300000000
-  description = "Lifetime successfully processed video quota for free users (300 decimal MB)."
+  description = "Legacy lifetime quota retained for existing jobs and gate rollback (300 decimal MB)."
+}
+
+variable "free_allowance_mode" {
+  type        = string
+  default     = "weekly"
+  description = "Desired admission policy. FIRST migration must use deploy-weekly-allowance.ps1 before a Terraform apply; both Lambdas need ledger-aware code."
+
+  validation {
+    condition     = contains(["lifetime", "weekly"], var.free_allowance_mode)
+    error_message = "free_allowance_mode must be lifetime or weekly."
+  }
+}
+
+variable "free_weekly_bytes" {
+  type        = number
+  default     = 300000000
+  description = "Free allowance in each seven-day account window. The current backend supports exactly 300 decimal MB."
+
+  validation {
+    condition     = var.free_weekly_bytes == 300000000
+    error_message = "The weekly-v1 policy requires free_weekly_bytes = 300000000."
+  }
 }
 
 variable "free_max_video_bytes" {

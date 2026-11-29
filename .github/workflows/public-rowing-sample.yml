@@ -6,17 +6,24 @@ on:
       - '.github/workflows/public-rowing-sample.yml'
       - 'website-aws-dev/build_public_sample.py'
       - 'website-aws-dev/sample-media/rowing-20s.mp4'
+  pull_request:
+    branches: [aws-dev]
+    paths:
+      - '.github/workflows/public-rowing-sample.yml'
+      - 'website-aws-dev/build_public_sample.py'
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   build:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == 'KemalGC/CS4501_Startup'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: true
+          ref: feature/public-sample-report-20261129
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

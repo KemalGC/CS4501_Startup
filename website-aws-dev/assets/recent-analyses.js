@@ -86,7 +86,7 @@
     try {
       const url = new URL(value);
       if (url.protocol !== 'https:' || url.username || url.password || url.hash ||
-          !url.pathname.startsWith('/reports/free/') || !url.searchParams.get('X-Amz-Signature')) return null;
+          !/^\/reports\/(?:free|paid)\//.test(url.pathname) || !url.searchParams.get('X-Amz-Signature')) return null;
       return [
         BUCKET + '.s3.us-east-1.amazonaws.com',
         BUCKET + '.s3.amazonaws.com'
@@ -118,7 +118,11 @@
       const declaredLength = Number(response.headers?.get('Content-Length') || 0);
       if (!response.ok || declaredLength > 32 * 1024 * 1024) throw Error('Report preview is unavailable.');
       const report = await response.json();
-      if (report?.job_id !== job.job_id || report?.schema_version !== 'strokesense-free-report-v1' ||
+      const reportTier = report?.tier ?? 'free';
+      if (!['free', 'paid'].includes(reportTier) ||
+          report?.schema_version !== 'strokesense-' + reportTier + '-report-v1' ||
+          !signedUrl.pathname.startsWith('/reports/' + reportTier + '/') ||
+          (job.tier && job.tier !== reportTier) || report?.job_id !== job.job_id ||
           typeof report.report_html !== 'string' || report.report_html.length > 24 * 1024 * 1024) {
         throw Error('Report data did not pass validation.');
       }

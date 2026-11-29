@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -27,6 +28,17 @@ def config(**changes):
         "STROKESENSE_INPUT_KEY": INPUT,
         "STROKESENSE_REPORT_KEY": REPORT,
     }
+    settings.update(changes)
+    return settings
+
+
+def paid_config(**changes):
+    settings = config(
+        STROKESENSE_ANALYSIS_TIER="paid",
+        STROKESENSE_ENABLE_PAID_CPU="true",
+        STROKESENSE_CPU_THREADS="4",
+        STROKESENSE_REPORT_KEY=f"reports/paid/{USER}/{JOB}/report.json",
+    )
     settings.update(changes)
     return settings
 
@@ -158,6 +170,8 @@ class CpuWorkerContractTests(unittest.TestCase):
         payload = json.loads(saved["Body"])
         self.assertEqual(payload["job_id"], JOB)
         self.assertEqual(payload["tier"], "free")
+        self.assertEqual(payload["schema_version"], "strokesense-free-report-v1")
+        self.assertEqual(payload["compute_profile"], {"vcpus": 2, "memory_mib": 4096, "threads": 2})
         self.assertFalse(payload["coach_validated"])
         self.assertIn("Measured technique", payload["report_html"])
         self.assertEqual(payload["metrics"]["rowers"][0]["seat"], "R1")
@@ -225,7 +239,95 @@ class CpuWorkerContractTests(unittest.TestCase):
         self.assertIn("--bounded-media", args)
         self.assertIn("--dominant-crew", args)
         self.assertIn("--threads", args)
+        self.assertEqual(args[args.index("--threads") + 1], "2")
         self.assertEqual(run.call_args.kwargs["timeout"], 60)
+
+    def test_paid_job_runs_four_threads_and_publishes_private_paid_report(self):
+        store = FakeS3()
+
+        def fake_command(command, **kwargs):
+            valid_pipeline(Path(command[4]), Path(command[command.index("--out") + 1]), kwargs["timeout"])
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(worker.subprocess, "run", side_effect=fake_command) as run:
+            worker.run_job(env=paid_config(), s3=store)
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index("--threads") + 1], "4")
+        for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+            self.assertEqual(run.call_args.kwargs["env"][name], "4")
+        payload = json.loads(store.puts[-1]["Body"])
+        self.assertEqual(payload["tier"], "paid")
+        self.assertEqual(payload["schema_version"], "strokesense-paid-report-v1")
+        self.assertEqual(payload["compute_profile"], {"vcpus": 4, "memory_mib": 8192, "threads": 4})
+        self.assertTrue(all(item["Key"].startswith(f"reports/paid/{USER}/{JOB}/") for item in store.puts))
+        self.assertEqual(store.puts[-1]["Key"], paid_config()["STROKESENSE_REPORT_KEY"])
+        timing = json.loads(store.puts[-2]["Body"])
+        self.assertEqual((timing["allocated_vcpus"], timing["allocated_memory_mib"], timing["inference_threads"]), (4, 8192, 4))
+
+    def test_paid_media_uses_same_validated_owner_and_tier_prefix(self):
+        store = FakeS3()
+        worker.run_job(env=paid_config(), s3=store, pipeline=media_pipeline)
+        self.assertTrue(any(item["Key"].endswith("annotated.mp4") for item in store.puts))
+        self.assertTrue(all(item["Key"].startswith(f"reports/paid/{USER}/{JOB}/") for item in store.puts))
+        self.assertEqual(store.puts[-1]["Key"], paid_config()["STROKESENSE_REPORT_KEY"])
+
+    def test_paid_requires_explicit_gate_and_matching_tier_and_threads_before_s3(self):
+        for bad in (
+            paid_config(STROKESENSE_ENABLE_PAID_CPU="false"),
+            paid_config(STROKESENSE_ENABLE_PAID_CPU=""),
+            paid_config(STROKESENSE_ENABLE_PAID_CPU="TRUE"),
+            paid_config(STROKESENSE_ANALYSIS_TIER="premium"),
+            paid_config(STROKESENSE_ANALYSIS_TIER="free"),
+            paid_config(STROKESENSE_CPU_THREADS="2"),
+            paid_config(STROKESENSE_CPU_THREADS="8"),
+            paid_config(STROKESENSE_REPORT_KEY=REPORT),
+            paid_config(STROKESENSE_REPORT_KEY=f"reports/paid/{'c' * 24}/{JOB}/report.json"),
+            config(STROKESENSE_CPU_THREADS="4"),
+        ):
+            with self.subTest(config=bad):
+                store = FakeS3()
+                with self.assertRaises(worker.WorkerError):
+                    worker.run_job(env=bad, s3=store, pipeline=valid_pipeline)
+                self.assertEqual(store.gets, [])
+                self.assertEqual(store.puts, [])
+
+    def test_paid_download_uses_750_mb_cap_and_checks_actual_stream_length(self):
+        for length, error, actions in (
+            (750_000_001, "invalid_media_size", ["head"]),
+            (750_000_000, "incomplete_video_download", ["head", "get"]),
+            (100_000_001, "incomplete_video_download", ["head", "get"]),
+        ):
+            with self.subTest(length=length):
+                store = FakeS3(expected_length=length)
+                with self.assertRaisesRegex(worker.WorkerError, error):
+                    worker.run_job(env=paid_config(), s3=store, pipeline=valid_pipeline)
+                self.assertEqual([action for action, _ in store.gets], actions)
+                self.assertEqual(store.puts, [])
+
+    def test_download_stops_when_stream_exceeds_limit_despite_small_metadata(self):
+        store = FakeS3(data=b"x" * 33, expected_length=8)
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "original.mp4"
+            with self.assertRaisesRegex(worker.WorkerError, "invalid_media_size"):
+                worker._download_bounded(store, BUCKET, INPUT, destination, max_video_bytes=16)
+            self.assertLessEqual(destination.stat().st_size, 16)
+
+    def test_paid_command_replaces_image_native_thread_defaults(self):
+        native = {name: "2" for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")}
+        with patch.dict(worker.os.environ, native):
+            with patch.object(worker.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                worker._run_real_pipeline(Path("/tmp/test.mp4"), Path("/tmp/results"), 60, threads=4)
+            for name in native:
+                self.assertEqual(run.call_args.kwargs["env"][name], "4")
+                self.assertEqual(worker.os.environ[name], "2")
+
+    def test_invalid_thread_count_never_starts_command(self):
+        for threads in (0, 1, 8, True, "4"):
+            with self.subTest(threads=threads):
+                with patch.object(worker.subprocess, "run") as run:
+                    with self.assertRaisesRegex(worker.WorkerError, "invalid_cpu_thread_configuration"):
+                        worker._run_real_pipeline(Path("/tmp/test.mp4"), Path("/tmp/results"), 60, threads=threads)
+                    run.assert_not_called()
 
     def test_real_command_failure_remains_failure(self):
         with patch.object(worker.subprocess, "run", return_value=subprocess.CompletedProcess([], 3)):

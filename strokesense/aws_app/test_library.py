@@ -7,7 +7,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from aws_app.core import ApiError, AwsBackend, Settings, _item
+from aws_app.core import ApiError, AwsBackend, Settings, _item, _user_hash
 from aws_app.handler import lambda_handler
 from aws_app.library import (
     admin_video_url,
@@ -15,6 +15,7 @@ from aws_app.library import (
     change_review_consent,
     list_owner_jobs,
     list_review_jobs,
+    public_job_view,
     require_admin,
 )
 from aws_app.test_backend import FakeBatch, FakeS3, MemoryDynamo
@@ -38,6 +39,26 @@ class LibraryTests(unittest.TestCase):
         count = self.ddb.jobs[video]["part_count"]
         parts = [{"part_number": number, "etag": '"' + "0" * 32 + '"'} for number in range(1, count + 1)]
         self.backend.complete_upload(owner, {"video_id": video, "parts": parts})
+
+    def retained_paid_report(self):
+        """Seed an existing paid result without enabling new paid submissions."""
+        video = self.create(opt_in=True)
+        self.complete(video)
+        prefix = f"reports/paid/{_user_hash('alice')}/{video}/"
+        self.ddb.jobs[video].update({
+            "tier": "paid", "status": "succeeded", "report_key": prefix + "report.json",
+            "report_expires_at": self.now + 30 * 86400, "video_expires_at": self.now - 1,
+        })
+        self.s3.objects[prefix + "annotated.mp4"] = 1_000_000
+        return video, prefix
+
+    @staticmethod
+    def artifact_manifest():
+        payload = json.dumps({
+            "schema_version": "strokesense-private-artifacts-v1",
+            "video_available": True, "rowers": {},
+        }).encode()
+        return {"Body": io.BytesIO(payload), "ContentLength": len(payload)}
 
     def test_default_consent_private_and_sanitized_filename(self):
         video = self.create()
@@ -195,6 +216,87 @@ class LibraryTests(unittest.TestCase):
         with self.assertRaises(ApiError) as unavailable:
             admin_video_url(self.backend, "admin-123", shared, {})
         self.assertEqual(unavailable.exception.status, 410)
+        self.assertFalse(self.ddb.admin_audits)
+
+    def test_paid_history_and_audited_video_remain_accessible_with_launch_gates_off(self):
+        video, prefix = self.retained_paid_report()
+        self.assertFalse(self.cfg.paid_billing_enabled)
+        self.assertFalse(self.cfg.paid_cpu_enabled)
+        owner_jobs = list_owner_jobs(self.backend, "alice", {})["jobs"]
+        self.assertEqual([job["job_id"] for job in owner_jobs], [video])
+        self.assertEqual(list_owner_jobs(self.backend, "bob", {})["jobs"], [])
+        for card in owner_jobs + list_review_jobs(self.backend, {})["jobs"]:
+            self.assertEqual(card["tier"], "paid")
+            self.assertTrue(card["video_available"])
+            self.assertTrue(card["annotated_video_may_be_available"])
+            self.assertFalse(card["original_video_available"])
+            self.assertNotIn("report_key", card)
+
+        with patch.object(self.s3, "get_object", create=True, return_value=self.artifact_manifest()) as read:
+            link = admin_video_url(self.backend, "admin-123", video, {})
+        read.assert_called_once_with(Bucket="media", Key=prefix + "artifacts.json")
+        self.assertEqual(link["video_type"], "annotated")
+        self.assertEqual(link["expires_in"], 60)
+        self.assertEqual(link["video_expires_at"], self.now + 30 * 86400)
+        self.assertEqual(self.s3.presigned_params["Key"], prefix + "annotated.mp4")
+        audit = next(iter(self.ddb.admin_audits.values()))
+        self.assertEqual((audit["owner_sub"], audit["job_id"], audit["video_type"]), ("alice", video, "annotated"))
+
+    def test_paid_media_expiry_caps_urls_and_denies_access_at_expiry(self):
+        video, _prefix = self.retained_paid_report()
+        record = self.ddb.jobs[video]
+        record["report_expires_at"] = self.now + 17
+        with patch.object(self.s3, "get_object", create=True, return_value=self.artifact_manifest()):
+            self.assertEqual(admin_video_url(self.backend, "admin-123", video, {})["expires_in"], 17)
+        self.now += 17
+        card = public_job_view(record, self.now)
+        self.assertFalse(card["report_available"])
+        self.assertFalse(card["video_available"])
+        with patch.object(self.s3, "get_object", create=True) as read, \
+                patch.object(self.s3, "generate_presigned_url") as sign:
+            with self.assertRaises(ApiError) as expired:
+                admin_video_url(self.backend, "admin-123", video, {})
+            self.assertEqual(expired.exception.status, 410)
+            read.assert_not_called()
+            sign.assert_not_called()
+        self.assertEqual(len(self.ddb.admin_audits), 1)
+
+    def test_paid_annotation_rejects_cross_owner_cross_job_and_cross_tier_keys(self):
+        video, prefix = self.retained_paid_report()
+        record = self.ddb.jobs[video]
+        valid_record = record.copy()
+        for changed in (
+            {"report_key": prefix.replace(_user_hash("alice"), _user_hash("bob")) + "report.json"},
+            {"report_key": prefix.replace(video, "f" * 32) + "report.json"},
+            {"report_key": prefix.replace("/paid/", "/free/") + "report.json"},
+            {"tier": "unknown"},
+        ):
+            with self.subTest(changed=changed):
+                record.clear()
+                record.update({**valid_record, **changed})
+                self.assertFalse(public_job_view(record, self.now)["annotated_video_may_be_available"])
+                with patch.object(self.s3, "get_object", create=True) as read, \
+                        patch.object(self.s3, "generate_presigned_url") as sign:
+                    with self.assertRaises(ApiError) as invalid:
+                        admin_video_url(self.backend, "admin-123", video, {})
+                    self.assertEqual(invalid.exception.status, 410)
+                    read.assert_not_called()
+                    sign.assert_not_called()
+        self.assertFalse(self.ddb.admin_audits)
+
+    def test_paid_annotation_cannot_be_reviewed_after_owner_revokes_consent(self):
+        video, _prefix = self.retained_paid_report()
+        with self.assertRaises(ApiError):
+            change_review_consent(self.backend, "bob", video, {"allow_admin_review": False})
+        change_review_consent(self.backend, "alice", video, {"allow_admin_review": False})
+        self.assertEqual(list_review_jobs(self.backend, {})["jobs"], [])
+        with patch.object(self.s3, "get_object", create=True) as read, \
+                patch.object(self.s3, "generate_presigned_url") as sign:
+            with self.assertRaises(ApiError) as forbidden:
+                admin_video_url(self.backend, "admin-123", video, {})
+            self.assertEqual(forbidden.exception.status, 404)
+            read.assert_not_called()
+            sign.assert_not_called()
         self.assertFalse(self.ddb.admin_audits)
 
     def test_owner_revoke_prevents_new_admin_urls_and_other_user_cannot_revoke(self):

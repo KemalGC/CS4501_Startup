@@ -167,3 +167,32 @@ test('expired analysis is still listed but cannot open expired media', async () 
   assert.equal(walk(card).filter(node => node.tagName === 'iframe').length, 0);
   assert.equal(walk(card).filter(node => node.tagName === 'a').length, 0);
 });
+
+test('paid history previews require matching private path, stored tier, and report schema', async () => {
+  for (const variant of [
+    { tier: 'paid', reportTier: 'paid', pathTier: 'paid', valid: true },
+    { tier: 'paid', reportTier: 'free', pathTier: 'paid', valid: false },
+    { tier: 'paid', reportTier: 'paid', pathTier: 'free', valid: false },
+    { tier: 'free', reportTier: 'paid', pathTier: 'paid', valid: false },
+    { tier: 'other', reportTier: 'other', pathTier: 'other', valid: false }
+  ]) {
+    const browser = page({ responses: [
+      { body: { jobs: [{ job_id: JOB, tier: variant.tier, filename: 'training.mp4',
+        status: 'succeeded', report_available: true }], next_cursor: null } },
+      { body: { download_url: privateUrl.replace('/free/', '/' + variant.pathTier + '/') } },
+      { body: { job_id: JOB, tier: variant.reportTier,
+        schema_version: 'strokesense-' + variant.reportTier + '-report-v1',
+        report_html: '<html><body>Paid coaching report</body></html>' } }
+    ] });
+    await browser.settle();
+    const details = browser.elements.get('recent-analyses-list').children[0];
+    const frame = walk(details).find(node => node.tagName === 'iframe');
+    details.open = true;
+    details.dispatch('toggle');
+    await browser.settle();
+    assert.equal(frame.hidden, !variant.valid, JSON.stringify(variant));
+    assert.equal(Boolean(frame.srcdoc), variant.valid, JSON.stringify(variant));
+    assert.equal(frame.attributes.get('sandbox'), 'allow-same-origin');
+    assert.ok(browser.requests.every(request => request.options.credentials === 'omit'));
+  }
+});

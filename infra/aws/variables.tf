@@ -135,6 +135,12 @@ variable "enable_cpu_analysis" {
   description = "Enable user-facing CPU submissions through the API and its Batch queue. Leave false during the operator-only smoke test."
 }
 
+variable "enable_paid_cpu_analysis" {
+  type        = bool
+  default     = false
+  description = "Allow the API's prepared 4-vCPU/8-GiB paid CPU profile only after a compatible worker is deployed. Paid billing and account credits remain separate gates; this flag does not launch Premium."
+}
+
 variable "enable_cpu_smoke_queue" {
   type        = bool
   default     = false
@@ -159,7 +165,7 @@ variable "enable_gpu" {
 }
 
 variable "cpu_max_vcpus" {
-  description = "Fargate Batch maximum concurrent vCPUs. 10 permits up to five 2-vCPU jobs (subject to account Fargate quotas)."
+  description = "Fargate Batch maximum concurrent vCPUs shared by all jobs. Free uses 2 vCPUs; the gated paid CPU profile uses 4. The default 10 permits five free jobs or two paid plus one free, subject to account Fargate quotas."
   type        = number
   default     = 10
 
@@ -234,7 +240,7 @@ variable "free_max_video_bytes" {
 variable "paid_max_video_bytes" {
   type        = number
   default     = 750000000
-  description = "Maximum single paid upload (750 decimal MB). GPU Deep Analysis is NOT enabled by this Terraform stack."
+  description = "Maximum single paid upload (750 decimal MB). Paid CPU processing and billing are disabled by default; the public Premium allowance remains a preview."
 }
 
 variable "free_report_ttl_days" {

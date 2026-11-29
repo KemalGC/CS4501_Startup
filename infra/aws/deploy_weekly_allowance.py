@@ -181,7 +181,7 @@ def validate_function(config: dict[str, Any], name: str, account: str, *, ready:
     if ready and (config.get("State") != "Active" or config.get("LastUpdateStatus") != "Successful"):
         raise DeploymentError(f"{name} is not ready for a new deployment. Wait for the existing operation to finish.")
     variables = environment_of(config)
-    for flag in ("PAID_BILLING_ENABLED", "PAID_GPU_ENABLED"):
+    for flag in ("PAID_BILLING_ENABLED", "PAID_GPU_ENABLED", "PAID_CPU_ANALYSIS_ENABLED"):
         if variables.get(flag, "false").lower() != "false":
             raise DeploymentError("A paid/GPU gate is enabled. This rollout must not change or expand those capabilities.")
     if variables.get("FREE_ALLOWANCE_MODE", "lifetime") not in ("lifetime", "weekly"):

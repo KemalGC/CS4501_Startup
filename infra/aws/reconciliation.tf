@@ -119,6 +119,7 @@ resource "aws_lambda_function" "reconcile" {
       RAW_UPLOAD_TTL_SECONDS             = tostring(var.raw_upload_ttl_days * 86400)
       TERMINAL_RECORD_GRACE_SECONDS      = tostring(var.terminal_job_record_grace_days * 86400)
       PAID_BILLING_ENABLED               = "false"
+      PAID_CPU_ANALYSIS_ENABLED          = "false"
     }
   }
 

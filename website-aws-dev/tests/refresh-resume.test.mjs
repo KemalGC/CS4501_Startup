@@ -10,7 +10,7 @@ const reportUrl = 'https://private-bucket.s3.us-east-1.amazonaws.com/reports/tes
 const authKey = 'strokesense-aws-dev-auth';
 const jobKey = 'strokesense-aws-dev-active-job';
 
-function loadPage(storage) {
+function loadPage(storage, { tier = 'free', reportTier = tier, schema = 'strokesense-' + reportTier + '-report-v1' } = {}) {
   const elements = new Map();
   const handlers = new Map();
   const requests = [];
@@ -43,11 +43,12 @@ function loadPage(storage) {
   });
   const fetch = async (url, options = {}) => {
     requests.push({ url, method: options.method || 'GET' });
-    if (url === `${apiBase}/analysis/jobs/${jobId}`) return response({ job_id: jobId, status: 'succeeded' });
+    if (url === `${apiBase}/analysis/jobs/${jobId}`) return response({ job_id: jobId, status: 'succeeded', tier });
     if (url === `${apiBase}/reports/${jobId}`) return response({ download_url: reportUrl });
     if (url === `${apiBase}/reports/${jobId}/artifacts`) return response({ job_id: jobId, rowers: {} });
     if (url === reportUrl) return response({
-      schema_version: 'strokesense-free-report-v1',
+      schema_version: schema,
+      tier: reportTier,
       job_id: jobId,
       report_html: '<html><body>Restored coaching report</body></html>'
     });
@@ -110,4 +111,36 @@ test('a completed private job restores on every refresh without resubmitting or 
   assert.equal(storage.has(jobKey), false, 'signing out must clear the saved job ID');
   assert.equal(storage.has(authKey), false, 'signing out must clear account tokens');
   assert.equal(signedInPage.elements.get('analysis-result').hidden, true);
+});
+
+test('a paid CPU report restores through owner routes without enabling paid submission', async () => {
+  const storage = new Map([
+    [authKey, JSON.stringify({ accessToken: 'owner-access-token', expiresAt: Date.now() + 600_000 })],
+    [jobKey, jobId]
+  ]);
+  const page = loadPage(storage, { tier: 'paid' });
+  await page.settle();
+  assert.equal(page.elements.get('report-preview').hidden, false);
+  assert.match(page.elements.get('report-frame').srcdoc, /Restored coaching report/);
+  assert.equal(page.renderCount, 1);
+  assert.ok(page.requests.every(request => request.method === 'GET'));
+  assert.equal(page.elements.get('download-report').clickCount, 0);
+});
+
+test('mismatched or unknown report tiers and schemas do not render HTML', async () => {
+  for (const options of [
+    { tier: 'paid', reportTier: 'free' },
+    { tier: 'free', reportTier: 'paid' },
+    { tier: 'paid', schema: 'strokesense-free-report-v1' },
+    { tier: 'other' }
+  ]) {
+    const storage = new Map([
+      [authKey, JSON.stringify({ accessToken: 'owner-access-token', expiresAt: Date.now() + 600_000 })],
+      [jobKey, jobId]
+    ]);
+    const page = loadPage(storage, options);
+    await page.settle();
+    assert.equal(page.elements.get('report-preview').hidden, true, JSON.stringify(options));
+    assert.ok(page.requests.every(request => request.method === 'GET'));
+  }
 });

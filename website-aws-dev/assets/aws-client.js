@@ -376,7 +376,7 @@
         invalid_filename: 'Rename this video using 128 characters or fewer, then try again.',
         upload_expired: 'This upload expired. Please select the video and try again.',
         submission_uncertain: 'We could not confirm the submission. Check this analysis status before uploading the video again.',
-        report_expired: 'This report has expired. Online reports are available for 3 days.',
+        report_expired: 'This online report has expired. Use your downloaded copy or analyze the video again.',
         report_unavailable: 'This report is not available yet. Check the analysis status again shortly.',
         not_found: 'This analysis is unavailable. Open My Analyses to find your existing videos.'
       };
@@ -509,7 +509,10 @@
           const declaredLength = Number(response.headers.get('Content-Length') || 0);
           if (!response.ok || declaredLength > 32 * 1024 * 1024) throw Error('preview_unavailable');
           const document = await response.json();
-          if (document.schema_version !== 'strokesense-free-report-v1' ||
+          const reportTier = document.tier ?? 'free';
+          if (!['free', 'paid'].includes(reportTier) ||
+              document.schema_version !== 'strokesense-' + reportTier + '-report-v1' ||
+              (job.tier && job.tier !== reportTier) ||
               document.job_id !== jobId || typeof document.report_html !== 'string' ||
               document.report_html.length > 24 * 1024 * 1024) throw Error('preview_unavailable');
           requireReportOwner();
@@ -540,7 +543,7 @@
         try {
           window.StrokeSenseMediaViewer?.render(reportDocument, artifacts, report.download_url);
         } catch (_) { /* A gallery issue must never invalidate a finished report. */ }
-        feedback('Your report is ready. Download a copy to keep it; the online copy expires in 3 days.', 'success');
+        feedback('Your report is ready. Download a copy to keep it; online copies are temporary.', 'success');
         progress('Report ready', 100, 'Your analysis is complete. You can view or download your report below.', 'complete');
         window.StrokeSenseRecentAnalyses?.notifyCompleted(jobId);
         return;

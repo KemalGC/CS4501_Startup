@@ -131,9 +131,13 @@ not Fargate billing totals.
   state condition. Failed/cancelled jobs refund their reservation; successful
   analyses consume it only if Batch succeeds and a report exists in S3.
 - Paid: at most **750,000,000 bytes per video**, one verified credit per video.
-  `PAID_BILLING_ENABLED=false` by default, and zero paid credits at account
-  creation: payment, Stripe webhooks, idempotent credit grants, and GPU compute
-  **are not implemented**. Do not enable paid until that is built and tested.
+  `PAID_BILLING_ENABLED=false` and `PAID_CPU_ANALYSIS_ENABLED=false` by default,
+  and zero paid credits at account creation. The prepared paid CPU profile is
+  **4 vCPUs / 8 GiB / four inference threads**, compared with Free's
+  **2 vCPUs / 4 GiB / two threads**. Payment, verified credit grants, and the
+  planned Premium 3 GB weekly allowance are not implemented. Both gates and
+  an atomically reserved server-issued credit are required before paid compute.
+  See [Premium CPU deployment notes](../../infra/aws/PAID_CPU.md).
 - The upload authorization expires after 1 hour; incomplete reservations are
   reconciled on the owner's next new upload **and** by the scheduled
   `aws_app.reconcile` Lambda every 15 minutes, independently of browser polls.
@@ -163,7 +167,11 @@ excluded from the free tier until separately benchmarked and approved.
 Required Batch variables are `STROKESENSE_JOB_ID`,
 `STROKESENSE_USER_HASH`, `STROKESENSE_S3_BUCKET`,
 `STROKESENSE_INPUT_KEY`, and `STROKESENSE_REPORT_KEY`; they are supplied by
-the authenticated API, not by the browser. Paid keys are rejected. The output
+the authenticated API, not by the browser. New jobs also receive
+`STROKESENSE_ANALYSIS_TIER`, `STROKESENSE_CPU_THREADS`, and
+`STROKESENSE_ENABLE_PAID_CPU`. Legacy jobs without these fields default to
+Free. Paid keys require the explicit paid worker flag and exact matching
+owner/job/tier path. The output
 JSON contains measured metrics and standalone HTML with inline charts/photos
 for the sandboxed Vercel report preview. The success object is written last.
 

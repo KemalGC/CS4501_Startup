@@ -107,6 +107,9 @@ resource "aws_batch_job_queue" "cpu" {
 # This definition references a worker image that must be built, benchmarked,
 # security-reviewed and pushed BEFORE a successful apply. The S3 CPU adapter
 # is implemented, but live ONNX inference has not been benchmarked on Fargate.
+# Free jobs retain this 2-vCPU/4-GiB default. The API uses resourceRequirements
+# overrides for the separately gated 4-vCPU/8-GiB paid CPU profile, sharing the
+# existing queue and capacity limit. No paid compute is kept running while idle.
 resource "aws_batch_job_definition" "cpu" {
   name                  = "${local.prefix}-cpu"
   type                  = "container"

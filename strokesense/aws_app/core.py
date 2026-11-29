@@ -23,13 +23,14 @@ from datetime import datetime, timezone
 from typing import Any
 
 from . import artifacts
+from .compute import FREE_CPU_PROFILE, PAID_CPU_PROFILE, profile_for_tier
 
 
 FREE_BYTES = 300_000_000
 FREE_WEEK_SECONDS = 7 * 24 * 60 * 60
 FREE_WEEKLY_POLICY = "weekly-v1"
-FREE_VIDEO_BYTES = 100_000_000
-PAID_VIDEO_BYTES = 750_000_000
+FREE_VIDEO_BYTES = FREE_CPU_PROFILE.max_video_bytes
+PAID_VIDEO_BYTES = PAID_CPU_PROFILE.max_video_bytes
 PART_BYTES = 8 * 1024 * 1024
 UPLOAD_TTL_SECONDS = 60 * 60
 PRESIGN_TTL_SECONDS = 15 * 60
@@ -154,6 +155,7 @@ class Settings:
     terminal_record_grace_seconds: int = TERMINAL_RECORD_GRACE_SECONDS
     free_allowance_mode: str = "lifetime"
     free_weekly_bytes: int = FREE_BYTES
+    paid_cpu_enabled: bool = False
 
     def __post_init__(self) -> None:
         if self.free_allowance_mode not in {"lifetime", "weekly"}:
@@ -194,6 +196,7 @@ class Settings:
             cpu_global_daily_limit=int(os.getenv("CPU_GLOBAL_DAILY_LIMIT", DEFAULT_CPU_GLOBAL_DAILY_LIMIT)),
             cpu_global_monthly_limit=int(os.getenv("CPU_GLOBAL_MONTHLY_LIMIT", DEFAULT_CPU_GLOBAL_MONTHLY_LIMIT)),
             paid_billing_enabled=os.getenv("PAID_BILLING_ENABLED", "false").lower() == "true",
+            paid_cpu_enabled=os.getenv("PAID_CPU_ANALYSIS_ENABLED", "false").lower() == "true",
             free_lifetime_bytes=int(os.getenv("FREE_LIFETIME_BYTES", FREE_BYTES)),
             free_video_bytes=int(os.getenv("FREE_MAX_VIDEO_BYTES", FREE_VIDEO_BYTES)),
             paid_video_bytes=int(os.getenv("PAID_MAX_VIDEO_BYTES", PAID_VIDEO_BYTES)),
@@ -432,12 +435,20 @@ class AwsBackend:
     def _report_ttl(self, record: dict[str, Any]) -> int:
         return self.cfg.free_report_ttl if record["tier"] == "free" else self.cfg.paid_report_ttl
 
+    def _require_paid_cpu(self) -> None:
+        # Compute readiness never grants payment entitlement. Upload creation
+        # must still atomically reserve an existing server-issued paid credit.
+        if not self.cfg.paid_billing_enabled:
+            raise ApiError(503, "billing_not_configured", "Paid analysis is not yet available")
+        if not self.cfg.paid_cpu_enabled:
+            raise ApiError(503, "paid_compute_not_configured", "Paid analysis compute is not yet available")
+
     def _validate_start(self, body: dict[str, Any]) -> tuple[str, str, int]:
         tier = body.get("tier", "free")
-        if tier not in {"free", "paid"}:
+        if type(tier) is not str or tier not in {"free", "paid"}:
             raise ApiError(400, "invalid_request", "tier must be free or paid")
-        if tier == "paid" and not self.cfg.paid_billing_enabled:
-            raise ApiError(503, "billing_not_configured", "Paid analysis is not yet available")
+        if tier == "paid":
+            self._require_paid_cpu()
         size_bytes = _positive_int(body.get("size_bytes"), "size_bytes")
         cap = self.cfg.free_video_bytes if tier == "free" else self.cfg.paid_video_bytes
         if size_bytes > cap:
@@ -761,6 +772,17 @@ class AwsBackend:
         record = self._record(video_id, user_id)
         if record.get("status") != "uploaded":
             raise ApiError(409, "invalid_state", "Complete this upload before starting analysis")
+        # The upload record was created only after its allowance/credit was
+        # reserved. Request fields cannot upgrade it or select arbitrary CPUs.
+        try:
+            profile = profile_for_tier(record.get("tier"))
+        except ValueError as exc:
+            raise ApiError(409, "invalid_state", "This upload has an invalid analysis tier") from exc
+        if profile.tier == "paid":
+            # Recheck activation after upload: an operator may have disabled
+            # Premium before submission. Do not consume global slots then.
+            self._require_paid_cpu()
+        threads = str(profile.threads)
         # One transaction enforces the job's one-shot state transition and
         # *both* account-wide job-count limits before any paid Batch API call.
         self._reserve_cpu_admission(record)
@@ -769,13 +791,25 @@ class AwsBackend:
                 jobName=f"stroke-{video_id}",
                 jobQueue=self.cfg.batch_queue,
                 jobDefinition=self.cfg.batch_definition,
-                containerOverrides={"environment": [
-                    {"name": "STROKESENSE_JOB_ID", "value": video_id},
-                    {"name": "STROKESENSE_USER_HASH", "value": _user_hash(user_id)},
-                    {"name": "STROKESENSE_S3_BUCKET", "value": self.cfg.bucket},
-                    {"name": "STROKESENSE_INPUT_KEY", "value": record["s3_key"]},
-                    {"name": "STROKESENSE_REPORT_KEY", "value": record["report_key"]},
-                ]},
+                containerOverrides={
+                    "resourceRequirements": [
+                        {"type": "VCPU", "value": str(profile.vcpus)},
+                        {"type": "MEMORY", "value": str(profile.memory_mib)},
+                    ],
+                    "environment": [
+                        {"name": "STROKESENSE_JOB_ID", "value": video_id},
+                        {"name": "STROKESENSE_USER_HASH", "value": _user_hash(user_id)},
+                        {"name": "STROKESENSE_S3_BUCKET", "value": self.cfg.bucket},
+                        {"name": "STROKESENSE_INPUT_KEY", "value": record["s3_key"]},
+                        {"name": "STROKESENSE_REPORT_KEY", "value": record["report_key"]},
+                        {"name": "STROKESENSE_ANALYSIS_TIER", "value": profile.tier},
+                        {"name": "STROKESENSE_ENABLE_PAID_CPU", "value": "true" if profile.tier == "paid" else "false"},
+                        {"name": "STROKESENSE_CPU_THREADS", "value": threads},
+                        {"name": "OMP_NUM_THREADS", "value": threads},
+                        {"name": "OPENBLAS_NUM_THREADS", "value": threads},
+                        {"name": "MKL_NUM_THREADS", "value": threads},
+                    ],
+                },
             )
         except Exception as exc:
             # SubmitJob offers no idempotency token. An HTTP timeout may occur
@@ -904,8 +938,9 @@ class AwsBackend:
             "expires_in": ttl, "report_expires_at": record["report_expires_at"],
         }
         # Never trust a manifest or request to change the object's owner/job.
-        if record.get("tier") != "free" or record.get("report_key") != (
-            f"reports/free/{_user_hash(user_id)}/{job_id}/report.json"
+        tier = record.get("tier")
+        if tier not in ("free", "paid") or record.get("report_key") != (
+            f"reports/{tier}/{_user_hash(user_id)}/{job_id}/report.json"
         ):
             return response
         prefix = record["report_key"].removesuffix("report.json")

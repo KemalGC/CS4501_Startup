@@ -199,9 +199,12 @@ class WeeklyRolloutTests(unittest.TestCase):
         wrong = deploy.Rollout(self.aws, "000000000000", health=self.aws.health)
         with self.assertRaisesRegex(deploy.DeploymentError, "not the expected account"):
             wrong.preflight()
-        self.aws.configs[deploy.API_NAME]["Environment"]["Variables"]["PAID_GPU_ENABLED"] = "true"
-        with self.assertRaisesRegex(deploy.DeploymentError, "paid/GPU gate"):
-            self.rollout.preflight()
+        for flag in ("PAID_BILLING_ENABLED", "PAID_GPU_ENABLED", "PAID_CPU_ANALYSIS_ENABLED"):
+            with self.subTest(flag=flag):
+                self.aws.configs[deploy.API_NAME]["Environment"]["Variables"][flag] = "true"
+                with self.assertRaisesRegex(deploy.DeploymentError, "paid/GPU gate"):
+                    self.rollout.preflight()
+                self.aws.configs[deploy.API_NAME]["Environment"]["Variables"][flag] = "false"
         self.assertEqual(self.aws.mutations, [])
 
     def test_reconciler_invalid_weekly_bytes_or_data_bindings_block_migration(self):

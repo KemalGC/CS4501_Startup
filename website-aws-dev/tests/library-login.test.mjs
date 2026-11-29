@@ -15,6 +15,8 @@ const COGNITO = 'https://strokesense-dev-851226124502.auth.us-east-1.amazoncogni
 function analyzer(storage, search, fetcher = async () => { throw Error('unexpected network call'); }) {
   const elements = new Map();
   const calls = { assigned: [], replaced: [], history: [], requests: [] };
+  let resolveNavigation;
+  const navigation = new Promise(resolve => { resolveNavigation = resolve; });
   class Element {
     constructor(id) {
       this.id = id;
@@ -35,8 +37,8 @@ function analyzer(storage, search, fetcher = async () => { throw Error('unexpect
   };
   const location = {
     origin: SITE, search, hash: '',
-    assign(value) { calls.assigned.push(value); },
-    replace(value) { calls.replaced.push(value); }
+    assign(value) { calls.assigned.push(value); resolveNavigation(); },
+    replace(value) { calls.replaced.push(value); resolveNavigation(); }
   };
   runInNewContext(client, {
     window: {
@@ -60,14 +62,16 @@ function analyzer(storage, search, fetcher = async () => { throw Error('unexpect
       return fetcher(url, options);
     }
   });
-  return { calls, elements, settle: () => new Promise(resolve => setImmediate(resolve)) };
+  return { calls, elements, navigation, settle: () => new Promise(resolve => setImmediate(resolve)) };
 }
 
-test('Library sign-in starts OAuth automatically and returns to the Library after code exchange', async () => {
+test('Library sign-in starts OAuth automatically and returns to the Library after code exchange', { timeout: 2000 }, async () => {
   assert.match(libraryPage, /id="library-sign-in" href="\/demos\/\?login=library"/);
   const storage = new Map();
   const first = analyzer(storage, '?login=library');
-  for (let i = 0; i < 4; i++) await first.settle();
+  // PKCE uses real WebCrypto on the worker pool. Event-loop ticks do not
+  // guarantee its digest has finished when other test files run concurrently.
+  await first.navigation;
   assert.deepEqual(first.calls.history, [SITE + '/demos/']);
   assert.equal(first.calls.assigned.length, 1, 'Library login must actually start Cognito, not just open the analyzer');
   const login = new URL(first.calls.assigned[0]);
@@ -89,7 +93,7 @@ test('Library sign-in starts OAuth automatically and returns to the Library afte
         access_token: 'owner-access-token', id_token: '', expires_in: 3600
       }) };
     });
-  for (let i = 0; i < 4; i++) await callback.settle();
+  await callback.navigation;
   assert.deepEqual(callback.calls.replaced, ['/library/']);
   assert.equal(callback.calls.requests.length, 1);
   assert.ok(JSON.parse(storage.get(AUTH_KEY)).expiresAt > Date.now());
@@ -132,10 +136,10 @@ test('Library sign-in starts OAuth automatically and returns to the Library afte
   assert.match(elems.get('library-account').textContent, /Signed in with Google/);
 });
 
-test('already signed-in visitor returns directly to Library without restarting OAuth', async () => {
+test('already signed-in visitor returns directly to Library without restarting OAuth', { timeout: 2000 }, async () => {
   const storage = new Map([[AUTH_KEY, JSON.stringify({ accessToken: 'still-valid', expiresAt: Date.now() + 600_000 })]]);
   const page = analyzer(storage, '?login=library');
-  for (let i = 0; i < 3; i++) await page.settle();
+  await page.navigation;
   assert.deepEqual(page.calls.replaced, ['/library/']);
   assert.equal(page.calls.assigned.length, 0);
   assert.equal(storage.has(PKCE_KEY), false);

@@ -38,6 +38,16 @@ def _utc_from_millis(value: Any) -> str | None:
     return datetime.fromtimestamp(millis / 1000, timezone.utc).isoformat(timespec="seconds")
 
 
+def _owned_report_prefix(record: dict[str, Any]) -> str | None:
+    """Derive retained media only from a recognized tier and exact owner/job."""
+    tier, owner, job_id = record.get("tier"), record.get("user_id"), record.get("job_id")
+    if (tier not in ("free", "paid") or not isinstance(owner, str) or not owner
+            or not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id)):
+        return None
+    prefix = f"reports/{tier}/{_user_hash(owner)}/{job_id}/"
+    return prefix if record.get("report_key") == prefix + "report.json" else None
+
+
 def public_job_view(record: dict[str, Any], now: int) -> dict[str, Any]:
     """Explicit allowlist. Never return S3 object keys or uploader IDs."""
     status = record.get("status", "unknown")
@@ -45,7 +55,8 @@ def public_job_view(record: dict[str, Any], now: int) -> dict[str, Any]:
     video_expires = _safe_number(record.get("video_expires_at"))
     duration = _safe_number(record.get("video_duration_ms"))
     original_window = status not in ("uploading", "aborted") and video_expires is not None and now < video_expires
-    annotated_window = status == "succeeded" and record.get("tier") == "free" and report_expires is not None and now < report_expires
+    annotated_window = (status == "succeeded" and _owned_report_prefix(record) is not None
+                        and report_expires is not None and now < report_expires)
     return {
         "job_id": record.get("job_id"),
         "video_id": record.get("job_id"),
@@ -311,10 +322,9 @@ def admin_video_url(service: AwsBackend, admin_sub: str, job_id: str, request_co
     # The annotated report video has its own report-prefix retention. This
     # allows opted-in review after the short original-upload retention expires.
     report_expires = _safe_number(record.get("report_expires_at"))
-    expected_report = f"reports/free/{_user_hash(owner)}/{job_id}/report.json"
-    if (record.get("status") == "succeeded" and record.get("tier") == "free"
-            and record.get("report_key") == expected_report and report_expires and report_expires > now):
-        prefix = expected_report[:-len("report.json")]
+    prefix = _owned_report_prefix(record) if record.get("job_id") == job_id else None
+    if (record.get("status") == "succeeded" and prefix is not None
+            and report_expires and report_expires > now):
         try:
             manifest = service.s3.get_object(Bucket=service.cfg.bucket, Key=prefix + "artifacts.json")
         except Exception as exc:

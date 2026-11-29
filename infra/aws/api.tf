@@ -21,15 +21,15 @@ resource "aws_lambda_function" "api" {
 
   environment {
     variables = {
-      S3_BUCKET                          = aws_s3_bucket.media.bucket
-      USERS_TABLE                        = aws_dynamodb_table.users.name
-      JOBS_TABLE                         = aws_dynamodb_table.jobs.name
-      ADMIN_AUDIT_TABLE                  = aws_dynamodb_table.admin_access_audit.name
-      ADMIN_COGNITO_SUBS                 = join(",", var.admin_cognito_subs)
-      ADMIN_AUDIT_TTL_DAYS               = tostring(var.admin_audit_retention_days)
-      FEEDBACK_TABLE                     = aws_dynamodb_table.feedback.name
-      CPU_BATCH_JOB_QUEUE                = var.enable_cpu_analysis ? aws_batch_job_queue.cpu.arn : ""
-      CPU_BATCH_JOB_DEFINITION           = aws_batch_job_definition.cpu.arn
+      S3_BUCKET                = aws_s3_bucket.media.bucket
+      USERS_TABLE              = aws_dynamodb_table.users.name
+      JOBS_TABLE               = aws_dynamodb_table.jobs.name
+      ADMIN_AUDIT_TABLE        = aws_dynamodb_table.admin_access_audit.name
+      ADMIN_COGNITO_SUBS       = join(",", var.admin_cognito_subs)
+      ADMIN_AUDIT_TTL_DAYS     = tostring(var.admin_audit_retention_days)
+      FEEDBACK_TABLE           = aws_dynamodb_table.feedback.name
+      CPU_BATCH_JOB_QUEUE      = var.enable_cpu_analysis ? aws_batch_job_queue.cpu.arn : ""
+      CPU_BATCH_JOB_DEFINITION = aws_batch_job_definition.cpu.arn
       # Legacy names retained; the API applies both limits per signed-in account.
       CPU_GLOBAL_DAILY_LIMIT             = tostring(var.cpu_global_daily_limit)
       CPU_GLOBAL_MONTHLY_LIMIT           = tostring(var.cpu_global_monthly_limit)

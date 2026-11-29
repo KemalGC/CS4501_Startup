@@ -51,6 +51,7 @@ function makePage({ authenticated = true, responses = [], search = '', confirmDe
   const elements = new Map();
   const storage = new Map();
   const requests = [];
+  const windowListeners = new Map();
   const timers = new Map();
   let nextTimer = 1;
   const ids = ['library-account', 'library-sign-in', 'library-refresh',
@@ -69,7 +70,8 @@ function makePage({ authenticated = true, responses = [], search = '', confirmDe
 
   runInNewContext(source, {
     window: { STROKESENSE_AWS_CONFIG: { apiBaseUrl: 'https://example.execute-api.us-east-1.amazonaws.com' },
-      location: { search }, confirm: () => confirmDelete },
+      location: { search }, confirm: () => confirmDelete,
+      addEventListener: (name, callback) => windowListeners.set(name, callback) },
     document: {
       getElementById: id => elements.get(id),
       createElement: name => new FakeElement(name)
@@ -94,6 +96,10 @@ function makePage({ authenticated = true, responses = [], search = '', confirmDe
   });
   return {
     elements, storage, requests,
+    signOut() {
+      storage.delete('strokesense-aws-dev-auth');
+      windowListeners.get('strokesense:auth-changed')?.({ detail: { signedIn: false, reason: 'signout' } });
+    },
     fireTimers(ms) {
       for (const [id, timer] of [...timers]) {
         if (timer.delay > ms) continue;
@@ -116,6 +122,19 @@ test('signed-out history is private and does not contact the API', async () => {
   assert.equal(page.elements.get('library-list').hidden, true);
   assert.equal(page.elements.get('library-sign-in').hidden, false);
   assert.match(page.elements.get('library-notice').textContent, /Sign in with Google/);
+});
+
+test('header sign-out clears history immediately and ignores a late private history response', async () => {
+  let finish;
+  const page = makePage({ responses: [() => new Promise(resolve => { finish = resolve; })] });
+  page.signOut();
+  assert.equal(page.elements.get('library-list').hidden, true);
+  assert.equal(page.elements.get('library-sign-in').hidden, false);
+  finish({ payload: { jobs: [{ job_id: JOB_A, status: 'succeeded', filename: 'private-rowing.mp4' }] } });
+  await page.settle();
+  assert.equal(page.elements.get('library-list').children.length, 0);
+  assert.equal(page.elements.get('library-list').hidden, true);
+  assert.equal(page.elements.get('library-sign-in').hidden, false);
 });
 
 test('history sends Cognito access token and safely renders filename as text', async () => {

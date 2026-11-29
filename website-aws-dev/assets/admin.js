@@ -27,12 +27,21 @@
   let nextCursor = null;
   let itemCount = 0;
   let loading = false;
+  let reloadAfterAuthChange = false;
   let viewing = false;
   let activeJob = null;
   let viewerGeneration = 0;
   const renderedIds = new Set();
 
+  function sameAccount(auth) {
+    const current = readAuth();
+    return Boolean(current && (window.StrokeSenseSession
+      ? window.StrokeSenseSession.identity(current) === window.StrokeSenseSession.identity(auth)
+      : current.accessToken === auth.accessToken));
+  }
+
   function readAuth() {
+    if (window.StrokeSenseSession) return window.StrokeSenseSession.get();
     try {
       const auth = JSON.parse(sessionStorage.getItem(AUTH_KEY) || 'null');
       return auth && typeof auth.accessToken === 'string' && auth.accessToken &&
@@ -209,6 +218,7 @@
 
   async function requestVideo(job) {
     if (viewing || !job || job.allow_admin_review !== true || !JOB_ID.test(job.job_id)) return;
+    if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
     const auth = readAuth();
     if (!auth) { signedOut('Staff sign-in expired. Sign in again to request video access.'); return; }
     if (!apiBase) { videoNotice('Video access is temporarily unavailable. Please try again later.', 'error'); return; }
@@ -228,8 +238,10 @@
         headers: { Authorization: 'Bearer ' + auth.accessToken }, signal: controller.signal
       });
       if (generation !== viewerGeneration) return;
+      if (!sameAccount(auth)) return;
       if (response.status === 401) {
         try { sessionStorage.removeItem(AUTH_KEY); } catch (_) {}
+        window.StrokeSenseSession?.invalidate(auth.accessToken);
         signedOut('Staff sign-in expired. Sign in again to request video access.');
         return;
       }
@@ -274,6 +286,8 @@
 
   async function loadReviews(reset = false) {
     if (loading) return;
+    if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
+    if (loading) return;
     const auth = readAuth();
     if (!auth) { signedOut(); return; }
     ui.account.textContent = 'Signed in · checking staff access';
@@ -296,8 +310,10 @@
         method: 'GET', credentials: 'omit', cache: 'no-store',
         headers: { Authorization: 'Bearer ' + auth.accessToken }, signal: controller.signal
       });
+      if (!sameAccount(auth)) return;
       if (response.status === 401) {
         try { sessionStorage.removeItem(AUTH_KEY); } catch (_) {}
+        window.StrokeSenseSession?.invalidate(auth.accessToken);
         signedOut('Staff sign-in expired. Sign in again to request video access.');
         return;
       }
@@ -309,6 +325,7 @@
       }
       if (!response.ok) throw Error('Could not load the consented review list.');
       const payload = await response.json();
+      if (!sameAccount(auth)) return;
       if (!payload || !Array.isArray(payload.jobs)) throw Error('Unexpected response from the review service.');
       for (const job of payload.jobs) {
         if (!job || job.allow_admin_review !== true || typeof job.job_id !== 'string' ||
@@ -331,6 +348,10 @@
       loading = false;
       ui.more.disabled = false;
       ui.refresh.disabled = false;
+      if (reloadAfterAuthChange) {
+        reloadAfterAuthChange = false;
+        void loadReviews(true);
+      }
     }
   }
 
@@ -338,5 +359,18 @@
   ui.more.addEventListener('click', () => loadReviews(false));
   ui.closeVideo.addEventListener('click', clearVideo);
   ui.refreshVideo.addEventListener('click', () => { if (activeJob) requestVideo(activeJob); });
+  let sessionIdentity = window.StrokeSenseSession?.identity(readAuth()) || '';
+  window.addEventListener?.('strokesense:auth-changed', () => {
+    const auth = readAuth();
+    const nextIdentity = window.StrokeSenseSession?.identity(auth) || '';
+    if (!auth || nextIdentity !== sessionIdentity) {
+      signedOut();
+      if (auth) {
+        if (loading) reloadAfterAuthChange = true;
+        else void loadReviews(true);
+      }
+    }
+    sessionIdentity = nextIdentity;
+  });
   loadReviews(true);
 })();

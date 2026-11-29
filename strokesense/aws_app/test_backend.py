@@ -19,6 +19,7 @@ from aws_app.core import (
     UPLOAD_TTL_SECONDS,
     _decode,
     _item,
+    _account_admission_key,
 )
 from aws_app.artifacts import SCHEMA as MEDIA_SCHEMA
 from aws_app.handler import lambda_handler
@@ -216,6 +217,9 @@ class MemoryDynamo:
                     record["admission_day"] = values[":day"]["S"]
                 if ":month" in values:
                     record["admission_month"] = values[":month"]["S"]
+                if ":admission_policy" in values:
+                    record["admission_policy"] = values[":admission_policy"]["S"]
+                    record["admission_scope"] = values[":admission_scope"]["S"]
                 if ":ttl" in values:
                     record["ttl_epoch"] = int(values[":ttl"]["N"])
                 if ":report_expires" in values:
@@ -515,30 +519,30 @@ class BackendTests(unittest.TestCase):
             self.backend.report_url("alice", video)
         self.assertEqual(expired.exception.status, 410)
 
-    def test_global_daily_limit_admits_five_and_blocks_sixth_without_batch_cost(self):
+    def test_account_daily_limit_admits_fifteen_and_blocks_sixteenth_without_batch_cost(self):
         self.s3.final_size = 1_000_000
         test_body = {**self.free_body, "size_bytes": 1_000_000}
-        # Six uploads can legitimately start while shared capacity is still
+        # Sixteen uploads can legitimately start while account capacity is still
         # available. The submit transaction must arbitrate the final slot.
         videos = []
-        for _ in range(6):
+        for _ in range(16):
             video = self.backend.start_upload("alice", test_body)["video_id"]
             self._complete(video)
             videos.append(video)
-        for video in videos[:5]:
+        for video in videos[:15]:
             self.backend.submit_analysis("alice", {"video_id": video})
         counters = [v for k, v in self.ddb.accounts.items() if k.startswith("__strokesense_cpu_admissions__/")]
         self.assertEqual(len(counters), 2)
-        self.assertEqual([v["cpu_job_count"] for v in counters], [5, 5])
+        self.assertEqual([v["cpu_job_count"] for v in counters], [15, 15])
 
         video = videos[-1]
         with patch.object(self.batch, "submit_job", wraps=self.batch.submit_job) as submit:
             with self.assertRaises(ApiError) as denied:
                 self.backend.submit_analysis("alice", {"video_id": video})
-        self.assertEqual((denied.exception.status, denied.exception.code), (429, "analysis_limit_reached"))
+        self.assertEqual((denied.exception.status, denied.exception.code), (429, "account_analysis_limit_reached"))
         submit.assert_not_called()
         self.assertEqual(self.ddb.jobs[video]["status"], "uploaded")
-        self.assertTrue(all(v["cpu_job_count"] == 5 for v in counters))
+        self.assertTrue(all(v["cpu_job_count"] == 15 for v in counters))
 
         # Once the full cap is known, do not create another upload or reserve
         # any bytes, even when the caller bypasses the website's disabled CTA.
@@ -547,14 +551,24 @@ class BackendTests(unittest.TestCase):
                 patch.object(self.s3, "generate_presigned_url") as presign, \
                 patch.object(self.batch, "submit_job") as submit:
             with self.assertRaises(ApiError) as denied:
-                self.backend.start_upload("bob", test_body)
-        self.assertEqual((denied.exception.status, denied.exception.code), (429, "analysis_limit_reached"))
+                self.backend.start_upload("alice", {**test_body, "filename": "a-different-name.mp4"})
+        self.assertEqual((denied.exception.status, denied.exception.code), (429, "account_analysis_limit_reached"))
         self.assertEqual(before, (self.ddb.accounts, self.ddb.jobs, self.ddb.transactions))
         create.assert_not_called()
         presign.assert_not_called()
         submit.assert_not_called()
 
-    def test_admitted_job_can_finish_when_shared_and_free_limits_are_full(self):
+        # Another account gets its own fifteen slots even though Alice is full.
+        bob_video = self.backend.start_upload("bob", test_body)["video_id"]
+        record = self.ddb.jobs[bob_video]
+        self.backend.complete_upload("bob", {"video_id": bob_video, "parts": [
+            {"part_number": part, "etag": '"' + "a" * 32 + '"'} for part in range(1, record["part_count"] + 1)
+        ]})
+        self.backend.submit_analysis("bob", {"video_id": bob_video})
+        self.assertEqual(self.backend.account_status("bob")["admission"]["daily"]["remaining"], 14)
+        self.assertEqual(self.backend.account_status("alice")["admission"]["daily"]["remaining"], 0)
+
+    def test_admitted_job_can_finish_when_account_submission_and_free_limits_are_full(self):
         self.backend = AwsBackend(
             Settings("video-bucket", "users", "jobs", batch_queue="cpu-queue", batch_definition="cpu-def",
                      cpu_global_daily_limit=3, cpu_global_monthly_limit=3),
@@ -583,7 +597,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(account["allowance"]["reserved_bytes"], 200_000_000)
         self.assertFalse(account["admission"]["allowed"])
 
-    def test_global_monthly_limit_persists_across_day_rollover_then_resets(self):
+    def test_account_monthly_limit_persists_across_day_rollover_then_resets(self):
         self.now = int(datetime(2026, 11, 19, 12, tzinfo=timezone.utc).timestamp())
         self.s3.final_size = 1_000_000
         self.backend = AwsBackend(
@@ -604,11 +618,12 @@ class BackendTests(unittest.TestCase):
         self.now += 86400
         with self.assertRaises(ApiError) as denied:
             submit()
-        self.assertEqual(denied.exception.code, "analysis_limit_reached")
+        self.assertEqual(denied.exception.code, "account_analysis_limit_reached")
+        self.assertTrue(self.backend.account_status("bob")["admission"]["allowed"])
         self.now = int(datetime(2026, 12, 1, 12, tzinfo=timezone.utc).timestamp())
         submit()
-        self.assertEqual(self.ddb.accounts["__strokesense_cpu_admissions__/month/2026-11"]["cpu_job_count"], 2)
-        self.assertEqual(self.ddb.accounts["__strokesense_cpu_admissions__/month/2026-12"]["cpu_job_count"], 1)
+        self.assertEqual(self.ddb.accounts[_account_admission_key("alice", "month/2026-11")]["cpu_job_count"], 2)
+        self.assertEqual(self.ddb.accounts[_account_admission_key("alice", "month/2026-12")]["cpu_job_count"], 1)
 
     def test_ambiguous_batch_error_holds_job_and_single_admission_slot(self):
         self.s3.final_size = 1_000_000

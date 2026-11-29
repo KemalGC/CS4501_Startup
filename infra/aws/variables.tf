@@ -205,9 +205,9 @@ variable "cpu_max_vcpus" {
 }
 
 variable "cpu_global_daily_limit" {
-  description = "Hard global cap on CPU Batch submissions per UTC day. Applied atomically in DynamoDB; not a dollar cap."
+  description = "Analysis submissions allowed per signed-in account per UTC day. Legacy variable name retained for configuration compatibility; counters are account-scoped, not global. Applied atomically in DynamoDB; not a dollar cap."
   type        = number
-  default     = 5
+  default     = 15
 
   validation {
     condition     = var.cpu_global_daily_limit >= 1 && var.cpu_global_daily_limit <= 100 && floor(var.cpu_global_daily_limit) == var.cpu_global_daily_limit
@@ -216,7 +216,7 @@ variable "cpu_global_daily_limit" {
 }
 
 variable "cpu_global_monthly_limit" {
-  description = "Hard global cap on CPU Batch submissions per UTC calendar month. Applied atomically in DynamoDB."
+  description = "Analysis submissions allowed per signed-in account per UTC calendar month. Legacy variable name retained; another account's usage cannot consume this allowance. Applied atomically in DynamoDB."
   type        = number
   default     = 50
 

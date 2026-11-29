@@ -24,8 +24,8 @@ const auth = () => JSON.stringify({ accessToken: 'test-access-token', expiresAt:
 const initialAllowance = () => ({ policy_version: 'weekly-v1', limit_bytes: 300_000_000,
   remaining_bytes: 300_000_000, reserved_bytes: 0, used_bytes: 0,
   period_seconds: 604800, period_start: null, period_end: null });
-const initialAdmission = () => ({ allowed: true,
-  daily: { limit: 5, used: 0, remaining: 5, resets_at: periodStart + 86400 },
+const initialAdmission = () => ({ allowed: true, scope: 'account', policy_version: 'account-v1',
+  daily: { limit: 15, used: 0, remaining: 15, resets_at: periodStart + 86400 },
   monthly: { limit: 50, used: 0, remaining: 50, resets_at: periodStart + 2_592_000 } });
 const deferred = () => {
   let resolve;
@@ -58,7 +58,7 @@ function page({ signedIn = true, storage = new Map(), search = '', preview = fal
   let poll = 0;
   let balance = structuredClone(allowance);
   let capability = preview;
-  let shared = structuredClone(admission);
+  let submissionLimits = structuredClone(admission);
   let uploadSize = 0;
   const element = id => {
     if (!elements.has(id)) elements.set(id, {
@@ -101,7 +101,8 @@ function page({ signedIn = true, storage = new Map(), search = '', preview = fal
     if (url === samplePath) return new Response(sampleBytes, {
       headers: { 'Content-Type': 'video/mp4', 'Content-Length': String(sampleBytes.length) }
     });
-    if (url === apiBase + '/account') return json({ capabilities: { premium_cpu_preview: capability }, allowance: balance, admission: shared });
+    if (url === apiBase + '/account') return json({ capabilities: { premium_cpu_preview: capability }, allowance: balance, admission: submissionLimits });
+    if (url.startsWith(apiBase + '/analysis/jobs?')) return json({ jobs: [], next_cursor: null });
     if (url.endsWith('/oauth2/token')) return json({ access_token: 'test-access-token', expires_in: 3600 });
     if (url === apiBase + '/uploads/start') {
       const body = JSON.parse(options.body);
@@ -169,7 +170,7 @@ function page({ signedIn = true, storage = new Map(), search = '', preview = fal
     choose(file) { element('video-upload').files = [file]; element('video-upload').listeners.get('change')(); },
     capability(value) { capability = value; },
     balance(value) { balance = structuredClone(value); },
-    admission(value) { shared = structuredClone(value); },
+    admission(value) { submissionLimits = structuredClone(value); },
     async ready() { await eventually(() => requests.some(item => item.url === apiBase + '/account') &&
       !element('refresh-account').disabled, 'Account read did not settle'); },
     posts: () => requests.filter(({ options }) => options.method === 'POST' && !(options.body instanceof URLSearchParams))
@@ -504,7 +505,7 @@ test('file bytes must fit the remaining allowance, and a job spending the last b
   assert.equal(app.element('run-analysis').disabled, true, 'only a new job is blocked');
 });
 
-test('shared daily and monthly caps prevent uploads and show when the relevant cap resets', async () => {
+test('individual daily and monthly caps prevent new uploads and show the account reset time', async () => {
   for (const period of ['daily', 'monthly']) {
     const admission = initialAdmission();
     admission.allowed = false;
@@ -514,8 +515,9 @@ test('shared daily and monthly caps prevent uploads and show when the relevant c
     await app.ready();
     await app.sample();
     assert.equal(app.element('run-analysis').disabled, true);
-    assert.equal(app.element('run-analysis').textContent, 'Shared limit reached');
-    assert.match(app.element('backend-detail').textContent, new RegExp('shared ' + period + ' submission limit.*resets'));
+    assert.equal(app.element('run-analysis').textContent, 'Your analysis limit reached');
+    assert.match(app.element('backend-detail').textContent, new RegExp('Your account.*' + period + ' limit.*resets'));
+    assert.doesNotMatch(app.element('backend-detail').textContent, /shared|across all accounts/i);
     assert.equal(app.element('account-allowance').textContent, '300 MB left of 300 MB');
     await app.click('run-analysis');
     assert.equal(app.posts().length, 0);
@@ -523,6 +525,105 @@ test('shared daily and monthly caps prevent uploads and show when the relevant c
     await app.click('refresh-account');
     assert.equal(app.element('run-analysis').disabled, false);
   }
+});
+
+test('verified per-account counts show only that account remaining submissions and both reset times', async () => {
+  const admission = initialAdmission();
+  admission.daily.used = 13;
+  admission.daily.remaining = 2;
+  admission.monthly.used = 33;
+  admission.monthly.remaining = 17;
+  const app = page({ admission });
+  await app.ready();
+  assert.match(app.element('backend-detail').textContent, /Your account: 2 of 15 submissions left today · 17 of 50 left this month/);
+  assert.match(app.element('backend-detail').textContent, /Daily limit resets .*; monthly limit resets /);
+  assert.doesNotMatch(app.element('backend-detail').textContent, /shared|across all accounts/i);
+  app.click('google-logout');
+  assert.doesNotMatch(app.element('backend-detail').textContent, /2 of 15|17 of 50/);
+  assert.match(app.element('backend-detail').textContent, /Sign in to see your own/);
+});
+
+test('the analyzer displays the verified server limit instead of hardcoding the new daily default during rollout', async () => {
+  const admission = initialAdmission();
+  admission.daily = { ...admission.daily, limit: 5, used: 1, remaining: 4 };
+  const app = page({ admission });
+  await app.ready();
+  assert.match(app.element('backend-detail').textContent, /Your account: 4 of 5 submissions left today/);
+  assert.doesNotMatch(app.element('backend-detail').textContent, /of 15/);
+  app.admission(initialAdmission());
+  await app.click('refresh-account');
+  assert.match(app.element('backend-detail').textContent, /Your account: 15 of 15 submissions left today/);
+});
+
+test('older service counters are never displayed as personal limits and a rollout to account limits releases the old gate', async () => {
+  const legacy = initialAdmission();
+  delete legacy.scope;
+  delete legacy.policy_version;
+  const app = page({ admission: legacy });
+  await app.ready();
+  await app.sample();
+  assert.equal(app.element('run-analysis').disabled, false);
+  assert.doesNotMatch(app.element('backend-detail').textContent, /15|50|Your account:|submissions left|across all accounts|shared/i);
+  legacy.allowed = false;
+  legacy.daily.used = 15;
+  legacy.daily.remaining = 0;
+  app.admission(legacy);
+  await app.click('refresh-account');
+  assert.equal(app.element('run-analysis').disabled, true);
+  assert.equal(app.element('run-analysis').textContent, 'Analysis temporarily paused');
+  assert.match(app.element('backend-detail').textContent, /analysis service is temporarily limiting/);
+  assert.doesNotMatch(app.element('backend-detail').textContent, /Your account has reached|shared|across all accounts/i);
+  await app.click('run-analysis');
+  assert.equal(app.posts().length, 0);
+  app.admission(initialAdmission());
+  await app.click('refresh-account');
+  assert.equal(app.element('run-analysis').disabled, false);
+  assert.match(app.element('backend-detail').textContent, /Your account: 15 of 15.*50 of 50/);
+});
+
+test('unknown or incomplete admission scopes cannot be mistaken for personal counters', async () => {
+  for (const changes of [
+    { scope: 'global' }, { policy_version: 'account-v2' },
+    { scope: 'account', policy_version: undefined }, { scope: undefined, policy_version: 'account-v1' }
+  ]) {
+    const app = page({ admission: { ...initialAdmission(), ...changes } });
+    await app.ready();
+    await app.sample();
+    assert.equal(app.element('run-analysis').disabled, true, JSON.stringify(changes));
+    assert.match(app.element('run-helper').textContent, /could not confirm/);
+    assert.doesNotMatch(app.element('backend-detail').textContent, /Your account:|15 of 15|50 of 50/);
+    await app.click('run-analysis');
+    assert.equal(app.posts().length, 0);
+  }
+});
+
+test('a server account-limit denial needs fresh per-account availability before retrying', async () => {
+  let denied = false;
+  const legacy = initialAdmission();
+  delete legacy.scope;
+  delete legacy.policy_version;
+  const app = page({ intercept: url => {
+    if (url === apiBase + '/uploads/start') {
+      denied = true;
+      return json({ error: { code: 'account_analysis_limit_reached' } }, 429);
+    }
+    if (url === apiBase + '/account' && denied) return json({ allowance: initialAllowance(), admission: legacy });
+    return undefined;
+  } });
+  await app.ready();
+  await app.sample();
+  await app.click('run-analysis');
+  await app.ready();
+  assert.equal(app.element('run-analysis').textContent, 'Your analysis limit reached');
+  assert.match(app.element('upload-feedback').textContent, /Your account has reached its daily or monthly analysis limit/);
+  assert.equal(app.element('run-analysis').disabled, true);
+  await app.click('refresh-account');
+  assert.equal(app.element('run-analysis').disabled, true, 'unscoped old counters cannot clear an individual denial');
+  await app.click('run-analysis');
+  assert.equal(app.posts().length, 1);
+  denied = false;
+  await app.click('refresh-account');
+  assert.equal(app.element('run-analysis').disabled, false);
 });
 
 test('fresh preflight catches capacity consumed since selection before clearing an existing report', async () => {
@@ -539,7 +640,7 @@ test('fresh preflight catches capacity consumed since selection before clearing 
   assert.equal(app.element('analysis-result').hidden, false);
 });
 
-test('pending account refresh and malformed shared limits fail closed without losing local video selection', async () => {
+test('pending account refresh and malformed individual limits fail closed without losing local video selection', async () => {
   const account = deferred();
   let delay = false;
   const app = page({ intercept: url => delay && url === apiBase + '/account' ? account.promise : undefined });
@@ -560,7 +661,7 @@ test('pending account refresh and malformed shared limits fail closed without lo
   assert.equal(app.element('run-analysis').disabled, false);
 });
 
-test('a server capacity denial stays blocked until a fresh authoritative snapshot permits a new job', async () => {
+test('a legacy service denial stays neutral and blocked until a fresh authoritative snapshot permits a new job', async () => {
   let legacy = true;
   const app = page({ intercept: url => {
     if (url === apiBase + '/account' && legacy) return json({}, 404);
@@ -572,7 +673,9 @@ test('a server capacity denial stays blocked until a fresh authoritative snapsho
   await app.click('run-analysis');
   await app.ready();
   assert.equal(app.element('run-analysis').disabled, true);
-  assert.equal(app.element('run-analysis').textContent, 'Shared limit reached');
+  assert.equal(app.element('run-analysis').textContent, 'Analysis temporarily paused');
+  assert.match(app.element('upload-feedback').textContent, /service.*temporarily limiting/);
+  assert.doesNotMatch(app.element('upload-feedback').textContent, /Your account has reached|shared|across all accounts/i);
   await app.click('run-analysis');
   assert.equal(app.posts().length, 1, 'a direct repeated click cannot reserve another upload');
   legacy = false;
@@ -608,7 +711,7 @@ test('a fresh balance after a server quota denial allows a smaller replacement v
   assert.equal(app.element('run-analysis').disabled, false);
 });
 
-test('an already admitted job restores its report at zero allowance and full shared caps', async () => {
+test('an already admitted job restores its report at zero allowance and full individual submission limits', async () => {
   const admission = initialAdmission();
   admission.allowed = false;
   admission.daily.used = admission.daily.limit;
@@ -620,4 +723,130 @@ test('an already admitted job restores its report at zero allowance and full sha
   assert.equal(app.element('report-frame').srcdoc, reportHtml);
   assert.equal(app.posts().length, 0);
   assert.equal(app.element('run-analysis').disabled, true);
+});
+
+test('an editable analysis name changes stored display metadata while preserving the exact uploaded video bytes', async () => {
+  const app = page();
+  await app.ready();
+  const original = new File(['unchanged private footage'], 'rowing-test.mp4', { type: 'video/mp4' });
+  app.choose(original);
+  assert.equal(app.element('analysis-name').value, original.name);
+  app.element('analysis-name').value = 'Morning practice — take 2';
+  app.element('analysis-name').listeners.get('input')();
+  assert.equal(app.element('selected-file-name').textContent, original.name);
+  await app.click('run-analysis');
+  const start = app.requests.find(item => item.url === apiBase + '/uploads/start');
+  const body = JSON.parse(start.options.body);
+  assert.equal(body.filename, 'Morning practice — take 2');
+  assert.equal(body.size_bytes, original.size);
+  assert.equal(body.content_type, original.type);
+  const part = app.requests.find(item => item.options.method === 'PUT');
+  assert.equal(await part.options.body.text(), await original.text());
+  assert.equal(original.name, 'rowing-test.mp4');
+  assert.ok(app.historyEvents.some(event => event[0] === 'submitted' && event[2] === body.filename));
+});
+
+test('a normalized duplicate on a later owner-history page prompts an inline rename before reserving bytes', async () => {
+  const app = page({ intercept: url => {
+    if (url === apiBase + '/analysis/jobs?limit=50') return json({ jobs: [], next_cursor: 'next-owner-page' });
+    if (url === apiBase + '/analysis/jobs?limit=50&cursor=next-owner-page') return json({ jobs: [
+      { job_id: 'a'.repeat(32), filename: ' ＲＯＷＩＮＧ-test.MP4 ', status: 'succeeded' }
+    ], next_cursor: null });
+  } });
+  await app.ready();
+  const original = new File(['retained local footage'], 'rowing-test.mp4', { type: 'video/mp4' });
+  app.choose(original);
+  await app.click('run-analysis');
+  await app.ready();
+  assert.equal(app.posts().length, 0, 'a name collision must not reserve bytes, upload, or submit');
+  assert.match(app.element('analysis-name-feedback').textContent, /already exists.*Change the analysis name/);
+  assert.equal(app.element('analysis-name').attributes.get('aria-invalid'), 'true');
+  assert.equal(app.element('analysis-name').focused, true);
+  assert.equal(app.element('analysis-name').disabled, false);
+  assert.equal(app.element('local-preview').hidden, false);
+  assert.equal(app.element('selected-file-name').textContent, original.name);
+  assert.equal(app.element('run-analysis').disabled, true);
+  assert.equal(app.element('account-allowance').textContent, '300 MB left of 300 MB');
+  app.element('analysis-name').value = 'rowing-test-second-session.mp4';
+  app.element('analysis-name').listeners.get('input')();
+  assert.equal(app.element('analysis-name-feedback').hidden, true);
+  assert.equal(app.element('run-analysis').disabled, false);
+  await app.click('run-analysis');
+  assert.equal(JSON.parse(app.requests.find(item => item.url === apiBase + '/uploads/start').options.body).filename,
+    'rowing-test-second-session.mp4');
+  assert.equal(app.element('analysis-result').hidden, false);
+});
+
+test('aborted uploads do not claim an analysis name and cannot force repeated rename attempts', async () => {
+  const app = page({ intercept: url => url.startsWith(apiBase + '/analysis/jobs?')
+    ? json({ jobs: [{ job_id: 'a'.repeat(32), filename: 'retry.mp4', status: 'aborted' }], next_cursor: null })
+    : undefined });
+  await app.ready();
+  app.choose(new File(['retry footage'], 'retry.mp4', { type: 'video/mp4' }));
+  await app.click('run-analysis');
+  assert.ok(app.requests.some(item => item.url === apiBase + '/uploads/start'));
+  assert.equal(app.element('analysis-result').hidden, false);
+});
+
+test('invalid analysis names are corrected on the website without replacing the selected video', async () => {
+  const app = page();
+  await app.ready();
+  app.choose(new File(['local footage'], 'valid.mp4', { type: 'video/mp4' }));
+  for (const value of ['', '   ', '..', 'a'.repeat(129), 'folder/rowing.mp4', 'name\u0000.mp4']) {
+    app.element('analysis-name').value = value;
+    app.element('analysis-name').listeners.get('input')();
+    assert.equal(app.element('run-analysis').disabled, true, JSON.stringify(value));
+    assert.equal(app.element('analysis-name').attributes.get('aria-invalid'), 'true');
+    await app.click('run-analysis');
+    assert.equal(app.posts().length, 0);
+    assert.equal(app.element('local-preview').hidden, false);
+  }
+  app.element('analysis-name').value = 'Evening session';
+  app.element('analysis-name').listeners.get('input')();
+  assert.equal(app.element('run-analysis').disabled, false);
+  app.click('clear-file');
+  assert.equal(app.element('analysis-name').value, '');
+  assert.equal(app.element('analysis-name-feedback').hidden, true);
+});
+
+test('a history network failure is not called a duplicate and cannot silently skip the name check', async () => {
+  const app = page({ intercept: url => url.startsWith(apiBase + '/analysis/jobs?')
+    ? Promise.reject(new TypeError('Failed to fetch')) : undefined });
+  await app.ready();
+  app.choose(new File(['local footage'], 'rowing.mp4', { type: 'video/mp4' }));
+  await app.click('run-analysis');
+  assert.equal(app.posts().length, 0);
+  assert.match(app.element('upload-feedback').textContent, /Could not check.*connection.*not been uploaded/);
+  assert.doesNotMatch(app.element('upload-feedback').textContent, /already exists|duplicate|Change the analysis name/i);
+  assert.equal(app.element('analysis-name').value, 'rowing.mp4');
+  assert.equal(app.element('analysis-name-feedback').hidden, true);
+  assert.equal(app.element('local-preview').hidden, false);
+});
+
+test('a repeated history cursor stops the name check with honest retry guidance', async () => {
+  const app = page({ intercept: url => url.startsWith(apiBase + '/analysis/jobs?')
+    ? json({ jobs: [], next_cursor: 'same-page' }) : undefined });
+  await app.ready();
+  app.choose(new File(['local footage'], 'rowing.mp4', { type: 'video/mp4' }));
+  await app.click('run-analysis');
+  assert.equal(app.requests.filter(item => item.url.startsWith(apiBase + '/analysis/jobs?')).length, 2);
+  assert.equal(app.posts().length, 0);
+  assert.match(app.element('upload-feedback').textContent, /full analysis history could not be checked/);
+});
+
+test('a private-storage network failure preserves the name and local file without suggesting a duplicate', async () => {
+  const app = page({ intercept: (_url, options) => options.method === 'PUT'
+    ? Promise.reject(new TypeError('Failed to fetch')) : undefined });
+  await app.ready();
+  app.choose(new File(['local footage'], 'rowing.mp4', { type: 'video/mp4' }));
+  app.element('analysis-name').value = 'My next session';
+  app.element('analysis-name').listeners.get('input')();
+  await app.click('run-analysis');
+  assert.match(app.element('upload-feedback').textContent, /connection to private video storage was interrupted/i);
+  assert.doesNotMatch(app.element('upload-feedback').textContent, /already exists|duplicate|rename/i);
+  assert.equal(app.element('analysis-name').value, 'My next session');
+  assert.equal(app.element('local-preview').hidden, false);
+  assert.equal(app.element('analysis-name-feedback').hidden, true);
+  assert.ok(app.requests.some(item => item.url === apiBase + '/uploads/abort'));
+  assert.ok(!app.requests.some(item => item.url === apiBase + '/analysis/jobs' && item.options.method === 'POST'));
 });

@@ -69,13 +69,20 @@ The authenticated `GET /account` response supplies the Free meter's remaining,
 reserved, and used bytes, and the actual renewal time. The page refreshes this
 after sign-in, before each new upload, and after relevant upload/analysis
 transitions, and offers a manual Refresh button. The response also supplies
-read-only shared daily/monthly counts and reset times. A video exceeding the
-remaining bytes or a full shared cap disables Start; its click handler repeats
+read-only per-account daily/monthly counts and reset times with
+`admission.scope = "account"` and `policy_version = "account-v1"`. A video exceeding the
+remaining bytes or the signed-in account's submission cap disables Start; its click handler repeats
 the guard. An unreadable or malformed current response blocks new uploads.
 Only a 404 from the older, absent account route falls back to existing server
 authorization. No balance is invented. Already admitted jobs can finish and
 open reports at zero remaining allowance. The first seven-day period starts
 with a successful upload reservation, not by viewing the page.
+
+During a backend rollout, an older response with unscoped admission counters is
+treated as a temporary service-availability gate. Its counts are never labeled
+as the user's personal limits. The new `account_analysis_limit_reached` error
+identifies an individual limit; legacy `analysis_limit_reached` remains neutral
+service-availability guidance until the backend is updated.
 
 Both analyzer themes and embedded reports follow the selected site theme,
 including the pale inline validation panels in already stored reports.
@@ -90,14 +97,19 @@ upload cap, and three-day report access. The frontend contains no email
 allowlist. See [private preview deployment](../infra/aws/PREMIUM_PREVIEW.md).
 
 The public `/feedback/` page replaces the private feedback-study invitation.
-Visitors can rate website usability from **1–5** and optionally leave a comment
-(up to 1,000 characters), without signing in. The form sends JSON directly to
-the AWS API. If the API isn't configured, submission is unavailable rather
-than silently discarding responses. Old `/study/` links redirect to `/feedback/`.
+Signed-in visitors can rate website usability from **1–5** and optionally leave
+a comment (up to 1,000 characters) once every seven days. The form reads the
+account's authoritative eligibility before submitting and shows its next
+eligible date after acceptance. It retains the draft on rejected or ambiguous
+requests and never automatically repeats a submission. Until the deployed API
+supports the weekly contract, the submit button stays unavailable. The
+server-side cooldown is atomic across browsers/devices; it does not depend on
+local storage. Old `/study/` links redirect to `/feedback/`. See the
+[review API rollout](../infra/aws/REVIEW_COOLDOWN.md).
 
 The `/library/` page is a **private My Analyses history** for the signed-in
 Google account. It requests only owner-scoped history from the AWS API using
-the Cognito access token in this tab's session storage. Entries show file name,
+the Cognito access token from the shared browser session. Entries show file name,
 submission status, clip/analysis duration, dates and report availability, with
 links back to `/demos/?job=<id>` to resume or download an available report.
 Completed cards also offer **Watch annotated video** while the report is
@@ -147,7 +159,7 @@ public coordinates into `dist/assets/aws-config.js`.
 | `STROKESENSE_AWS_API_URL` | `https://example.execute-api.us-east-1.amazonaws.com` | AWS HTTP API base URL |
 | `STROKESENSE_COGNITO_DOMAIN` | `https://example.auth.us-east-1.amazoncognito.com` | Cognito managed login domain |
 | `STROKESENSE_COGNITO_CLIENT_ID` | Cognito **public** app client ID | Public SPA OAuth client |
-| `STROKESENSE_ENABLE_CPU_ANALYSIS` | `false` | Frontend safety switch: turn on only after AWS Batch and global admission guards are live and verified |
+| `STROKESENSE_ENABLE_CPU_ANALYSIS` | `false` | Frontend safety switch: turn on only after AWS Batch and account admission guards are live and verified |
 | `STROKESENSE_ENABLE_DEEP_ANALYSIS` | `false` | Must remain false until payment and GPU testing are approved |
 
 Do not put Google client secrets, AWS secret keys, AWS session credentials,
@@ -207,8 +219,9 @@ stable `strokesense-aws-dev.vercel.app` domain once established.
   not implemented. See [Premium CPU notes](../infra/aws/PAID_CPU.md).
 - All sizes are decimal MB (1 MB = 1,000,000 bytes).
 - Free reports: 72 hours; the gated paid backend retains reports for 30 days.
-- Public-beta CPU analysis: **at most 5 job submissions per UTC day and
-  50 per UTC month across all users**, enforced by DynamoDB transactions.
+- Public-beta CPU analysis: **at most 15 job submissions per UTC day and
+  50 per UTC month for each account**, enforced by DynamoDB transactions.
+  One account's submissions do not consume another account's limit.
   Ten maximum Batch vCPUs supports five Free jobs or two paid jobs plus one
   Free job, only if the account's Fargate quota allows it. Allocation does
   not guarantee a proportional reduction in analysis time.
@@ -217,13 +230,34 @@ stable `strokesense-aws-dev.vercel.app` domain once established.
 - The 750 MB upload path uses S3 presigned multipart PUT URLs. Videos never
   pass through Vercel or API Gateway request bodies.
 
+## Remembered sign-in and account controls
+
+The header on every page shows **Sign in**, or the current account name and
+**Sign out**. Header sign-in returns through the registered `/demos/` callback
+and only then follows a fixed same-origin destination for Home, My Analyses,
+Feedback, or staff review. PKCE verifier and OAuth state remain in tab storage.
+
+`assets/session.js` remembers the authenticated Cognito session on the current
+website origin and uses the OAuth refresh-token grant to renew expired access
+tokens without another interactive Google sign-in. It retains or replaces
+refresh tokens as Cognito requires, serializes renewal across tabs when Web
+Locks are available, and preserves the session through temporary network
+errors. Existing access-only tab sessions migrate, but need one interactive
+sign-in after expiry to obtain a refresh token. Browser storage restrictions
+fall back to the current tab and in-memory session.
+
+Explicit sign-out clears both storage copies and tells other open tabs to
+clear account details and private views. Late token or history responses cannot
+restore a signed-out session. AWS remains responsible for access-token
+validation and ownership checks; decoded ID-token fields are display-only.
+
 ## API contract
 
 The client expects an authenticated AWS HTTP API:
 
 | Route | Description |
 | --- | --- |
-| `GET /account` | Read the signed-in user's Free allowance/renewal, shared admission counts/reset times, and private preview capability |
+| `GET /account` | Read the signed-in user's Free allowance/renewal, individual admission counts/reset times, and private preview capability |
 | `POST /uploads/start` | Reserve quota and authorize the compute mode; return `video_id`, `part_size_bytes`, `part_count` |
 | `POST /uploads/part` | Sign the PUT for an upload part |
 | `POST /uploads/complete` | Complete multipart upload using part ETags |
@@ -236,7 +270,8 @@ The client expects an authenticated AWS HTTP API:
 | `GET /admin/videos/{job_id}` | Privileged per-click access to a temporary annotated-or-original video URL, requiring current owner consent |
 | `GET /reports/{job_id}` | Return a short-lived private report download URL |
 | `GET /reports/{job_id}/artifacts` | Owner-scoped, short-lived annotated-video playback URL and per-rower snapshot/sequence frames; may be empty for older reports |
-| `POST /feedback` | Public website-usability rating (1–5) with optional comment; no video or account required |
+| `GET /feedback` | Signed-in account's next eligible review date; no review contents |
+| `POST /feedback` | Signed-in website-usability rating (1–5) with optional comment, once per seven days |
 
 The AWS backend must authorize ownership of every video/job and charge/release
 quota atomically, including concurrent uploads, failed jobs and repeated

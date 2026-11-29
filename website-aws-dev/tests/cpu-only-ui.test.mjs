@@ -43,7 +43,7 @@ test('analyzer presents Free analysis and Coming soon Premium with a hidden priv
 test('browser uploads retain the Free quota tier and request private compute only after a server capability', () => {
   const client = read('assets/aws-client.js');
   assert.match(client, /const cpuAnalysisEnabled = config\.cpuAnalysisEnabled === true/);
-  assert.match(client, /const ready = Boolean\(backendReady && auth && file && !tooLarge && !busy && !pausedJobId && cpuAnalysisEnabled && !block\)/);
+  assert.match(client, /const ready = Boolean\(backendReady && auth && file && !tooLarge && !nameIssue && !busy && !pausedJobId && cpuAnalysisEnabled && !block\)/);
   assert.match(client, /if \(!cpuAnalysisEnabled\) return;/);
   assert.match(client, /size_bytes: sourceFile\.size, tier: 'free'/);
   assert.match(client, /premiumPreviewAvailable\(\) && ui\.premiumToggle\?\.checked === true/);

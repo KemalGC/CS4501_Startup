@@ -323,11 +323,11 @@ class WeeklyAllowanceTests(unittest.TestCase):
         self.assertEqual(future.exception.code, "allowance_clock_unavailable")
         self.assertEqual(len(self.ddb.jobs), 1)
 
-    def test_weekly_mode_does_not_enable_premium_or_change_global_admission_caps(self):
+    def test_weekly_mode_does_not_enable_premium_or_change_submission_counts(self):
         with self.assertRaises(ApiError) as disabled:
             self.backend.start_upload("alice", {**self.body, "tier": "paid"})
         self.assertEqual(disabled.exception.code, "billing_not_configured")
-        self.assertEqual((self.cfg.cpu_global_daily_limit, self.cfg.cpu_global_monthly_limit), (5, 50))
+        self.assertEqual((self.cfg.cpu_global_daily_limit, self.cfg.cpu_global_monthly_limit), (15, 50))
 
 
 class AllowanceConfigurationTests(unittest.TestCase):
@@ -345,6 +345,8 @@ class AllowanceConfigurationTests(unittest.TestCase):
         self.assertEqual(json.loads(response["body"]), {
             "status": "ok", "quota_ledger_version": 1,
             "free_allowance": {"policy_version": "lifetime-v1", "period_seconds": None, "limit_bytes": 200_000_000, "max_video_bytes": 100_000_000},
+            "feedback": {"policy_version": "weekly-v1", "cooldown_seconds": 604800, "sign_in_required": True},
+            "analysis_admission": {"policy_version": "account-v1", "scope": "account", "daily_limit": 15, "monthly_limit": 50},
         })
 
     def test_active_health_announces_seven_days_and_300_decimal_mb(self):

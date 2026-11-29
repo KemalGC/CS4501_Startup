@@ -22,7 +22,7 @@ function links(src) {
   return [...src.matchAll(/<a href="([^"]+)"(?: aria-current="page")?>([^<]+)<\/a>/g)]
     .map(match => [match[1], match[2]]);
 }
-test('top navigation, mobile navigation, and analyzer CTA remain identical across every page', () => {
+test('top navigation, mobile navigation, and account controls remain consistent across every page', () => {
   for (const [path,active] of pages) {
     const html = readFileSync(new URL('../' + path, import.meta.url), 'utf8');
     const desktop = navHTML(html, /<nav class="main-nav" aria-label="Primary navigation">([\s\S]*?)<\/nav>/);
@@ -33,7 +33,13 @@ test('top navigation, mobile navigation, and analyzer CTA remain identical acros
     assert.equal((mobile.match(/aria-current="page"/g) || []).length, 1);
     assert.match(desktop, new RegExp('<a href="[^"]+" aria-current="page">' + active + '<\\/a>'));
     assert.match(mobile, new RegExp('<a href="[^"]+" aria-current="page">' + active + '<\\/a>'));
-    assert.match(html, /<a class="pill pill-coral" href="\/demos\/#analysis-studio">Analyze a video/);
+    assert.match(html, /id="site-sign-in" href="\/demos\/\?login=analyzer"/);
+    assert.match(html, /id="site-account-name"/);
+    assert.match(html, /id="site-sign-out" type="button">Sign out/);
+    assert.match(html, /<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M2 10c5-6 10-6 15 0s10 6 16 0M2 18/);
+    assert.doesNotMatch(html, /class="strokesense-mark"/);
+    assert.match(html, /id="site-account-status" role="img" aria-label="Signed in" title="Signed in" hidden/);
+    assert.ok(html.indexOf('/assets/session.js') < html.indexOf('/assets/account-header.js'));
     assert.doesNotMatch(desktop, /AWS analyzer|Live website/);
   }
 });

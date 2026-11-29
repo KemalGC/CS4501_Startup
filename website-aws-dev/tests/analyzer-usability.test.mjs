@@ -54,6 +54,7 @@ function page({ signedIn = true, savedJob = '', request = async () => response({
       if (url.endsWith('/account')) return response({ allowance: { policy_version: 'weekly-v1',
         limit_bytes: 300_000_000, remaining_bytes: 300_000_000, reserved_bytes: 0, used_bytes: 0,
         period_seconds: 604800, period_start: null, period_end: null } });
+      if (url.startsWith(apiBase + '/analysis/jobs?')) return response({ jobs: [], next_cursor: null });
       return request(url, options);
     },
     URL: TestURL, URLSearchParams, AbortController, Blob, Date, Promise, setTimeout, clearTimeout
@@ -165,7 +166,7 @@ test('busy uploads keep authentication and the submitted review choice stable', 
   release();
   await running;
   assert.equal(app.element('google-logout').disabled, false);
-  assert.match(app.element('upload-feedback').textContent, /shared daily or monthly analysis limit/);
+  assert.match(app.element('upload-feedback').textContent, /analysis service is temporarily limiting new submissions/);
 });
 
 test('an inaccessible saved report clears polling state without exposing provider diagnostics', async () => {
@@ -232,7 +233,7 @@ test('the deployed free allowance denial explains the limit and stops before sub
   await app.click('run-analysis');
   assert.match(app.element('upload-feedback').textContent, /remaining 300 MB free allowance/);
   assert.match(app.element('upload-feedback').textContent, /smaller video/);
-  const uploads = app.requests.filter(item => !item.url.endsWith('/account'));
+  const uploads = app.requests.filter(item => item.options.method === 'POST');
   assert.equal(uploads.length, 1);
   assert.equal(uploads[0].url, apiBase + '/uploads/start');
   assert.equal(app.storage.has(jobKey), false);

@@ -20,14 +20,17 @@ and private preview activation use [PREMIUM_PREVIEW.md](PREMIUM_PREVIEW.md).
 2. **API Gateway HTTP API** validates Cognito JWTs for all user operations;
    a small **Lambda** owns sessions, upload integrity, records, quotas,
    short-lived presigned S3 URLs, Batch submission and status polling. An
-   explicitly public, throttled `/feedback` route stores anonymous usability
-   ratings and optional comments in a separate private DynamoDB table.
+   authenticated, throttled `/feedback` route stores usability ratings and
+   optional comments with an atomic seven-day account cooldown in a separate
+   private DynamoDB table.
 3. The browser uploads directly to a private **S3** bucket with multipart PUTs.
    This avoids API Gateway's 10 MB request-body limitation and makes 750 MB
    paid videos possible without proxying through Lambda or Vercel.
 4. **DynamoDB** on-demand stores per-user counters and each job's owner,
    upload reservation, completion state and report expiration. The API uses
-   conditional/transactional writes to avoid shared quotas and double charges.
+   conditional/transactional writes to enforce each account's allowance and
+   prevent double charges. Analysis submission counts are separate per Cognito
+   account: 15 per UTC day and 50 per UTC calendar month by default.
 5. **AWS Batch on Fargate** queues CPU-only jobs (2 vCPU, 4 GiB RAM). Its
    managed compute environment uses existing public subnets with outbound-only
    security groups and a public IP assigned to ephemeral containers, without
@@ -245,8 +248,8 @@ fresh `terraform plan -out` against the current remote state before any apply.
 ## API contract and frontend configuration
 
 All video, account, analysis and report routes require Cognito JWT authorization
-at API Gateway *and* server-side ownership checks in Lambda. Only `GET /health`
-and `POST /feedback` are public:
+at API Gateway *and* server-side ownership checks in Lambda. Feedback also
+requires sign-in; only `GET /health` is public:
 
 | Method | Route | Purpose |
 | --- | --- | --- |
@@ -258,13 +261,17 @@ and `POST /feedback` are public:
 | GET | `/analysis/jobs/{id}` | Fetch own job state and reconcile Batch completion/failure |
 | GET | `/reports/{id}` | Return short-lived link only for own unexpired report |
 | GET | `/health` | Public no-user-data liveness check |
-| POST | `/feedback` | Public 1–5 usability rating, optional ≤1000-character comment; no user/video records exposed |
+| GET | `/feedback` | Signed-in account's review eligibility and next available date |
+| POST | `/feedback` | Signed-in 1–5 usability rating, optional ≤1000-character comment; one accepted review per seven days |
 
 `/feedback` has 1 request/second API Gateway route throttling (burst 4), plus
-atomic DynamoDB caps of 10 submissions/source IP/day and 100 globally/day.
+an atomic seven-day cooldown per verified Cognito account and daily DynamoDB
+caps of 10 submissions/source IP/day and 100 globally/day.
 The source IP is hashed and used only for a short-lived daily rate counter;
 feedback entries store no raw source IP, account ID or email and expire after
-approximately 90 days. There is no public feedback-reading API.
+approximately 90 days. Account cooldowns use separate hashed keys. There is no
+feedback-content-reading API. See [REVIEW_COOLDOWN.md](REVIEW_COOLDOWN.md) for the
+bounded API deployment and Terraform reconciliation.
 
 After infrastructure deployment the `terraform output` values are the
 appropriate frontend *public* environment settings:
@@ -336,7 +343,7 @@ to unreserved (`-1`):
 While unreserved, requests are rate-limited by the HTTP API stage
 (20 req/s, burst 40), plus a stricter feedback-only route limit
 (1 req/s, burst 4). JWT authorization protects every route except
-`GET /health` and `POST /feedback`. These limits reduce abuse but are
+`GET /health`. These limits reduce abuse but are
 not account spending caps. Check the quota with
 `aws lambda get-account-settings`. Once the Service Quotas "Concurrent
 executions" value (`L-B99A9384`) is raised, set the variables (for example
@@ -371,7 +378,8 @@ executions" value (`L-B99A9384`) is raised, set the variables (for example
    with appropriate AWS read-only credentials and after provider installation.
 6. The operator-only worker smoke test is complete. **Do not enable public
    analysis or apply unreviewed infrastructure changes** until verifying the
-   global 5/day and 50/month admission caps, the 10-vCPU five-job ceiling,
+   per-account 15/day and 50/month submission allowances, the separate
+   10-vCPU simultaneous execution ceiling,
    refund behavior, cost alerts, and browser-to-report flow. Keep paid/GPU
    processing disabled.
 
@@ -410,11 +418,12 @@ secure state procedure above before any actual deployment.
       user-owned clips and never reports success without output.
 - [ ] Free 300 MB lifetime limit works with concurrent browser sessions;
       failed/aborted/expired uploads and failed jobs refund deterministically.
-- [ ] Global CPU limits reject a sixth submission on the same UTC day and a
-      51st in the same UTC month, including across separate Cognito accounts;
-      five 2-vCPU jobs do not exceed the 10-vCPU compute cap.
-- [ ] Anonymous `/feedback` accepts 1–5 ratings and optional comments, safely
-      rejects malformed/spam submissions, and cannot expose private feedback.
+- [ ] Per-account analysis limits reject a 16th submission on the same UTC day
+      and a 51st in the same UTC month for that account. Another Cognito account
+      retains its own 15/day and 50/month allowance. The separate 10-vCPU
+      compute capacity still limits simultaneous execution.
+- [ ] Authenticated `/feedback` accepts 1–5 ratings and optional comments,
+      atomically rejects repeats within seven days, and exposes no review contents.
 - [ ] Expired report downloads return a useful 4xx message; own reports work,
       other users' job IDs never grant access to another report.
 - [ ] 750 MB paid uploads and paid-credit ledger are implemented and tested;

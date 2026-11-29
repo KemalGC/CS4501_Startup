@@ -8,6 +8,8 @@
   const PKCE_KEY = 'strokesense-aws-dev-pkce';
   const ACTIVE_JOB_KEY = 'strokesense-aws-dev-active-job';
   const LIBRARY_RETURN_PATH = '/library/';
+  const LOGIN_RETURN_PATHS = Object.freeze({ library: LIBRARY_RETURN_PATH,
+    feedback: '/feedback/', home: '/', admin: '/admin/', analyzer: '/demos/' });
   const PUBLIC_SAMPLE_ID = 'rowing-20s-v1';
   const $ = id => document.getElementById(id);
   const ui = {
@@ -24,6 +26,7 @@
     input: $('video-upload'), dropzone: $('dropzone'), fileReview: $('file-review'),
     adminConsent: $('allow-admin-review'),
     fileName: $('selected-file-name'), fileSize: $('selected-file-size'),
+    analysisName: $('analysis-name'), nameFeedback: $('analysis-name-feedback'),
     clear: $('clear-file'), video: $('local-preview'), run: $('run-analysis'),
     cancel: $('cancel-upload'), resume: $('resume-analysis'), helper: $('run-helper'), feedback: $('upload-feedback'),
     progress: $('analysis-progress'), progressBar: $('analysis-progress-bar'),
@@ -57,6 +60,7 @@
   let privateContentToken = '';
   let pausedJobId = '';
   let lastFileError = '';
+  let lastNameError = '';
   let signInPending = false;
   let selectionRevision = 0;
   let selectedPublicSample = false;
@@ -113,7 +117,65 @@
   function limit() { return FREE_VIDEO_BYTES; }
   function formatMB(bytes) { return (bytes / 1_000_000).toFixed(1).replace(/\.0$/, '') + ' MB'; }
 
+  function selectedAnalysisName() {
+    return String(ui.analysisName?.value ?? file?.name ?? '').normalize('NFKC').trim();
+  }
+  function analysisNameError() {
+    if (!file) return '';
+    const value = selectedAnalysisName();
+    if (!value || value === '.' || value === '..') return 'Enter a name for this analysis.';
+    if (Array.from(value).length > 128) return 'Use 128 characters or fewer for the analysis name.';
+    if (/[\\/\p{C}]/u.test(value)) return 'Use a visible analysis name without slashes or control characters.';
+    return lastNameError;
+  }
+  function renderAnalysisName() {
+    const message = analysisNameError();
+    if (ui.analysisName) {
+      ui.analysisName.disabled = busy || Boolean(pausedJobId) || !file;
+      ui.analysisName.setAttribute?.('aria-invalid', String(Boolean(message)));
+    }
+    if (ui.nameFeedback) {
+      ui.nameFeedback.textContent = message;
+      ui.nameFeedback.hidden = !message;
+    }
+    return message;
+  }
+  function nameKey(value) {
+    return typeof value === 'string' ? value.normalize('NFKC').trim().toLowerCase() : '';
+  }
+  async function checkAnalysisName(name, signal) {
+    // Names are display metadata; storage and processing use unique job IDs.
+    // This owner-only UX check avoids confusing duplicate titles before any
+    // upload allowance is reserved. It is not a cross-tab uniqueness lock.
+    let cursor = '';
+    const seen = new Set();
+    for (let page = 0; page < 100; page += 1) {
+      let result;
+      try {
+        result = await api('/analysis/jobs?limit=50' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), { signal });
+      } catch (error) {
+        if (signal.aborted || error?.status === 401) throw error;
+        throw Error('Could not check your existing analysis names. Check your connection and try again. Your video has not been uploaded.');
+      }
+      if (!Array.isArray(result?.jobs) || (result.next_cursor != null && typeof result.next_cursor !== 'string')) {
+        throw Error('Could not check your existing analysis names. Please refresh and try again. Your video has not been uploaded.');
+      }
+      if (result.jobs.some(job => job && /^[a-f0-9]{32}$/.test(job.job_id) &&
+          !['aborted', 'deleting'].includes(String(job.status).toLowerCase()) && nameKey(job.filename) === nameKey(name))) {
+        const error = Error('An analysis with this name already exists. Change the analysis name above, then select Start analysis.');
+        error.code = 'duplicate_analysis_name';
+        throw error;
+      }
+      if (!result.next_cursor) return;
+      if (result.next_cursor.length > 8192 || seen.has(result.next_cursor)) break;
+      cursor = result.next_cursor;
+      seen.add(cursor);
+    }
+    throw Error('Your full analysis history could not be checked. Please try again later. Your video has not been uploaded.');
+  }
+
   function readAuth() {
+    if (window.StrokeSenseSession) return window.StrokeSenseSession.get();
     try {
       const result = JSON.parse(sessionStorage.getItem(AUTH_KEY) || 'null');
       return result && result.accessToken && result.expiresAt > Date.now() + 15_000 ? result : null;
@@ -142,6 +204,10 @@
     if (!accountToken || accountToken !== readAuth()?.accessToken) return null;
     const value = accountSnapshot?.admission;
     if (!value || typeof value.allowed !== 'boolean') return null;
+    const personal = value.scope === 'account' && value.policy_version === 'account-v1';
+    // Older APIs returned service-wide counters without a policy or scope.
+    // Keep their safety gate, but never display those counts as this user's.
+    if (!personal && (Object.hasOwn(value, 'scope') || Object.hasOwn(value, 'policy_version'))) return null;
     for (const period of [value.daily, value.monthly]) {
       if (!period || !['limit', 'used', 'remaining', 'resets_at'].every(key =>
         Number.isSafeInteger(period[key]) && period[key] >= 0) || period.limit <= 0 ||
@@ -149,11 +215,20 @@
     }
     return value.allowed === (value.daily.remaining > 0 && value.monthly.remaining > 0) ? value : null;
   }
-  function sharedLimitMessage(admission) {
-    const period = admission.monthly.remaining === 0 ? 'monthly' : 'daily';
-    const reset = new Date(admission[period].resets_at * 1000).toLocaleString(undefined,
+  function accountAdmission(admission) {
+    return admission?.scope === 'account' && admission.policy_version === 'account-v1';
+  }
+  function submissionReset(timestamp) {
+    return new Date(timestamp * 1000).toLocaleString(undefined,
       { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    return 'The shared ' + period + ' submission limit has been reached. It resets ' + reset +
+  }
+  function submissionLimitMessage(admission) {
+    if (!accountAdmission(admission)) {
+      return 'The analysis service is temporarily limiting new submissions. Please try again later. Your upload allowance is shown separately, and existing analyses can still finish.';
+    }
+    const period = admission.monthly.remaining === 0 ? 'monthly' : 'daily';
+    return 'Your account has reached its ' + period + ' limit of ' + admission[period].limit +
+      ' analysis submissions. It resets ' + submissionReset(admission[period].resets_at) +
       '. You can still view previous reports and check analyses already in progress.';
   }
   function analysisBlock() {
@@ -169,9 +244,11 @@
           : 'This video is ' + formatMB(file.size) + ', but only ' + formatRemaining(balance.remaining_bytes) +
             ' remains. Choose a smaller video or wait for your allowance to renew.' };
     }
-    if (admission && !admission.allowed) return { label: 'Shared limit reached', message: sharedLimitMessage(admission) };
-    if (admissionFailure?.token === token) return { label: admissionFailure.code === 'analysis_limit_reached'
-      ? 'Shared limit reached' : admissionFailure.code === 'free_quota_exhausted' ? 'Not enough allowance' : 'Refresh allowance',
+    if (admission && !admission.allowed) return { label: accountAdmission(admission) ? 'Your analysis limit reached' : 'Analysis temporarily paused',
+      message: submissionLimitMessage(admission) };
+    if (admissionFailure?.token === token) return { label: admissionFailure.code === 'account_analysis_limit_reached'
+      ? 'Your analysis limit reached' : admissionFailure.code === 'analysis_limit_reached'
+        ? 'Analysis temporarily paused' : admissionFailure.code === 'free_quota_exhausted' ? 'Not enough allowance' : 'Refresh allowance',
       message: admissionFailure.message };
     // Only an absent route on the older API may use its existing atomic upload
     // authorization. Unreadable or malformed current account data fails closed.
@@ -241,6 +318,7 @@
     }
   }
   async function refreshAccount() {
+    if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
     const request = ++accountRequest;
     const token = readAuth()?.accessToken;
     if ((privateContentToken && privateContentToken !== token) || (accountToken && accountToken !== token)) {
@@ -277,6 +355,7 @@
         const admission = admissionSnapshot();
         if ((admissionFailure.code === 'free_quota_exhausted' && balance) ||
             (admissionFailure.code === 'analysis_limit_reached' && admission?.allowed) ||
+            (admissionFailure.code === 'account_analysis_limit_reached' && accountAdmission(admission) && admission.allowed) ||
             (admissionFailure.code === 'analysis_limit_unavailable' && admission)) admissionFailure = null;
       }
     } catch (error) {
@@ -314,21 +393,24 @@
     history.replaceState(null, '', redirectUri + (remaining ? '?' + remaining : '') + window.location.hash);
   }
   function acceptLibraryLoginRequest() {
-    // The library links to /demos/?login=library because /demos/ is the
-    // Cognito callback already authorized for this OAuth client.
+    // Every page returns through the one registered /demos/ OAuth callback.
+    // Only these fixed same-origin destinations can follow a valid callback.
     // Remove the one-shot flag before leaving for Google, avoiding loops.
     const query = new URLSearchParams(window.location.search);
-    if (query.get('login') !== 'library' || query.has('code') || query.has('error')) return false;
+    const loginTarget = query.get('login');
+    const returnPath = Object.hasOwn(LOGIN_RETURN_PATHS, loginTarget) ? LOGIN_RETURN_PATHS[loginTarget] : '';
+    if (!returnPath || query.has('code') || query.has('error')) return '';
     query.delete('login');
     const rest = query.toString();
     history.replaceState(null, '', redirectUri + (rest ? '?' + rest : '') + window.location.hash);
-    return true;
+    return returnPath;
   }
   function forgetActiveJob(jobId) {
     if (jobId && readActiveJobId() !== jobId) return;
     try { sessionStorage.removeItem(ACTIVE_JOB_KEY); } catch (_) {}
   }
   function clearAuth() {
+    window.StrokeSenseSession?.clear();
     try { sessionStorage.removeItem(AUTH_KEY); } catch (_) {}
     forgetActiveJob();
     clearReport();
@@ -354,7 +436,9 @@
 
   function render() {
     const auth = readAuth();
+    window.StrokeSenseHeader?.setBusy(busy || signInPending);
     renderAccount();
+    const nameIssue = renderAnalysisName();
     const block = analysisBlock();
     const admission = admissionSnapshot();
     ui.fileLimit.textContent = 'Up to ' + formatMB(limit());
@@ -374,15 +458,21 @@
       ui.backendStatus.textContent = 'Analysis is temporarily paused';
       ui.backendDetail.textContent = 'You can still preview your video and view previous reports. Please check back later to start a new analysis.';
     } else {
-      ui.backendStatus.textContent = admission && !admission.allowed ? 'Shared analysis limit reached' : 'Video analysis · limited beta';
-      ui.backendDetail.textContent = admission ? admission.allowed
-        ? admission.daily.remaining + ' of ' + admission.daily.limit + ' daily submissions and ' +
-          admission.monthly.remaining + ' of ' + admission.monthly.limit + ' monthly submissions remain across all accounts.'
-        : sharedLimitMessage(admission)
-        : 'Up to 5 submissions per day and 50 per month across all accounts. If the shared limit is reached, please try again later.';
+      ui.backendStatus.textContent = admission && !admission.allowed
+        ? accountAdmission(admission) ? 'Your analysis limit reached' : 'Analysis temporarily paused'
+        : 'Video analysis · limited beta';
+      ui.backendDetail.textContent = admission && !admission.allowed
+        ? submissionLimitMessage(admission)
+        : accountAdmission(admission)
+          ? 'Your account: ' + admission.daily.remaining + ' of ' + admission.daily.limit + ' submissions left today · ' +
+            admission.monthly.remaining + ' of ' + admission.monthly.limit + ' left this month. Daily limit resets ' +
+            submissionReset(admission.daily.resets_at) + '; monthly limit resets ' + submissionReset(admission.monthly.resets_at) + '.'
+          : auth
+            ? 'Your upload allowance is shown below. Submission availability is checked before each analysis.'
+            : 'Sign in to see your own remaining upload allowance and analysis limits.';
     }
     const tooLarge = file && file.size > limit();
-    const ready = Boolean(backendReady && auth && file && !tooLarge && !busy && !pausedJobId && cpuAnalysisEnabled && !block);
+    const ready = Boolean(backendReady && auth && file && !tooLarge && !nameIssue && !busy && !pausedJobId && cpuAnalysisEnabled && !block);
     ui.input.disabled = busy;
     ui.clear.disabled = busy;
     if (ui.chooseVideo) ui.chooseVideo.disabled = busy || Boolean(pausedJobId);
@@ -408,6 +498,8 @@
         : 'Sign in again to check your existing analysis. You do not need to upload the video again.';
     } else if (lastFileError) {
       ui.helper.textContent = lastFileError;
+    } else if (nameIssue) {
+      ui.helper.textContent = nameIssue;
     } else if (!backendReady) {
       ui.helper.textContent = 'Analysis is temporarily unavailable. Your video has not been uploaded.';
     } else if (!cpuAnalysisEnabled) {
@@ -438,6 +530,8 @@
     file = null;
     selectedPublicSample = false;
     lastFileError = '';
+    lastNameError = '';
+    if (ui.analysisName) ui.analysisName.value = nextFile?.name || '';
     clearReport();
     if (!pausedJobId) ui.progress.hidden = true;
     ui.video.hidden = true;
@@ -510,7 +604,7 @@
       try {
         sessionStorage.setItem(PKCE_KEY, JSON.stringify({
           verifier, state, createdAt: Date.now(),
-          returnTo: returnTo === LIBRARY_RETURN_PATH ? LIBRARY_RETURN_PATH : '',
+          returnTo: Object.values(LOGIN_RETURN_PATHS).includes(returnTo) ? returnTo : '',
           // Only the fixed public clip survives a redirect. Never persist
           // private video bytes, filenames, or a caller-supplied media URL.
           publicSample: selectedPublicSample ? PUBLIC_SAMPLE_ID : ''
@@ -567,17 +661,18 @@
         denied.oauthCode = result.error;
         throw denied;
       }
-      sessionStorage.setItem(AUTH_KEY, JSON.stringify({
-        accessToken: result.access_token, idToken: result.id_token || '',
-        expiresAt: Date.now() + Math.max(0, Number(result.expires_in || 3600) - 60) * 1000
-      }));
+      if (window.StrokeSenseSession) window.StrokeSenseSession.saveTokens(result);
+      else sessionStorage.setItem(AUTH_KEY, JSON.stringify({
+          accessToken: result.access_token, idToken: result.id_token || '',
+          expiresAt: Date.now() + Math.max(0, Number(result.expires_in || 3600) - 60) * 1000
+        }));
       signInFeedback('Google sign-in successful.', 'success');
       restorePublicSample = pending.publicSample === PUBLIC_SAMPLE_ID && !pending.returnTo;
       // Return only to this fixed same-origin path, never an arbitrary URL
       // supplied in a query string. The stored intent is used only after
       // OAuth state and PKCE verification have succeeded.
-      if (pending.returnTo === LIBRARY_RETURN_PATH) {
-        window.location.replace(LIBRARY_RETURN_PATH);
+      if (Object.values(LOGIN_RETURN_PATHS).includes(pending.returnTo)) {
+        window.location.replace(pending.returnTo);
         return;
       }
     } catch (error) {
@@ -588,6 +683,7 @@
   }
 
   async function api(path, { method = 'GET', body, signal } = {}) {
+    if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
     const auth = readAuth();
     if (!auth) throw Error('Your sign-in expired. Sign in with Google again.');
     if (!apiBase) throw Error('Analysis is temporarily unavailable. Please try again later.');
@@ -609,11 +705,12 @@
         free_quota_exhausted: window.StrokeSenseAllowance?.isWeekly
           ? 'This video exceeds your remaining 300 MB weekly allowance. Try a smaller video or wait for your next seven-day period.'
           : 'This video exceeds your remaining 300 MB free allowance. Try a smaller video if you have allowance left.',
-        analysis_limit_reached: 'The shared daily or monthly analysis limit has been reached. Please try again later.',
+        account_analysis_limit_reached: 'Your account has reached its daily or monthly analysis limit. Refresh to see when you can submit again.',
+        analysis_limit_reached: 'The analysis service is temporarily limiting new submissions. Please try again later. Your personal upload allowance is shown separately.',
         analysis_limit_unavailable: 'Analysis availability could not be checked. Please refresh before starting a new analysis.',
         video_too_large: 'This video exceeds the 100 MB limit. Trim or compress it before trying again.',
         unsupported_media_type: 'Choose an MP4, MOV, or WebM video.',
-        invalid_filename: 'Rename this video using 128 characters or fewer, then try again.',
+        invalid_filename: 'Edit the analysis name above using 128 visible characters or fewer, then try again.',
         upload_expired: 'This upload expired. Please select the video and try again.',
         submission_uncertain: 'We could not confirm the submission. Check this analysis status before uploading the video again.',
         report_expired: 'This online report has expired. Use your downloaded copy or analyze the video again.',
@@ -631,6 +728,7 @@
         // Let the owner sign in again without losing the existing job ID.
         // clearAuth() is reserved for explicit sign-out because it forgets jobs.
         try { sessionStorage.removeItem(AUTH_KEY); } catch (_) {}
+        window.StrokeSenseSession?.invalidate(auth.accessToken);
         window.StrokeSenseRecentAnalyses?.signedOut();
       }
       throw error;
@@ -695,9 +793,15 @@
         if (target.protocol !== 'https:') throw Error('The upload URL is not secure.');
         const start = (partNumber - 1) * partSize;
         const end = Math.min(partNumber * partSize, sourceFile.size);
-        const response = await fetch(target.toString(), {
-          method: 'PUT', body: sourceFile.slice(start, end), signal
-        });
+        let response;
+        try {
+          response = await fetch(target.toString(), {
+            method: 'PUT', body: sourceFile.slice(start, end), signal
+          });
+        } catch (error) {
+          if (signal.aborted) throw error;
+          throw Error('The connection to private video storage was interrupted. Your video is still selected. Check your connection and try again; if it continues, report it through Feedback.');
+        }
         if (!response.ok) throw Error('Part of the video could not be uploaded. Check your connection and try again.');
         const etag = response.headers.get('ETag');
         if (!etag) throw Error('The upload could not be verified. Please try again or report the problem through Feedback.');
@@ -819,14 +923,17 @@
   }
 
   async function startAnalysis() {
+    if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
     if (busy || pausedJobId || !backendReady || !readAuth() || !file || file.size > limit()) { render(); return; }
     if (!cpuAnalysisEnabled) return;
     if (analysisBlock()) { render(); return; }
+    if (analysisNameError()) { render(); ui.analysisName?.focus?.(); return; }
     const token = readAuth().accessToken;
+    const analysisName = selectedAnalysisName();
     busy = true;
     render();
-    // Refresh before reserving bytes: another tab or another account may have
-    // consumed the allowance or shared submission capacity since page load.
+    // Refresh before reserving bytes: another tab or device on this account
+    // may have used allowance or submitted an analysis since page load.
     await refreshAccount();
     if (readAuth()?.accessToken !== token || analysisBlock()) {
       busy = false;
@@ -843,11 +950,15 @@
     ui.cancel.hidden = false;
     render();
     try {
+      progress('Checking analysis name', null, 'Checking your private history before uploading this video.', 'upload');
+      await checkAnalysisName(analysisName, abortController.signal);
+      if (abortController.signal.aborted) throw Error('Upload cancelled.');
+      if (readAuth()?.accessToken !== token) throw Error('Your sign-in changed. Sign in again before starting this analysis.');
       progress('Preparing secure upload', null, 'Checking your remaining allowance and preparing a private upload.', 'upload');
       const sourceFile = file;
       const upload = await api('/uploads/start', {
         method: 'POST', body: {
-          filename: sourceFile.name, content_type: sourceFile.type || 'application/octet-stream',
+          filename: analysisName, content_type: sourceFile.type || 'application/octet-stream',
           size_bytes: sourceFile.size, tier: 'free',
           ...(usePremiumPreview ? { compute_mode: 'premium_preview' } : {}),
           allow_admin_review: ui.adminConsent.checked === true
@@ -855,7 +966,7 @@
       });
       activeVideoId = upload.video_id;
       void refreshAccount();
-      window.StrokeSenseRecentAnalyses?.notifySubmitted(upload.video_id, sourceFile.name, 'uploading');
+      window.StrokeSenseRecentAnalyses?.notifySubmitted(upload.video_id, analysisName, 'uploading');
       const parts = await uploadMultipart(upload, abortController.signal, sourceFile);
       progress('Verifying uploaded video', null, 'All parts transferred. Verifying your video before analysis.', 'upload');
       await api('/uploads/complete', {
@@ -873,13 +984,14 @@
       jobSubmitted = true;
       submissionAttempted = false;
       rememberActiveJob(job.job_id);
-      window.StrokeSenseRecentAnalyses?.notifySubmitted(job.job_id, sourceFile.name);
+      window.StrokeSenseRecentAnalyses?.notifySubmitted(job.job_id, analysisName);
       activeVideoId = null;
       ui.cancel.hidden = true;
       feedback('Your video is uploaded and queued. You can return to My Analyses to check progress.', 'success');
       await waitForAnalysis(job.job_id, abortController.signal);
     } catch (error) {
-      if (['free_quota_exhausted', 'analysis_limit_reached', 'analysis_limit_unavailable'].includes(error?.code)) {
+      if (['duplicate_analysis_name', 'invalid_filename'].includes(error?.code)) lastNameError = error.message;
+      if (['free_quota_exhausted', 'account_analysis_limit_reached', 'analysis_limit_reached', 'analysis_limit_unavailable'].includes(error?.code)) {
         admissionFailure = { token, code: error.code, message: error.message + ' Select Refresh to check availability again.' };
       }
       // Losing the submit response (including cancellation) does not prove
@@ -899,10 +1011,13 @@
       }
       if (jobSubmitted && readActiveJobId()) pausedJobId = readActiveJobId();
       const cancelled = !jobSubmitted && abortController.signal.aborted;
-      feedback(cancelled ? 'Upload cancelled. Your video was not submitted for analysis.' :
-        error?.message || 'The upload could not be completed. Check your connection and try again.', cancelled ? '' : 'error');
-      stopProgress(cancelled ? 'Upload cancelled' : pausedJobId ? 'Status check paused' : 'Analysis stopped',
+      const networkFailure = error instanceof TypeError || /^(Failed to fetch|NetworkError|Load failed)$/i.test(error?.message || '');
+      feedback(cancelled ? 'Upload cancelled. Your video was not submitted for analysis.' : networkFailure
+        ? 'The connection to the analysis service was interrupted. Your video and analysis name are still selected. Check your connection and try again; if it continues, report it through Feedback.'
+        : error?.message || 'The upload could not be completed. Check your connection and try again.', cancelled ? '' : 'error');
+      stopProgress(cancelled ? 'Upload cancelled' : lastNameError ? 'Choose another analysis name' : pausedJobId ? 'Status check paused' : 'Analysis stopped',
         pausedJobId ? 'Use Check analysis status to reconnect to the same video without uploading it again.' :
+          lastNameError ? 'Edit the analysis name beside your selected video. No new analysis was submitted.' :
           'No analysis is currently being checked. You can choose a video and try again.',
         jobSubmitted ? 'analysis' : 'upload');
     } finally {
@@ -912,6 +1027,7 @@
       ui.cancel.hidden = true;
       ui.adminConsent.checked = false; // Each upload requires its own explicit opt-in.
       render();
+      if (lastNameError) ui.analysisName?.focus?.();
       void refreshAccount();
     }
   }
@@ -948,15 +1064,27 @@
   }
 
   ui.login.addEventListener('click', () => signIn());
-  ui.logout.addEventListener('click', () => {
+  function signOut() {
     if (busy) return;
     clearAuth();
     pausedJobId = '';
     ui.progress.hidden = true;
     signInFeedback('Signed out. Your saved analyses remain in your account.');
     render();
-  });
+  }
+  ui.logout.addEventListener('click', signOut);
+  window.StrokeSenseAuthActions = Object.freeze({ signIn, signOut });
   ui.input.addEventListener('change', () => setFile(ui.input.files[0]));
+  ui.analysisName?.addEventListener('input', () => {
+    if (busy) return;
+    const wasNameError = Boolean(lastNameError);
+    lastNameError = '';
+    if (wasNameError) {
+      feedback('Analysis name updated. Select Start analysis to check it and continue.');
+      if (!pausedJobId) ui.progress.hidden = true;
+    }
+    render();
+  });
   ui.chooseVideo?.addEventListener('click', () => {
     if (!busy && !pausedJobId) ui.input.click();
   });
@@ -1006,21 +1134,53 @@
     }
   });
   acceptLinkedJob();
-  const returnToLibrary = acceptLibraryLoginRequest();
+  const returnAfterLogin = acceptLibraryLoginRequest();
   render();
-  const startup = finishSignIn().then(() => {
+  let observedIdentity = window.StrokeSenseSession?.identity(readAuth()) || '';
+  window.addEventListener?.('strokesense:auth-changed', event => {
+    const auth = readAuth();
+    const identity = window.StrokeSenseSession?.identity(auth) || '';
+    if (auth && identity === observedIdentity) {
+      // Refreshing tokens does not change the owner of the current report,
+      // allowance, or in-progress analysis.
+      if (accountToken) accountToken = auth.accessToken;
+      if (privateContentToken) privateContentToken = auth.accessToken;
+      if (admissionFailure) admissionFailure.token = auth.accessToken;
+      render();
+      return;
+    }
+    if (observedIdentity || !auth) {
+      abortController?.abort();
+      clearReport();
+      accountRequest += 1;
+      accountSnapshot = null;
+      accountToken = '';
+      accountCheckedAt = null;
+      accountLoading = false;
+      legacyAccountEndpoint = false;
+      admissionFailure = null;
+      window.StrokeSenseRecentAnalyses?.signedOut();
+      if (auth || event?.detail?.reason !== 'expired') {
+        forgetActiveJob();
+        pausedJobId = '';
+      }
+    }
+    observedIdentity = identity;
+    render();
+  });
+  const startup = finishSignIn().then(async () => {
+    if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
     void refreshAccount();
     // The recent-history script may have loaded before Cognito finished the
     // code exchange, so refresh its owner-only view once tokens are available.
     window.StrokeSenseRecentAnalyses?.refresh();
-    if (returnToLibrary) {
-      // Clicking the sign-in control on the library either returns an
-      // already-authenticated visitor or starts the Google flow immediately.
+    if (returnAfterLogin) {
+      // A header sign-in either returns a remembered visitor or starts Google.
       if (readAuth()) {
-        window.location.replace(LIBRARY_RETURN_PATH);
+        window.location.replace(returnAfterLogin);
         return;
       }
-      return signIn(LIBRARY_RETURN_PATH);
+      return signIn(returnAfterLogin);
     }
     return resumeAnalysis();
   });

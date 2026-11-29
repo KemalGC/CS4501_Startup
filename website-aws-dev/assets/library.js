@@ -26,6 +26,7 @@
 
   let nextCursor = null;
   let loading = false;
+  let reloadAfterAuthChange = false;
   let itemCount = 0;
   let viewing = false;
   let viewerGeneration = 0;
@@ -43,7 +44,15 @@
   } catch (_) { /* Ignore invalid deep links. */ }
   const renderedIds = new Set();
 
+  function sameAccount(auth) {
+    const current = readAuth();
+    return Boolean(current && (window.StrokeSenseSession
+      ? window.StrokeSenseSession.identity(current) === window.StrokeSenseSession.identity(auth)
+      : current.accessToken === auth.accessToken));
+  }
+
   function readAuth() {
+    if (window.StrokeSenseSession) return window.StrokeSenseSession.get();
     try {
       const auth = JSON.parse(sessionStorage.getItem(AUTH_KEY) || 'null');
       if (auth && typeof auth.accessToken === 'string' && auth.accessToken &&
@@ -186,6 +195,7 @@
   async function watchAnnotatedVideo(job) {
     if (viewing || !job || !JOB_ID.test(job.job_id) || !reportAvailable(job) ||
         String(job.status || '').toLowerCase() !== 'succeeded') return;
+    if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
     const auth = readAuth();
     if (!auth) { signedOut('Your sign-in expired. Sign in again to watch your annotated video.'); return; }
     if (!apiBase) { setNotice('Video access is temporarily unavailable. Please try again later.', 'error'); return; }
@@ -211,8 +221,10 @@
         headers: { Authorization: 'Bearer ' + auth.accessToken }, signal: controller.signal
       });
       if (generation !== viewerGeneration) return;
+      if (!sameAccount(auth)) return;
       if (response.status === 401) {
         try { sessionStorage.removeItem(AUTH_KEY); } catch (_) {}
+        window.StrokeSenseSession?.invalidate(auth.accessToken);
         signedOut('Your sign-in expired. Sign in again to watch your annotated video.');
         return;
       }
@@ -274,6 +286,7 @@
   }
 
   async function revokeConsent(job, button, note) {
+    if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
     const auth = readAuth();
     if (!auth) { signedOut('Your session expired. Sign in again to manage review access.'); return; }
     if (!apiBase || loading || button.disabled || !JOB_ID.test(job.job_id)) return;
@@ -289,8 +302,10 @@
         body: JSON.stringify({ allow_admin_review: false }),
         signal: controller.signal
       });
+      if (!sameAccount(auth)) return;
       if (response.status === 401) {
         try { sessionStorage.removeItem(AUTH_KEY); } catch (_) {}
+        window.StrokeSenseSession?.invalidate(auth.accessToken);
         signedOut('Your session expired. Sign in again to manage review access.');
         return;
       }
@@ -317,6 +332,7 @@
     if (!window.confirm(
       'Permanently delete "' + displayFilename(job.filename) + '"? This removes the original upload, annotated video, coaching report, and library entry. It also unpublishes any shared copy. This cannot be undone. Deleting a completed analysis does not return the allowance it used. Previously downloaded copies cannot be recalled.'
     )) return;
+    if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
     const auth = readAuth();
     if (!auth) { signedOut('Please sign in again to delete this analysis.'); return; }
     if (!apiBase) { setNotice('Your library is temporarily unavailable. Please try again later.', 'error'); return; }
@@ -329,8 +345,10 @@
         method: 'POST', credentials: 'omit', cache: 'no-store',
         headers: { Authorization: 'Bearer ' + auth.accessToken }, signal: controller.signal
       });
+      if (!sameAccount(auth)) return;
       if (response.status === 401) {
         try { sessionStorage.removeItem(AUTH_KEY); } catch (_) {}
+        window.StrokeSenseSession?.invalidate(auth.accessToken);
         signedOut('Your sign-in expired. Sign in again to manage your library.');
         return;
       }
@@ -454,6 +472,8 @@
 
   async function loadHistory(reset = false) {
     if (loading) return;
+    if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
+    if (loading) return;
     const auth = readAuth();
     if (!auth) { signedOut(); return; }
     ui.account.textContent = accountLabel(auth);
@@ -484,8 +504,10 @@
         headers: { Authorization: 'Bearer ' + auth.accessToken },
         signal: controller.signal
       });
+      if (!sameAccount(auth)) return;
       if (response.status === 401) {
         try { sessionStorage.removeItem(AUTH_KEY); } catch (_) {}
+        window.StrokeSenseSession?.invalidate(auth.accessToken);
         signedOut('Your sign-in has expired. Sign in with Google again to see your analyses.');
         return;
       }
@@ -503,6 +525,7 @@
       }
       if (!response.ok) throw Error('The analysis list could not be loaded. Please try again later.');
       const payload = await response.json();
+      if (!sameAccount(auth)) return;
       if (!payload || !Array.isArray(payload.jobs)) throw Error('The analysis service returned an unexpected response.');
 
       for (const job of payload.jobs) {
@@ -531,6 +554,10 @@
       loading = false;
       ui.more.disabled = false;
       ui.refresh.disabled = false;
+      if (reloadAfterAuthChange) {
+        reloadAfterAuthChange = false;
+        void loadHistory(true);
+      }
     }
   }
 
@@ -561,6 +588,19 @@
       ? 'Temporary video access has expired. Select Refresh video access to continue.'
       : 'Playback failed. Select Refresh video access, or open the annotated video using the link below. If it still fails, the saved video may not be playable in this browser.';
     ui.refreshVideo.disabled = false;
+  });
+  let sessionIdentity = window.StrokeSenseSession?.identity(readAuth()) || '';
+  window.addEventListener?.('strokesense:auth-changed', () => {
+    const auth = readAuth();
+    const nextIdentity = window.StrokeSenseSession?.identity(auth) || '';
+    if (!auth || nextIdentity !== sessionIdentity) {
+      signedOut();
+      if (auth) {
+        if (loading) reloadAfterAuthChange = true;
+        else void loadHistory(true);
+      }
+    }
+    sessionIdentity = nextIdentity;
   });
   loadHistory(true);
 })();

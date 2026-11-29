@@ -25,7 +25,15 @@
   let loading = false;
   let refreshQueued = false;
 
+  function sameAccount(auth) {
+    const current = readAuth();
+    return Boolean(current && (window.StrokeSenseSession
+      ? window.StrokeSenseSession.identity(current) === window.StrokeSenseSession.identity(auth)
+      : current.accessToken === auth.accessToken));
+  }
+
   function readAuth() {
+    if (window.StrokeSenseSession) return window.StrokeSenseSession.get();
     try {
       const auth = JSON.parse(sessionStorage.getItem(AUTH_KEY) || 'null');
       return auth && typeof auth.accessToken === 'string' && auth.accessToken &&
@@ -95,6 +103,7 @@
   }
 
   async function previewReport(job, frame, label, disclosure, controller) {
+    if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
     const auth = readAuth();
     if (!auth || !apiBase) {
       label.textContent = 'Sign in again to open this private report.';
@@ -110,6 +119,7 @@
       if (!result.ok) throw Error(result.status === 410 || result.status === 404
         ? 'This report has expired or is unavailable.' : 'Report access was not granted.');
       const payload = await result.json();
+      if (!sameAccount(auth) || controller.signal.aborted) return;
       const signedUrl = safeReportUrl(payload?.download_url);
       if (!signedUrl) throw Error('The report service did not return a valid private link.');
       const response = await fetch(signedUrl.toString(), {
@@ -126,7 +136,7 @@
           typeof report.report_html !== 'string' || report.report_html.length > 24 * 1024 * 1024) {
         throw Error('Report data did not pass validation.');
       }
-      if (!disclosure.open || controller.signal.aborted) return;
+      if (!disclosure.open || controller.signal.aborted || !sameAccount(auth)) return;
       // The coaching report is third-party-like HTML: never interpolate it into
       // the parent DOM or grant it scripts, navigation, forms or same-origin.
       window.StrokeSenseAutoReportFrame?.attach(frame);
@@ -240,6 +250,8 @@
 
   async function refresh() {
     if (loading) { refreshQueued = true; return; }
+    if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
+    if (loading) { refreshQueued = true; return; }
     const auth = readAuth();
     if (!auth) { signedOut(); return; }
     ui.refresh.hidden = false;
@@ -255,11 +267,12 @@
         method: 'GET', credentials: 'omit', cache: 'no-store',
         headers: { Authorization: 'Bearer ' + auth.accessToken }, signal: controller.signal
       });
+      if (!sameAccount(auth)) return;
       if (response.status === 401) { signedOut(); return; }
       if (!response.ok) throw Error('Your previous analyses are temporarily unavailable.');
       const data = await response.json();
       if (!data || !Array.isArray(data.jobs)) throw Error('History returned an unexpected response.');
-      if (!readAuth() || readAuth().accessToken !== auth.accessToken) { signedOut(); return; }
+      if (!sameAccount(auth)) { signedOut(); return; }
       serverJobs = data.jobs.filter(job => job && JOB_ID.test(job.job_id));
       for (const job of serverJobs) {
         const optimistic = submittedJobs.get(job.job_id);
@@ -307,5 +320,15 @@
 
   ui.refresh.addEventListener('click', () => void refresh());
   window.StrokeSenseRecentAnalyses = { refresh, signedOut, notifySubmitted, notifyCompleted, notifyAborted };
+  let sessionIdentity = window.StrokeSenseSession?.identity(readAuth()) || '';
+  window.addEventListener?.('strokesense:auth-changed', () => {
+    const auth = readAuth();
+    const nextIdentity = window.StrokeSenseSession?.identity(auth) || '';
+    if (!auth || nextIdentity !== sessionIdentity) {
+      signedOut();
+      if (auth) void refresh();
+    }
+    sessionIdentity = nextIdentity;
+  });
   void refresh();
 })();

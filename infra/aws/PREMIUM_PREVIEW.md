@@ -14,7 +14,9 @@ the existing AWS-dev queue. This is not a subscription or a paid-credit grant.
 | Maximum video | 100 MB | 100 MB |
 | Report access | 3 days | 3 days |
 
-Both modes count toward the existing global job limits. Four CPUs is an
+Both modes count toward the same signed-in account's submission allowance
+(15/day and 50/month after the account-limit rollout). Another account's usage
+cannot consume these slots. Four CPUs is an
 allocation, not a promise of twice the speed or better model accuracy. The
 planned public Premium 3 GB/week allowance and billing are separate work.
 

@@ -20,6 +20,7 @@ let refreshController = null;
 let pendingVideoRestore = null;
 
 function currentAccessToken() {
+  if (window.StrokeSenseSession) return window.StrokeSenseSession.get()?.accessToken || '';
   try {
     const auth = JSON.parse(sessionStorage.getItem('strokesense-aws-dev-auth') || 'null');
     return auth?.expiresAt > Date.now() + 15_000 ? auth.accessToken : '';
@@ -63,6 +64,7 @@ function refreshIsCurrent(generation, accessToken) {
 }
 async function refreshAnnotatedVideo() {
   if (!currentMediaJob || renewing || !videoNote) return;
+  if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
   const accessToken = currentAccessToken();
   if (!accessToken) { videoNote.textContent = 'Sign in again to refresh your private annotated video.'; return; }
   const api = window.STROKESENSE_AWS_CONFIG?.apiBaseUrl;
@@ -85,6 +87,7 @@ async function refreshAnnotatedVideo() {
     if (!refreshIsCurrent(generation, accessToken)) return;
     if (response.status === 401) {
       try { sessionStorage.removeItem('strokesense-aws-dev-auth'); } catch (_) {}
+      window.StrokeSenseSession?.invalidate(accessToken);
       clearMedia();
       window.StrokeSenseRecentAnalyses?.signedOut();
       const notice = document.getElementById('upload-feedback');

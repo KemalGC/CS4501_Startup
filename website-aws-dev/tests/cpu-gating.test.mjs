@@ -8,7 +8,7 @@ const client = readFileSync(new URL('../assets/aws-client.js', import.meta.url),
 test('public CPU analysis stays unavailable until the explicit frontend switch is enabled', () => {
   assert.match(build, /cpuAnalysisEnabled: process\.env\.STROKESENSE_ENABLE_CPU_ANALYSIS === 'true'/);
   assert.match(client, /const cpuAnalysisEnabled = config\.cpuAnalysisEnabled === true/);
-  assert.match(client, /const ready = Boolean\(backendReady && auth && file && !tooLarge && !busy && !pausedJobId && cpuAnalysisEnabled && !block\)/);
+  assert.match(client, /const ready = Boolean\(backendReady && auth && file && !tooLarge && !nameIssue && !busy && !pausedJobId && cpuAnalysisEnabled && !block\)/);
   assert.match(client, /size_bytes: sourceFile\.size, tier: 'free'/);
   assert.doesNotMatch(client, /deepAnalysisEnabled|tierPaid|PAID_VIDEO_BYTES/);
   assert.match(client, /if \(!cpuAnalysisEnabled\) return/);
@@ -19,7 +19,7 @@ test('private job ID survives success and refresh, but is cleared on sign out or
   assert.match(client, /sessionStorage\.setItem\(ACTIVE_JOB_KEY, jobId\)/);
   assert.match(client, /forgetActiveJob\(jobId\)/);
   assert.match(client, /forgetActiveJob\(\);\s*clearReport\(\)/);
-  assert.match(client, /finishSignIn\(\)\.then\(\(\) => \{/);
+  assert.match(client, /finishSignIn\(\)\.then\(async \(\) => \{/);
   assert.match(client, /return resumeAnalysis\(\)/);
   assert.match(client, /waitForAnalysis\(jobId, abortController\.signal, \{ autoDownload: false \}\)/);
   assert.match(client, /90 \* 60 \* 1000/);

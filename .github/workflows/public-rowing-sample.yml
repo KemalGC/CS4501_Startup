@@ -16,7 +16,7 @@ permissions:
   contents: write
 jobs:
   build:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == 'KemalGC/CS4501_Startup'
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == 'KemalGC/CS4501_Startup' && github.event.pull_request.head.ref == 'feature/public-sample-report-20261129')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

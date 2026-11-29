@@ -114,7 +114,11 @@
     notice('Downloading the sample to your browser. Nothing has been uploaded.');
     try {
       const response = await fetch(SAMPLE.path, {
-        method: 'GET', credentials: 'omit', cache: 'no-cache', redirect: 'error',
+        // Match the same-origin video player's access to a protected preview.
+        // The fixed local asset may use its host's access cookie; app tokens
+        // are never attached, and cross-origin requests/redirects are refused.
+        method: 'GET', credentials: 'same-origin', mode: 'same-origin',
+        cache: 'no-cache', redirect: 'error',
         signal: request.controller.signal
       });
       if (!isCurrent(request)) throw Error('sample_cancelled');

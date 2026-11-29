@@ -211,8 +211,8 @@ test('the verified 20-second sample goes through real multipart upload, submissi
   assert.match(app.element('account-allowance-detail').textContent, /7\.8 MB used · 0 MB reserved/);
 });
 
-test('Google sign-in restores only the fixed public sample and still requires a separate Start analysis click', async () => {
-  const first = page({ signedIn: false });
+test('Google sign-in restores only the fixed public sample without forwarding preview-share parameters or starting analysis', async () => {
+  const first = page({ signedIn: false, search: '?_vercel_share=test-preview-share' });
   await first.sample();
   assert.equal(first.element('run-analysis').disabled, true);
   assert.equal(first.element('google-login').focused, true);
@@ -223,6 +223,8 @@ test('Google sign-in restores only the fixed public sample and still requires a 
   assert.equal(pending.publicSample, 'rowing-20s-v1');
   assert.deepEqual(Object.keys(pending).sort(), ['createdAt', 'publicSample', 'returnTo', 'state', 'verifier']);
   assert.equal(first.navigation.length, 1);
+  assert.equal(new URL(first.navigation[0]).searchParams.get('redirect_uri'), 'https://strokesense.example.test/demos/');
+  assert.doesNotMatch(first.navigation[0] + first.storage.get(pkceKey), /test-preview-share|_vercel_share/);
   const callback = page({ signedIn: false, storage: first.storage,
     search: '?code=test-code&state=' + encodeURIComponent(pending.state) });
   await eventually(() => callback.element('selected-file-name').textContent === sampleName);
@@ -230,6 +232,28 @@ test('Google sign-in restores only the fixed public sample and still requires a 
   assert.equal(callback.element('run-analysis').disabled, false);
   assert.equal(callback.posts().length, 0, 'an OAuth return must never start analysis automatically');
   assert.equal(callback.storage.has(pkceKey), false);
+});
+
+test('a protected same-origin sample uses the host access cookie while account requests retain bearer-only authorization', async () => {
+  const app = page({ intercept: (url, options) => {
+    if (url === samplePath && options.credentials !== 'same-origin') {
+      return new Response('<html>Preview authentication required</html>', {
+        status: 401, headers: { 'Content-Type': 'text/html' }
+      });
+    }
+    return undefined;
+  } });
+  await app.ready();
+  await app.sample();
+  const sample = app.requests.find(item => item.url === samplePath);
+  assert.equal(sample.options.mode, 'same-origin');
+  assert.equal(sample.options.redirect, 'error');
+  assert.equal(sample.options.headers, undefined);
+  assert.equal(sample.url.includes('?'), false);
+  const account = app.requests.find(item => item.url === apiBase + '/account');
+  assert.equal(account.options.credentials, 'omit');
+  assert.equal(account.options.headers.Authorization, 'Bearer test-access-token');
+  assert.equal(app.posts().length, 0);
 });
 
 test('a forged OAuth state, unknown sample ID, or newer local file cannot trigger sample restoration', async () => {

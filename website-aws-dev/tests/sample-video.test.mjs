@@ -127,7 +127,9 @@ test('sample selection downloads only on request, verifies bytes, and never subm
   assert.equal(ui.requests.length, 1);
   assert.equal(ui.requests[0].url, SAMPLE_PATH);
   assert.equal(ui.requests[0].options.method, 'GET');
-  assert.equal(ui.requests[0].options.credentials, 'omit');
+  assert.equal(ui.requests[0].options.credentials, 'same-origin');
+  assert.equal(ui.requests[0].options.mode, 'same-origin');
+  assert.equal(ui.requests[0].options.headers, undefined, 'the static sample never receives an app bearer token');
   assert.equal(ui.requests[0].options.redirect, 'error');
   assert.deepEqual(ui.digestCalls, [{ algorithm: 'SHA-256', length: SAMPLE_BYTES }]);
   assert.equal(ui.selected.length, 1);

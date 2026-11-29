@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "source_sha256": "05f0e673576a0ceb1f37eb83ca4a31ab9a0645f3535dc8432f0b56cb4a74186b",
+  "clip_seconds": 20,
+  "mode": "precomputed-full-result",
+  "fresh_tail_seconds_at_build": 4,
+  "report_sha256": "70d2d33805116c4dbc2a60ee11c82c48eeddf6ae7845926412838aa163f44a4b",
+  "annotated_sha256": "6fab3a52ff6300fd71746d8b05734bd57d185d387c7a8e16b32839a3a9b7146a"
+}

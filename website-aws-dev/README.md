@@ -44,6 +44,34 @@ the analyzer layout, and the no-backend state. Browser-based
 Google login requires an **HTTPS deployment** and a configured Cognito client;
 it will not work using the default blank configuration.
 
+## Public guest sample result (generated only from real analysis)
+
+The **guest sample** is a read-only demonstration tied to the fixed 20-second MP4.
+It never submits a job, creates AWS costs, uses private S3 URLs, or asks for Google
+sign-in. Personal footage and personal reports still require authentication.
+
+The guest result button remains hidden until a verified public bundle exists at
+`sample-media/public-results/`. That bundle must contain `manifest.json`,
+`report.html`, `metrics.json`, and `annotated.mp4`. The manifest is pinned to
+the shipped video SHA-256; an unrelated report must not be substituted.
+
+To generate a genuine bundle with the existing analyzer after installing
+`strokesense/requirements-demo-hosted.txt`, run from the repository root:
+
+```bash
+python website-aws-dev/build_public_sample.py
+```
+
+The script verifies the clip hash, calls the real CLI with
+`--prepared-sample-cache --fresh --fps 10 --dominant-crew`, recomputes the
+final four seconds of detections, then produces the report and annotated video
+for the **whole** clip. It refuses to publish incomplete output. The guest
+click opens this saved result; it does **not** claim to perform fresh inference
+per visitor. The GitHub Action `public-rowing-sample.yml` is configured to
+build and commit the artifact bundle on the feature branch. Review the generated
+files and their size before merging to a public deployment. No backend route,
+quota, authentication or worker is changed.
+
 ## Prepared sample and live allowance
 
 The prepared sample is the first **20.000 seconds** of the supplied rowing

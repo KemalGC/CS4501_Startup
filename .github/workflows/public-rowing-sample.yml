@@ -1,0 +1,50 @@
+name: Build verified public rowing sample
+on:
+  push:
+    branches: [feature/public-sample-report-20261129]
+    paths:
+      - '.github/workflows/public-rowing-sample.yml'
+      - 'website-aws-dev/build_public_sample.py'
+      - 'website-aws-dev/sample-media/rowing-20s.mp4'
+  pull_request:
+    branches: [aws-dev]
+    paths:
+      - '.github/workflows/public-rowing-sample.yml'
+      - 'website-aws-dev/build_public_sample.py'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == 'KemalGC/CS4501_Startup' && github.event.pull_request.head.ref == 'feature/public-sample-report-20261129')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+          ref: feature/public-sample-report-20261129
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pose analysis runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r strokesense/requirements-demo-hosted.txt
+          python -m pip install --upgrade "onnxruntime==1.32.0" "opencv-python-headless==4.14.0.94" "numpy==2.3.5"
+      - name: Generate verified public sample report and annotated video
+        run: python website-aws-dev/build_public_sample.py
+      - name: Validate generated files
+        run: |
+          test -s website-aws-dev/sample-media/public-results/report.html
+          test -s website-aws-dev/sample-media/public-results/annotated.mp4
+          test -s website-aws-dev/sample-media/public-results/metrics.json
+          test -s website-aws-dev/sample-media/public-results/manifest.json
+      - name: Commit only vetted public sample artifacts
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add website-aws-dev/sample-media/public-results
+          git diff --cached --quiet && exit 0
+          git commit -m "Publish measured prepared sample report and annotated playback"
+          git push origin HEAD:feature/public-sample-report-20261129

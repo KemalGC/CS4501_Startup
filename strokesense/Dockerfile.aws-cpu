@@ -1,6 +1,7 @@
 # Build with: docker build -f Dockerfile.aws-cpu -t strokesense-aws-cpu:dev .
 # from the strokesense/ directory. The image runs one Batch job and exits.
 FROM python:3.12-slim-bookworm
+ENV ORT_DISABLE_TELEMETRY=1
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -18,8 +19,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg libgomp1 libglib2.0-0 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements-hosted.txt requirements-demo-hosted.txt ./
-RUN pip install --no-cache-dir -r requirements-demo-hosted.txt boto3
+COPY requirements-hosted.txt requirements-demo-hosted.txt constraints-aws-cpu.txt ./
+RUN pip install --no-cache-dir -r requirements-demo-hosted.txt -c constraints-aws-cpu.txt boto3
 
 COPY strokesense/ ./strokesense/
 COPY aws_app/ ./aws_app/

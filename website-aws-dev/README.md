@@ -57,14 +57,32 @@ There is no canned success report and selecting or previewing the clip does
 not submit a job. A verified OAuth return can restore this fixed public sample;
 private files must still be selected again after login.
 
+The compatible worker can reuse verified pose detections for this exact public
+sample's first 15 seconds. The last five seconds always run fresh inference;
+tracking, measurements, annotated playback, and the report are computed across
+the full 20-second clip. Source/model/runtime mismatches use normal inference.
+Personal videos do not share reports or bypass their own analysis. The page
+shows real upload progress and indeterminate processing, without a simulated
+percentage or a claim that all twenty seconds were newly inferred.
+
 The authenticated `GET /account` response supplies the Free meter's remaining,
 reserved, and used bytes, and the actual renewal time. The page refreshes this
-after sign-in and relevant upload/analysis transitions, and offers a manual
-Refresh button. A missing or invalid response displays an unavailable state,
-never an invented account balance. The first seven-day period starts with a
-successful upload reservation, not by viewing the page.
+after sign-in, before each new upload, and after relevant upload/analysis
+transitions, and offers a manual Refresh button. The response also supplies
+read-only shared daily/monthly counts and reset times. A video exceeding the
+remaining bytes or a full shared cap disables Start; its click handler repeats
+the guard. An unreadable or malformed current response blocks new uploads.
+Only a 404 from the older, absent account route falls back to existing server
+authorization. No balance is invented. Already admitted jobs can finish and
+open reports at zero remaining allowance. The first seven-day period starts
+with a successful upload reservation, not by viewing the page.
 
-Public Premium cards retain **Coming soon**, with a gold crown. Only an account
+Both analyzer themes and embedded reports follow the selected site theme,
+including the pale inline validation panels in already stored reports.
+
+Public Premium cards retain **Coming soon**, with a gold crown and planned
+faster turnaround/more-footage benefits, without CPU specifications or an
+unmeasured speed/accuracy claim. Only an account
 whose server response grants `capabilities.premium_cpu_preview` can choose the
 private 4-vCPU preview. That request still uses `tier: "free"` and adds
 `compute_mode: "premium_preview"`; it uses the same Free allowance, 100 MB
@@ -182,8 +200,8 @@ stable `strokesense-aws-dev.vercel.app` domain once established.
 - Free analysis: **100 MB max per video**, **300 MB every seven days** once
   the ordered weekly rollout is verified. The UI reads the active policy from
   the API and does not assume that a code deployment activated weekly renewals.
-- Premium remains **Coming soon**: planned **3 GB per week** and twice the CPU
-  allocation per analysis. The prepared backend profile is 4 vCPUs / 8 GiB /
+- Premium remains **Coming soon**: planned **3 GB per week** and faster report
+  turnaround. The prepared backend profile is 4 vCPUs / 8 GiB /
   four inference threads; Free uses 2 vCPUs / 4 GiB / two threads. The browser
   still submits only Free jobs. Billing and the Premium weekly allowance are
   not implemented. See [Premium CPU notes](../infra/aws/PAID_CPU.md).
@@ -205,7 +223,7 @@ The client expects an authenticated AWS HTTP API:
 
 | Route | Description |
 | --- | --- |
-| `GET /account` | Read the signed-in user's remaining/reserved/used Free allowance, renewal period, and private preview capability |
+| `GET /account` | Read the signed-in user's Free allowance/renewal, shared admission counts/reset times, and private preview capability |
 | `POST /uploads/start` | Reserve quota and authorize the compute mode; return `video_id`, `part_size_bytes`, `part_count` |
 | `POST /uploads/part` | Sign the PUT for an upload part |
 | `POST /uploads/complete` | Complete multipart upload using part ETags |
@@ -230,5 +248,8 @@ decide account eligibility.
 Publishing the website does not deploy its AWS API, worker image, or private
 account grant. Use the scoped deployment helper for the authorized private
 preview, and verify its final result before claiming access is active.
+The [API-only updater](../infra/aws/API_UPDATE.md) accepts a downloaded,
+source-verified Lambda ZIP to deploy allowance/admission changes independently
+of the worker-image push. The sample optimization requires the updated worker.
 Additional infrastructure, paid billing, GPU work, or capacity changes require
 their own authorization. Preserve the active weekly Free policy during updates.

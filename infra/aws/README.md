@@ -6,6 +6,12 @@ untouched. **Do not run an unreviewed `terraform apply`.** Review the saved
 plan, expected billing, CPU admission controls, and the exact remote-state
 backend before changing the deployed stack.
 
+For an already active weekly deployment, use [API_UPDATE.md](API_UPDATE.md)
+to deploy a verified downloaded Lambda ZIP with the account display and early
+admission checks. This API-only path is independent of Docker/ECR and preserves
+the weekly policy and existing preview settings. Worker/sample optimization
+and private preview activation use [PREMIUM_PREVIEW.md](PREMIUM_PREVIEW.md).
+
 ## Architecture
 
 1. **Vercel** (separate `strokesense-aws-dev.vercel.app` project): static SPA;

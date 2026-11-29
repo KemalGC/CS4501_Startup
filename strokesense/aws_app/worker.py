@@ -110,7 +110,7 @@ def _run_real_pipeline(video: Path, results: Path, timeout: int, *, threads: int
     command = [
         sys.executable, "-u", "-m", "strokesense.cli", str(video),
         "--out", str(results), "--fps", "10", "--dominant-crew",
-        "--threads", str(threads), "--fresh", "--bounded-media",
+        "--threads", str(threads), "--fresh", "--bounded-media", "--prepared-sample-cache",
     ]
     # The CLI passes --threads to ONNX Runtime's intra_op_num_threads. Match
     # native numerical-library limits as well, including Docker's defaults.
@@ -118,6 +118,7 @@ def _run_real_pipeline(video: Path, results: Path, timeout: int, *, threads: int
     child_env.update({key: str(threads) for key in (
         "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
     )})
+    child_env["ORT_DISABLE_TELEMETRY"] = "1"
     try:
         completed = subprocess.run(
             command, timeout=timeout, check=False,

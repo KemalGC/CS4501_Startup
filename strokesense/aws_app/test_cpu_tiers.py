@@ -205,10 +205,12 @@ class CpuTierTests(unittest.TestCase):
 
     def test_free_and_paid_share_existing_global_admission_limits(self):
         service = self.paid_service(credits=2, cpu_global_daily_limit=2)
+        # Upload this competitor while a slot remains; the atomic submit
+        # guard must still reject it after the other two submissions win.
+        blocked_video = self.upload(service, "paid")
         for tier in ("free", "paid"):
             video = self.upload(service, tier)
             service.submit_analysis("alice", {"video_id": video})
-        blocked_video = self.upload(service, "paid")
         with self.assertRaises(ApiError) as denied:
             service.submit_analysis("alice", {"video_id": blocked_video})
         self.assertEqual(denied.exception.code, "analysis_limit_reached")

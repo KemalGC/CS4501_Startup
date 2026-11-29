@@ -49,7 +49,13 @@ function page({ signedIn = true, savedJob = '', request = async () => response({
     document: { getElementById: element },
     sessionStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value),
       removeItem: key => storage.delete(key) },
-    fetch: async (url, options = {}) => { requests.push({ url, options }); return request(url, options); },
+    fetch: async (url, options = {}) => {
+      requests.push({ url, options });
+      if (url.endsWith('/account')) return response({ allowance: { policy_version: 'weekly-v1',
+        limit_bytes: 300_000_000, remaining_bytes: 300_000_000, reserved_bytes: 0, used_bytes: 0,
+        period_seconds: 604800, period_start: null, period_end: null } });
+      return request(url, options);
+    },
     URL: TestURL, URLSearchParams, AbortController, Blob, Date, Promise, setTimeout, clearTimeout
   });
   return {
@@ -155,6 +161,7 @@ test('busy uploads keep authentication and the submitted review choice stable', 
   assert.equal(app.storage.has(authKey), true);
   app.handlers.get('dropzone:keydown')({ key: 'Enter', preventDefault() {} });
   assert.equal(app.element('video-upload').clicks, 0);
+  await app.settle(); // The fresh account preflight precedes the upload request.
   release();
   await running;
   assert.equal(app.element('google-logout').disabled, false);

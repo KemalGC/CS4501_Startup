@@ -154,7 +154,8 @@ def _write_mistake_gallery(out, rowers, snaps, written):
 
 
 def analyse_video(video, out_dir="results", start=0.0, duration=None, tiles="auto", fps=15.0,
-                  model=None, single=False, reuse=True, log=print, selection=None, dominant=False, threads=None, crew_size=None):
+                  model=None, single=False, reuse=True, log=print, selection=None, dominant=False, threads=None, crew_size=None,
+                  prepared_sample_cache=False):
     if dominant and (selection is not None or single):
         raise ValueError('dominant mode cannot be combined with explicit selection or single')
     if selection is not None:
@@ -171,7 +172,10 @@ def analyse_video(video, out_dir="results", start=0.0, duration=None, tiles="aut
     identity = _cache_identity(video, start, duration, tiles, fps, model, selection=selection, dominant=dominant)
     dets = meta = None
     dominant_audit = None
-    if reuse and cache.exists():
+    sample_processing = None
+    # An explicitly requested sample run always computes the tail again. A prior
+    # whole-result cache cannot turn it into a replay, even without --fresh.
+    if reuse and not prepared_sample_cache and cache.exists():
         try:
             cached_dets, cached_meta = load_detections(cache)
             if dominant and not (out / 'dominant.json').is_file():
@@ -191,6 +195,10 @@ def analyse_video(video, out_dir="results", start=0.0, duration=None, tiles="aut
         det = PoseDetector(model, **detector_kwargs) if model else PoseDetector(**detector_kwargs)
         # The detector may have downloaded the model, so capture its actual identity.
         identity = _cache_identity(video, start, duration, tiles, fps, model, selection=selection, dominant=dominant)
+        if (prepared_sample_cache and dominant and selection is None and not single
+                and start == 0 and duration is None and fps == 10 and tiles == "auto"):
+            from .sample_cache import prepared_sample_detector
+            det = prepared_sample_detector(video, det, model_path=model)
 
         def prog(i, n):
             log(f"      frame {i}/{n}  ({time.time() - t0:.0f}s)")
@@ -205,6 +213,10 @@ def analyse_video(video, out_dir="results", start=0.0, duration=None, tiles="aut
         else:
             dets, meta = run_video(video, det, tiles=tiles, start=start, duration=duration,
                                    target_fps=fps, progress=prog)
+        if prepared_sample_cache:
+            from .sample_cache import PreparedSampleDetector
+            if isinstance(det, PreparedSampleDetector):
+                sample_processing = det.processing_metadata(sampled_frames=len(dets), analysis_fps=meta["fps"])
         if identity == _cache_identity(video, start, duration, tiles, fps, model, selection=selection, dominant=dominant):
             meta = {**meta, "cache_identity": identity}
             save_detections(cache, dets, meta)
@@ -249,6 +261,10 @@ def analyse_video(video, out_dir="results", start=0.0, duration=None, tiles="aut
         return None
     sync = crew.crew_sync(rowers, pose.fps)
     sync["cadence"] = cadence.estimate(rowers)
+    if sample_processing is not None:
+        # Honest machine-readable provenance; all full-clip measurements below
+        # are recalculated for this run, never copied from a finished report.
+        sync["sample_processing"] = sample_processing
     if dominant:
         sync['crew_selection'] = dominant_audit
         sync['seat_mapping'] = seat_mapping
@@ -351,7 +367,9 @@ def main(argv=None):
     ap.add_argument("--single", action="store_true", help="analyse only the clearest rower (erg / single scull)")
     ap.add_argument('--dominant-crew', action='store_true', help='isolate the largest clear crew; gaps never recruit a different boat')
     ap.add_argument('--threads', type=int, default=None, help='ONNX CPU threads, 1–64')
-    ap.add_argument("--fresh", action="store_true", help="ignore cached pose results")
+    ap.add_argument("--fresh", action="store_true", help="ignore previous whole-video pose results")
+    ap.add_argument("--prepared-sample-cache", action="store_true",
+                    help="allow verified public-sample prefix detections; always infer the final five seconds again")
     ap.add_argument("--bounded-media", action="store_true",
                     help="refuse footage whose reported size or length exceeds the public-service limits")
     a = ap.parse_args(argv)
@@ -362,7 +380,8 @@ def main(argv=None):
             print("media_rejected: unsupported dimensions, duration or container", flush=True)
             return MEDIA_REJECTED_EXIT
     tiles = "auto" if a.tiles == "auto" else None
-    res = analyse_video(a.video, a.out, a.start, a.duration, tiles, a.fps, single=a.single, reuse=not a.fresh, dominant=a.dominant_crew, threads=a.threads, crew_size=a.crew_size)
+    res = analyse_video(a.video, a.out, a.start, a.duration, tiles, a.fps, single=a.single, reuse=not a.fresh, dominant=a.dominant_crew, threads=a.threads, crew_size=a.crew_size,
+                        prepared_sample_cache=a.prepared_sample_cache)
     return 0 if res else 1
 
 

@@ -48,6 +48,68 @@ REGISTER_FIELDS = frozenset((
 ))
 DEFINITION_METADATA = frozenset(("jobDefinitionArn", "revision", "status", "containerOrchestrationType"))
 DeploymentError = weekly.DeploymentError
+DOCKER_DIAGNOSTIC_LIMIT = 16_384
+ECR_PUSH_ACTIONS = (
+    "BatchCheckLayerAvailability", "InitiateLayerUpload", "UploadLayerPart",
+    "CompleteLayerUpload", "PutImage", "BatchGetImage", "GetDownloadUrlForLayer",
+    "GetAuthorizationToken",
+)
+
+
+def safe_docker_diagnostic(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
+    """Classify bounded output; never return raw lines, URLs, credentials or paths."""
+    excerpts = []
+    for stream in (stderr, stdout):
+        if isinstance(stream, bytes):
+            stream = stream[-DOCKER_DIAGNOSTIC_LIMIT:].decode("utf-8", errors="replace")
+        if isinstance(stream, str):
+            excerpts.append(stream[-DOCKER_DIAGNOSTIC_LIMIT:])
+    output = "\n".join(excerpts)
+    output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output)
+    # Do not let credentials or signed URL query strings influence the category.
+    output = re.sub(r"https?://[^\s<>\"']+", "[URL withheld]", output, flags=re.I)
+    output = re.sub(
+        r"(?im)^.*\b(?:Authorization|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|"
+        r"DOCKER_AUTH_CONFIG|X-Amz-Security-Token|password)\s*[:=].*$", "[credential line withheld]", output)
+    rules = (
+        (r"authorization token has expired|token (?:is |has )?expired|expiredtoken",
+         "authentication_expired", "Refresh the existing AWS profile, then rerun Check; Deploy obtains a new registry login."),
+        (r"error (?:getting|saving|storing) credentials|credential helper|docker-credential-",
+         "credential_store", "Check Docker Desktop's credential helper. Do not print or share Docker's auth configuration."),
+        (r"proxyconnect|proxy authentication required|\b407\b",
+         "proxy_connection", "Check Docker Desktop's proxy configuration and registry network access."),
+        (r"no basic auth credentials|authentication required|unauthorized|\b401\b",
+         "authentication_required", "Docker could not authenticate to the registry. Refresh the existing AWS profile and check Docker's credential store before retrying."),
+        (r"not authorized|access.?denied|\bdenied\b|\bforbidden\b|\b403\b",
+         "registry_access_denied", "Check the current principal's push permissions on the existing repository; a successful Docker login does not confirm push access."),
+        (r"no space left on device|disk (?:is )?full",
+         "local_storage_full", "Check free space in Docker Desktop's disk image and on the host. Keep the prepared image and ZIP."),
+        (r"cannot connect to the docker daemon|is the docker daemon running|dockerdesktoplinuxengine",
+         "docker_unavailable", "Start Docker Desktop in Linux-container mode and confirm docker info works."),
+        (r"x509:|certificate (?:signed by unknown authority|has expired|is not valid)|tls: failed to verify certificate",
+         "tls_certificate", "Check Docker Desktop's trusted certificates and any inspecting proxy; do not disable TLS verification."),
+        (r"no such host|temporary failure in name resolution|name resolution failed",
+         "dns_resolution", "Check Docker Desktop's DNS and network access to the registry."),
+        (r"tls handshake timeout|i/o timeout|connection timed out|context deadline exceeded|client\.timeout|timeout awaiting",
+         "network_timeout", "The registry transfer timed out. Check Docker Desktop's network, VPN, and proxy connection before retrying."),
+        (r"unexpected eof|\beof\b|connection reset|connection refused|broken pipe|network is unreachable",
+         "transfer_interrupted", "The registry connection was interrupted. Check Docker Desktop's network, VPN, and proxy connection; keep the local image."),
+        (r"too many requests|toomanyrequests|\b429\b",
+         "registry_rate_limit", "The registry reported throttling. Wait before a manual retry; no retry was started."),
+        (r"tag.*(?:immutable|already exists)|imagetagalreadyexistsexception",
+         "immutable_tag", "The registry rejected replacing this tag. Do not overwrite it; rerun Check and verify the existing image."),
+        (r"manifest (?:invalid|unknown)|unsupported (?:manifest|media type)|invalid manifest|digest (?:invalid|mismatch)",
+         "manifest_rejected", "The registry rejected the image manifest or digest. Keep the image for inspection; do not overwrite the commit tag."),
+        (r"\b50[0234]\b|internal server error|service unavailable|bad gateway|gateway timeout",
+         "registry_unavailable", "The registry or an intermediate service returned a server error. Check service/network status before a manual retry."),
+    )
+    for pattern, code, guidance in rules:
+        if re.search(pattern, output, re.I):
+            actions = ["ecr:" + action for action in ECR_PUSH_ACTIONS
+                       if re.search(r"\becr:" + action + r"\b", output)] if code == "registry_access_denied" else []
+            action_note = " Reported action: " + ", ".join(actions) + "." if actions else ""
+            return f"Docker diagnostic [{code}]. {guidance}{action_note}"
+    return "Docker diagnostic [unrecognized]. No known error signature was found in the bounded output; raw output was withheld."
 
 
 def require(condition: bool, message: str) -> None:
@@ -158,7 +220,7 @@ class LocalBuild:
             "Lambda build": "Run .\\infra\\aws\\build_lambda.ps1 to see the local Python/package error.",
             "ECR login": "Check Docker Desktop and the existing AWS login, then rerun Check. Do not paste ECR credentials.",
             "ECR image tagging": "Check docker image ls for the retained preview image.",
-            "CPU image push": "Check Docker Desktop network access to the existing ECR registry, then rerun Check; keep the image.",
+            "CPU image push": "Keep the image and ZIP. Address the diagnostic, then rerun Check before a manual Deploy retry.",
         }.get(stage, "Check the named local tool and rerun Check.")
         if stage == "CPU benchmark" and "-ImageTag" in arguments and "-Tier" in arguments:
             image = arguments[arguments.index("-ImageTag") + 1]
@@ -171,10 +233,14 @@ class LocalBuild:
             result = subprocess.run(arguments, cwd=weekly.ROOT, input=input_text,
                                     capture_output=True, text=True, encoding="utf-8", errors="replace",
                                     timeout=timeout, check=False)
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except subprocess.TimeoutExpired as exc:
+            diagnostic = safe_docker_diagnostic(exc.stdout, exc.stderr) + " " if arguments[0] == "docker" else ""
+            raise DeploymentError(f"Local {stage} timed out. {diagnostic}{guidance}") from exc
+        except OSError as exc:
             raise DeploymentError(f"Local {stage} could not complete. {guidance}") from exc
-        require(result.returncode == 0,
-                f"Local {stage} failed (exit {result.returncode}). {guidance}")
+        if result.returncode:
+            diagnostic = safe_docker_diagnostic(result.stdout, result.stderr) + " " if arguments[0] == "docker" else ""
+            raise DeploymentError(f"Local {stage} failed (exit {result.returncode}). {diagnostic}{guidance}")
         return result.stdout
 
     def commit(self) -> str:
@@ -199,6 +265,38 @@ class LocalBuild:
         except (ValueError, TypeError, KeyError, IndexError) as exc:
             raise DeploymentError("The local CPU image metadata could not be verified.") from exc
 
+    def check_artifacts(self, commit: str) -> dict[str, Any]:
+        """Read-only evidence for a retry; never builds, benchmarks, logs in or pushes."""
+        require(re.fullmatch(r"[0-9a-f]{40}", commit) is not None, "The reviewed Git commit could not be identified.")
+        reference = "strokesense-aws-cpu:preview-" + commit
+        image: dict[str, Any] = {"status": "unavailable", "matches_source_commit": False}
+        try:
+            existing = self.run(["docker", "image", "ls", "--quiet", "--no-trunc", "--filter", "reference=" + reference],
+                                stage="image lookup").strip()
+        except DeploymentError:
+            image["note"] = "Docker's local inventory was unavailable. Start Docker Desktop and rerun Check."
+        else:
+            if not existing:
+                image["status"] = "missing"
+            else:
+                try:
+                    image_id = self.inspect_image(reference, commit)
+                except DeploymentError:
+                    image["status"] = "not_verified"
+                    image["note"] = "The commit-tagged image could not be verified as the reviewed Linux amd64 source."
+                else:
+                    image.update(status="verified", matches_source_commit=True, image_id=image_id)
+        package = Path(__file__).parent / "dist/strokesense-api-lambda.zip"
+        try:
+            weekly.package_hash(package, weekly.ROOT / "strokesense/aws_app")
+        except DeploymentError:
+            package_status = "not_verified" if package.is_file() else "missing"
+        else:
+            package_status = "verified"
+        return {"changes_made": False, "docker_image": image,
+                "lambda_zip": {"status": package_status, "matches_application_source": package_status == "verified"},
+                "benchmarks_required_on_deploy": True}
+
     def prepare(self, commit: str) -> Prepared:
         require(self.commit() == commit, "The checkout changed after preflight.")
         require(sha256(SAMPLE) == SAMPLE_SHA256, "The real 20-second sample changed or is missing.")
@@ -216,6 +314,8 @@ class LocalBuild:
                       "-f", str(source / "Dockerfile.aws-cpu"), "-t", local, str(source)],
                      stage="CPU image build", timeout=3600)
         image_id = self.inspect_image(local, commit)
+        if existing:
+            self.announce("Reusing the reviewed local CPU image; no image rebuild is needed...")
         benchmarks = {}
         for tier in ("free", "preview"):
             self.announce("Benchmarking the same local image at " + ("2 CPUs..." if tier == "free" else "4 CPUs..."))
@@ -633,6 +733,7 @@ def main(argv=None) -> int:
         plan = rollout.preflight_preview(args.preview_email)
         if args.mode == "Check":
             result = rollout.summary(plan, commit)
+            result["local_artifacts"] = local.check_artifacts(commit)
         else:
             prepared = local.prepare(commit)
             result = rollout.deploy_preview(plan, args.preview_email, prepared, local)

@@ -170,7 +170,14 @@ test('embedded reports inherit the current site theme and update without replaci
   assert.match(themeCss, /html, body \{ background: transparent !important/);
   assert.match(themeCss, /\.top h1, \.top b, \.cue, \.lede \{ color: var\(--ink\)/);
   assert.match(themeCss, /\.kpis div span, \.m span, \.pct, figcaption, footer \{ font-size: 14px/);
+  assert.match(themeCss, /body > section\[style\] \{ background: var\(--card\) !important; color: var\(--ink\); border-color: var\(--line\) !important;/,
+    'legacy validation cards must override their inline pale surface as well as inheriting theme text');
+  assert.match(themeCss, /\.llm-coaching \{ background: var\(--bg\); color: var\(--ink\);/,
+    'coaching notes must use paired theme surface and text colors');
+  assert.match(themeCss, /\.llm-provenance \{ color: var\(--muted\);/);
   assert.doesNotMatch(themeCss, /(?:filter|opacity|img|display:\s*none)/);
+  assert.doesNotMatch(themeCss, /\.score|\.charts|\.sync|\.shots|\.fault-photo/,
+    'the theme adapter must not recolor measured scores, plots, or source imagery');
 
   site.documentElement.dataset.theme = 'light';
   first.doc.body.scrollHeight = 1400;

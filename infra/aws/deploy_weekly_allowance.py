@@ -163,7 +163,7 @@ def safe_cli_error(arguments: tuple[str, ...], stderr: str) -> str:
     return f"AWS {action} failed [{category}{known_code}]. {ERROR_GUIDANCE[category]}"
 
 
-def package_hash(path: Path, source_dir: Path) -> str:
+def package_hash(path: Path, source_dir: Path, *, allow_platform_newlines: bool = False) -> str:
     if not path.is_file() or not 0 < path.stat().st_size <= 50 * 1024 * 1024:
         raise DeploymentError("Build a nonempty Lambda ZIP smaller than 50 MiB before deployment.")
     sources = {f"aws_app/{item.name}": item for item in source_dir.glob("*.py") if not item.name.startswith("test_")}
@@ -185,7 +185,15 @@ def package_hash(path: Path, source_dir: Path) -> str:
             if not {"boto3/__init__.py", "botocore/config.py"}.issubset(names):
                 raise DeploymentError("The Lambda ZIP must include boto3 and botocore. Run build_lambda.ps1.")
             for name, source in sources.items():
-                if name not in names or archive.read(name) != source.read_bytes():
+                expected = source.read_bytes()
+                packaged = archive.read(name) if name in names else None
+                if allow_platform_newlines and packaged is not None:
+                    # Downloaded builds use LF; Git for Windows may check out
+                    # CRLF. Python normalizes these source line endings itself.
+                    # Compare all other bytes exactly and hash the original ZIP.
+                    expected = expected.replace(b"\r\n", b"\n")
+                    packaged = packaged.replace(b"\r\n", b"\n")
+                if packaged != expected:
                     raise DeploymentError("The Lambda ZIP differs from this checkout. Rebuild it before deployment.")
     except (OSError, zipfile.BadZipFile, KeyError) as exc:
         raise DeploymentError("The Lambda ZIP could not be verified. Rebuild it before deployment.") from exc

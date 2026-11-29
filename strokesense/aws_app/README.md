@@ -27,7 +27,7 @@ opaque 32-hex ID, and all record lookups require the matching Cognito owner.
 
 | HTTP route | Request JSON | Success response |
 | --- | --- | --- |
-| `GET /account` | None | `200 {capabilities:{premium_cpu_preview},allowance:{policy_version,limit_bytes,remaining_bytes,reserved_bytes,used_bytes,period_seconds,period_start,period_end}}` |
+| `GET /account` | None | `200 {capabilities:{premium_cpu_preview},admission:{allowed,daily:{limit,used,remaining,resets_at},monthly:{limit,used,remaining,resets_at}},allowance:{policy_version,limit_bytes,remaining_bytes,reserved_bytes,used_bytes,period_seconds,period_start,period_end}}` |
 | `POST /uploads/start` | `{ "size_bytes": 100000000, "content_type": "video/mp4", "tier": "free", "compute_mode":"standard", "filename":"eights.mp4", "allow_admin_review":false }` | `201 {video_id, part_size_bytes, part_count, expires_at, tier,compute_mode,filename,allow_admin_review}` |
 | `POST /uploads/part` | `{ "video_id": "...", "part_number": 1 }` | `200 {url, method:"PUT", part_number, required_size_bytes, expires_in}` |
 | `POST /uploads/complete` | `{ "video_id": "...", "parts": [{"part_number":1,"etag":"..."}, ...] }` | `200 {video_id, status:"uploaded", size_bytes}` |
@@ -134,6 +134,16 @@ reservation. A renewed period with no ledger yet has a fresh balance and the
 calculated boundaries. A missing first-period ledger, future anchor, invalid
 number, owner/policy mismatch, or unbalanced totals yields an unavailable error
 instead of reporting extra bytes. Remaining + reserved + used equals the limit.
+
+The account response also reads the current shared admission counters strongly
+consistently. `daily` and `monthly` expose limits, usage, remaining submissions,
+and `resets_at` in epoch seconds at the next UTC day/month boundary. Missing
+rows mean zero usage; malformed/unavailable reads return
+`503 analysis_limit_unavailable`. A known full cap rejects `POST /uploads/start`
+with `429 analysis_limit_reached` before creating an account, reserving bytes,
+or opening an S3 upload. The conditional submission transaction remains the
+authority for races. Already admitted jobs can finish, settle, and serve reports
+while the account balance or shared limits are exhausted.
 
 Private CPU preview requires `PREMIUM_CPU_PREVIEW_ENABLED=true` and the verified
 subject in `PREMIUM_CPU_PREVIEW_SUBS`. Operators resolve a unique enabled Cognito

@@ -19,7 +19,7 @@ import time
 import unicodedata
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from . import artifacts
@@ -285,8 +285,57 @@ class AwsBackend:
             raise ApiError(503, "invalid_quota_state", "This account's allowance needs review")
         return values
 
+    def _admission_status(self) -> dict[str, Any]:
+        """Observe shared UTC submission caps without reserving a slot.
+
+        This is an early admission check, not a substitute for the atomic
+        transaction at submit time. Another account can take the final slot
+        while a video uploads. No counter is created or reset by this read.
+        """
+        daily_limit = self.cfg.cpu_global_daily_limit
+        monthly_limit = self.cfg.cpu_global_monthly_limit
+        if any(type(limit) is not int or limit <= 0 for limit in (daily_limit, monthly_limit)):
+            raise ApiError(503, "compute_not_configured", "Analysis admission limits are not configured")
+        utc = datetime.fromtimestamp(self._now(), timezone.utc)
+        midnight = utc.replace(hour=0, minute=0, second=0, microsecond=0)
+        next_month = midnight.replace(
+            year=utc.year + utc.month // 12, month=utc.month % 12 + 1, day=1,
+        )
+        windows = (
+            ("daily", f"day/{utc:%Y-%m-%d}", daily_limit, int((midnight + timedelta(days=1)).timestamp())),
+            ("monthly", f"month/{utc:%Y-%m}", monthly_limit, int(next_month.timestamp())),
+        )
+        result: dict[str, Any] = {"allowed": True}
+        for label, period, limit, resets_at in windows:
+            key = f"__strokesense_cpu_admissions__/{period}"
+            try:
+                response = self.ddb.get_item(
+                    TableName=self.cfg.users_table, Key={"user_id": _s(key)}, ConsistentRead=True,
+                )
+                if not isinstance(response, dict):
+                    raise ValueError()
+                used = 0
+                if "Item" in response:
+                    item = response["Item"]
+                    if not isinstance(item, dict) or item.get("user_id") != _s(key):
+                        raise ValueError()
+                    count = item.get("cpu_job_count")
+                    if (not isinstance(count, dict) or set(count) != {"N"}
+                            or not isinstance(count["N"], str)
+                            or not re.fullmatch(r"(?:0|[1-9][0-9]*)", count["N"])):
+                        raise ValueError()
+                    used = int(count["N"])
+            except Exception:
+                # Never advertise fresh capacity after an unavailable or
+                # malformed read, and never expose raw AWS errors to clients.
+                raise ApiError(503, "analysis_limit_unavailable", "Analysis availability is temporarily unavailable") from None
+            remaining = max(0, limit - used)
+            result[label] = {"limit": limit, "used": used, "remaining": remaining, "resets_at": resets_at}
+            result["allowed"] = result["allowed"] and remaining > 0
+        return result
+
     def account_status(self, user_id: str) -> dict[str, Any]:
-        """Observe the current Free balance without initializing or renewing it."""
+        """Observe allowance and shared availability without changing either."""
         weekly = self.cfg.free_allowance_mode == "weekly"
         limit = self.cfg.free_weekly_bytes if weekly else self.cfg.free_lifetime_bytes
         remaining, reserved, used = limit, 0, 0
@@ -316,6 +365,7 @@ class AwsBackend:
                     remaining, reserved, used = self._allowance_balances(ledger, limit)
         return {
             "capabilities": {"premium_cpu_preview": self._premium_preview_available(user_id)},
+            "admission": self._admission_status(),
             "allowance": {
                 "policy_version": FREE_WEEKLY_POLICY if weekly else "lifetime-v1",
                 "limit_bytes": limit, "remaining_bytes": remaining,
@@ -604,6 +654,8 @@ class AwsBackend:
         allow_admin_review = body.get("allow_admin_review", False)
         if type(allow_admin_review) is not bool:
             raise ApiError(400, "invalid_consent", "Administrative video review consent must be true or false")
+        if not self._admission_status()["allowed"]:
+            raise ApiError(429, "analysis_limit_reached", "The shared analysis limit has been reached. Please try again later")
         self._account(user_id)
         self._expire_stale(user_id)
         video_id = uuid.uuid4().hex

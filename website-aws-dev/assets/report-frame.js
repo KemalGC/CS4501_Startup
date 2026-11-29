@@ -14,6 +14,10 @@
     .top h1, .top b, .cue, .lede { color: var(--ink); }
     .top p, .kpis div span { color: var(--muted); }
     .kpis div span, .m span, .pct, figcaption, footer { font-size: 14px; }
+    /* Older reports inject the crew-validation section with inline pale colors. */
+    body > section[style] { background: var(--card) !important; color: var(--ink); border-color: var(--line) !important; }
+    .llm-coaching { background: var(--bg); color: var(--ink); }
+    .llm-provenance { color: var(--muted); }
   `;
 
   if (typeof document !== 'undefined') document.addEventListener('strokesense:theme-changed', () => {

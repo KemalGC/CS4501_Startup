@@ -40,11 +40,15 @@ CONTENT_TYPES = {"video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": "
 ETAG_RE = re.compile(r'^[^\x00-\x1f\x7f]{1,256}$')
 LOGGER = logging.getLogger(__name__)
 TERMINAL_RECORD_GRACE_SECONDS = 7 * 24 * 60 * 60
-# These are global admission limits, not per-user allowances. Every attempted
-# Batch submission consumes one slot, including failed/ambiguous submissions,
-# because a network error does not prove AWS declined to start the paid job.
-DEFAULT_CPU_GLOBAL_DAILY_LIMIT = 5
+# These counts apply separately to each authenticated account. Keep the legacy
+# constant/settings/environment names so an API-only rollout can preserve the
+# existing configuration. Every attempted Batch submission consumes one slot,
+# including failed/ambiguous submissions, because a network error does not
+# prove AWS declined to start the job. Upload-byte allowance is independent.
+DEFAULT_CPU_GLOBAL_DAILY_LIMIT = 15
 DEFAULT_CPU_GLOBAL_MONTHLY_LIMIT = 50
+ANALYSIS_ADMISSION_POLICY = "account-v1"
+ANALYSIS_ADMISSION_SCOPE = "account"
 DEFAULT_RAW_UPLOAD_TTL_SECONDS = 7 * 24 * 60 * 60
 MAX_FILENAME_CHARS = 128
 
@@ -118,6 +122,13 @@ def _user_hash(user_id: str) -> str:
     return hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:24]
 
 
+def _account_admission_key(user_id: str, period: str) -> str:
+    # The ID comes from the verified Gateway subject / owned job record. Never
+    # use a filename, email, query parameter or client-supplied account key.
+    digest = hashlib.sha256(user_id.encode("utf-8")).hexdigest()
+    return f"__strokesense_cpu_admissions__/account/{digest}/{period}"
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -184,6 +195,13 @@ class Settings:
             "limit_bytes": self.free_weekly_bytes if weekly else self.free_lifetime_bytes,
             "max_video_bytes": self.free_video_bytes,
         }
+
+    def public_analysis_admission(self) -> dict[str, Any]:
+        limits = (self.cpu_global_daily_limit, self.cpu_global_monthly_limit)
+        if any(type(limit) is not int or limit <= 0 for limit in limits):
+            raise ApiError(503, "compute_not_configured", "Analysis admission limits are not configured")
+        return {"policy_version": ANALYSIS_ADMISSION_POLICY, "scope": ANALYSIS_ADMISSION_SCOPE,
+                "daily_limit": limits[0], "monthly_limit": limits[1]}
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -285,17 +303,17 @@ class AwsBackend:
             raise ApiError(503, "invalid_quota_state", "This account's allowance needs review")
         return values
 
-    def _admission_status(self) -> dict[str, Any]:
-        """Observe shared UTC submission caps without reserving a slot.
+    def _admission_status(self, user_id: str) -> dict[str, Any]:
+        """Observe this account's UTC submission caps without reserving a slot.
 
         This is an early admission check, not a substitute for the atomic
-        transaction at submit time. Another account can take the final slot
-        while a video uploads. No counter is created or reset by this read.
+        transaction at submit time. Another submission from the same account
+        can take its final slot while a video uploads. Other accounts and the
+        retained legacy shared counters never affect this account's limits.
+        No counter is created or reset by this read.
         """
-        daily_limit = self.cfg.cpu_global_daily_limit
-        monthly_limit = self.cfg.cpu_global_monthly_limit
-        if any(type(limit) is not int or limit <= 0 for limit in (daily_limit, monthly_limit)):
-            raise ApiError(503, "compute_not_configured", "Analysis admission limits are not configured")
+        policy = self.cfg.public_analysis_admission()
+        daily_limit, monthly_limit = policy["daily_limit"], policy["monthly_limit"]
         utc = datetime.fromtimestamp(self._now(), timezone.utc)
         midnight = utc.replace(hour=0, minute=0, second=0, microsecond=0)
         next_month = midnight.replace(
@@ -305,9 +323,9 @@ class AwsBackend:
             ("daily", f"day/{utc:%Y-%m-%d}", daily_limit, int((midnight + timedelta(days=1)).timestamp())),
             ("monthly", f"month/{utc:%Y-%m}", monthly_limit, int(next_month.timestamp())),
         )
-        result: dict[str, Any] = {"allowed": True}
+        result: dict[str, Any] = {"policy_version": policy["policy_version"], "scope": policy["scope"], "allowed": True}
         for label, period, limit, resets_at in windows:
-            key = f"__strokesense_cpu_admissions__/{period}"
+            key = _account_admission_key(user_id, period)
             try:
                 response = self.ddb.get_item(
                     TableName=self.cfg.users_table, Key={"user_id": _s(key)}, ConsistentRead=True,
@@ -335,7 +353,7 @@ class AwsBackend:
         return result
 
     def account_status(self, user_id: str) -> dict[str, Any]:
-        """Observe allowance and shared availability without changing either."""
+        """Observe this account's byte and submission allowances without writes."""
         weekly = self.cfg.free_allowance_mode == "weekly"
         limit = self.cfg.free_weekly_bytes if weekly else self.cfg.free_lifetime_bytes
         remaining, reserved, used = limit, 0, 0
@@ -365,7 +383,7 @@ class AwsBackend:
                     remaining, reserved, used = self._allowance_balances(ledger, limit)
         return {
             "capabilities": {"premium_cpu_preview": self._premium_preview_available(user_id)},
-            "admission": self._admission_status(),
+            "admission": self._admission_status(user_id),
             "allowance": {
                 "policy_version": FREE_WEEKLY_POLICY if weekly else "lifetime-v1",
                 "limit_bytes": limit, "remaining_bytes": remaining,
@@ -654,8 +672,8 @@ class AwsBackend:
         allow_admin_review = body.get("allow_admin_review", False)
         if type(allow_admin_review) is not bool:
             raise ApiError(400, "invalid_consent", "Administrative video review consent must be true or false")
-        if not self._admission_status()["allowed"]:
-            raise ApiError(429, "analysis_limit_reached", "The shared analysis limit has been reached. Please try again later")
+        if not self._admission_status(user_id)["allowed"]:
+            raise ApiError(429, "account_analysis_limit_reached", "Your account has reached its daily or monthly analysis limit. Check your allowance for the reset date")
         self._account(user_id)
         self._expire_stale(user_id)
         video_id = uuid.uuid4().hex
@@ -878,25 +896,26 @@ class AwsBackend:
         return {"video_id": video_id, "status": "aborted"}
 
     def _reserve_cpu_admission(self, record: dict[str, Any]) -> None:
-        """Atomically admit exactly one Batch attempt against global UTC caps.
+        """Atomically admit exactly one Batch attempt against the owner's caps.
 
-        Counters live in the existing users table under reserved, non-Cognito
-        identifiers. Two concurrent Lambda invocations cannot both take the
-        final slot: DynamoDB serializes the conditional transaction. We do
-        not reset these counters after a Batch error (which may be ambiguous).
+        Each verified owner has separate daily/monthly counters in the existing
+        users table. Two concurrent submissions by that owner cannot both take
+        its final slot. Other users' counters and legacy shared counters are not
+        read or written. We do not reset slots after an ambiguous Batch error.
+        Already-admitted legacy jobs keep their one-shot state and are not
+        charged again; only new uploaded-to-submitting transitions count here.
         """
-        if self.cfg.cpu_global_daily_limit <= 0 or self.cfg.cpu_global_monthly_limit <= 0:
-            raise ApiError(503, "compute_not_configured", "Analysis admission limits are not configured")
+        policy = self.cfg.public_analysis_admission()
 
         utc = datetime.fromtimestamp(self._now(), timezone.utc)
         day = utc.strftime("%Y-%m-%d")
         month = utc.strftime("%Y-%m")
         counter_updates = []
-        for period, limit in ((f"day/{day}", self.cfg.cpu_global_daily_limit),
-                              (f"month/{month}", self.cfg.cpu_global_monthly_limit)):
+        for period, limit in ((f"day/{day}", policy["daily_limit"]),
+                              (f"month/{month}", policy["monthly_limit"])):
             counter_updates.append({"Update": {
                 "TableName": self.cfg.users_table,
-                "Key": {"user_id": _s(f"__strokesense_cpu_admissions__/{period}")},
+                "Key": {"user_id": _s(_account_admission_key(record["user_id"], period))},
                 "UpdateExpression": "SET #count = if_not_exists(#count, :zero) + :one, updated_at = :updated",
                 "ConditionExpression": "attribute_not_exists(#count) OR #count < :limit",
                 "ExpressionAttributeNames": {"#count": "cpu_job_count"},
@@ -908,13 +927,14 @@ class AwsBackend:
         counter_updates.append({"Update": {
             "TableName": self.cfg.jobs_table,
             "Key": {"job_id": _s(record["job_id"])},
-            "UpdateExpression": "SET #state = :next, updated_at = :updated, admission_day = :day, admission_month = :month",
+            "UpdateExpression": "SET #state = :next, updated_at = :updated, admission_day = :day, admission_month = :month, admission_policy = :admission_policy, admission_scope = :admission_scope",
             "ConditionExpression": "user_id = :uid AND #state = :state0",
             "ExpressionAttributeNames": {"#state": "status"},
             "ExpressionAttributeValues": {
                 ":uid": _s(record["user_id"]), ":state0": _s("uploaded"),
                 ":next": _s("submitting"), ":updated": _s(_utc_now()),
                 ":day": _s(day), ":month": _s(month),
+                ":admission_policy": _s(ANALYSIS_ADMISSION_POLICY), ":admission_scope": _s(ANALYSIS_ADMISSION_SCOPE),
             },
         }})
 
@@ -926,7 +946,7 @@ class AwsBackend:
             latest = self._record(record["job_id"], record["user_id"])
             if latest.get("status") != "uploaded":
                 raise ApiError(409, "invalid_state", "This video has already moved to analysis") from exc
-            raise ApiError(429, "analysis_limit_reached", "The public beta has reached its daily or monthly analysis limit. Please try again later.") from exc
+            raise ApiError(429, "account_analysis_limit_reached", "Your account has reached its daily or monthly analysis limit. Check your allowance for the reset date") from exc
 
     def submit_analysis(self, user_id: str, body: dict[str, Any]) -> dict[str, Any]:
         if not self.cfg.batch_queue or not self.cfg.batch_definition or self.batch is None:
@@ -947,7 +967,7 @@ class AwsBackend:
             self._require_premium_preview(user_id)
         if profile.tier == "paid":
             # Recheck activation after upload: an operator may have disabled
-            # Premium before submission. Do not consume global slots then.
+            # Premium before submission. Do not consume account slots then.
             self._require_paid_cpu()
         threads = str(profile.threads)
         # One transaction enforces the job's one-shot state transition and

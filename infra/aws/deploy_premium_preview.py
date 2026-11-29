@@ -54,6 +54,61 @@ ECR_PUSH_ACTIONS = (
     "CompleteLayerUpload", "PutImage", "BatchGetImage", "GetDownloadUrlForLayer",
     "GetAuthorizationToken",
 )
+IMAGE_MANIFEST_TYPES = frozenset((
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+))
+IMAGE_INDEX_TYPES = frozenset((
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+))
+IMAGE_CONFIG_TYPES = frozenset((
+    "application/vnd.oci.image.config.v1+json",
+    "application/vnd.docker.container.image.v1+json",
+))
+IMAGE_LAYER_TYPES = frozenset((
+    "application/vnd.oci.image.layer.v1.tar",
+    "application/vnd.oci.image.layer.v1.tar+gzip",
+    "application/vnd.docker.image.rootfs.diff.tar",
+    "application/vnd.docker.image.rootfs.diff.tar.gzip",
+))
+
+
+def native_image_manifest(manifest: dict[str, Any]) -> bool:
+    """Validate the document before using containerd's exact target digest.
+
+    This path is used only after local image inspection and benchmarks verified
+    Linux amd64 and the reviewed commit. The pinned top-level hash binds every
+    descriptor. An index must identify one unambiguous Linux amd64 image; nested
+    or underspecified indexes stop for review rather than guessing a platform.
+    """
+    def descriptor(value: Any, types: frozenset[str], maximum: int) -> bool:
+        return (isinstance(value, dict) and value.get("mediaType") in types
+                and isinstance(value.get("digest"), str)
+                and re.fullmatch(r"sha256:[0-9a-f]{64}", value["digest"]) is not None
+                and type(value.get("size")) is int and 0 < value["size"] <= maximum
+                and not value.get("urls"))
+
+    media_type = manifest.get("mediaType")
+    if type(manifest.get("schemaVersion")) is not int or manifest["schemaVersion"] != 2:
+        return False
+    if media_type in IMAGE_MANIFEST_TYPES:
+        layers = manifest.get("layers")
+        return (descriptor(manifest.get("config"), IMAGE_CONFIG_TYPES, 4 * 1024 * 1024)
+                and isinstance(layers, list) and len(layers) <= 256
+                and all(descriptor(layer, IMAGE_LAYER_TYPES, 64 * 1024 ** 3) for layer in layers))
+    if media_type in IMAGE_INDEX_TYPES:
+        children = manifest.get("manifests")
+        if (not isinstance(children, list) or not 1 <= len(children) <= 256
+                or not all(descriptor(child, IMAGE_MANIFEST_TYPES, 4 * 1024 * 1024) for child in children)):
+            return False
+        platforms = [child.get("platform") for child in children]
+        if not all(isinstance(platform, dict) and isinstance(platform.get("os"), str)
+                   and isinstance(platform.get("architecture"), str) for platform in platforms):
+            return False
+        return sum(platform["os"] == "linux" and platform["architecture"] == "amd64"
+                   and platform.get("variant") in (None, "") for platform in platforms) == 1
+    return False
 
 
 def safe_docker_diagnostic(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
@@ -572,12 +627,27 @@ class PreviewRollout(weekly.Rollout):
         require(len(images) == 1 and not failures, "The reviewed ECR image could not be identified uniquely.")
         image = images[0]
         try:
-            manifest = json.loads(image["imageManifest"])
-            digest = "sha256:" + hashlib.sha256(image["imageManifest"].encode("utf-8")).hexdigest()
+            raw = image["imageManifest"]
+            require(isinstance(raw, str) and 0 < len(raw.encode("utf-8")) <= 4 * 1024 * 1024,
+                    "The ECR manifest could not be read safely.")
+            manifest = json.loads(raw)
+            digest = "sha256:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
             require(image.get("registryId") == ACCOUNT and image.get("repositoryName") == REPOSITORY
-                    and image.get("imageId", {}).get("imageDigest") == digest
-                    and manifest.get("config", {}).get("digest") == image_id,
+                    and image.get("imageId", {}).get("imageDigest") == digest,
                     "The ECR tag does not contain the exact locally benchmarked image. It was not overwritten.")
+            require(isinstance(manifest, dict) and manifest.get("schemaVersion") == 2
+                    and manifest.get("mediaType") in IMAGE_MANIFEST_TYPES | IMAGE_INDEX_TYPES,
+                    "The ECR image manifest uses an unsupported schema or media type.")
+            if digest == image_id:
+                # Docker Desktop's containerd image store reports a manifest or
+                # index digest in Id, whereas classic Docker reports config.Id.
+                require(native_image_manifest(manifest),
+                        "The ECR native image manifest is unsupported or its Linux amd64 index is ambiguous. It was not overwritten.")
+            else:
+                config = manifest.get("config")
+                require(manifest.get("mediaType") in IMAGE_MANIFEST_TYPES
+                        and isinstance(config, dict) and config.get("digest") == image_id,
+                        "The ECR tag does not contain the exact locally benchmarked image. It was not overwritten.")
             return digest
         except (ValueError, TypeError, KeyError) as exc:
             raise DeploymentError("The ECR manifest could not be verified against the benchmarked image.") from exc

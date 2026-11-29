@@ -9,7 +9,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from aws_app.core import ApiError, AwsBackend, FREE_BYTES, FREE_WEEK_SECONDS, Settings
+from aws_app.core import ApiError, AwsBackend, FREE_BYTES, FREE_WEEK_SECONDS, Settings, _account_admission_key
 from aws_app.handler import lambda_handler
 from aws_app.test_backend import FakeBatch, FakeS3, MemoryDynamo
 
@@ -63,31 +63,31 @@ class AccountStatusTests(unittest.TestCase):
         self.assertEqual(self.readonly("bob")["capabilities"], {"premium_cpu_preview": False})
         self.assertEqual(set(result), {"capabilities", "allowance", "admission"})
 
-    def set_counter(self, period, count):
-        key = f"__strokesense_cpu_admissions__/{period}"
+    def set_counter(self, period, count, user="alice"):
+        key = _account_admission_key(user, period)
         self.ddb.accounts[key] = {"user_id": key, "cpu_job_count": count}
 
     def test_absent_admission_counters_report_full_capacity_without_creating_rows(self):
         self.now = int(datetime(2026, 11, 29, 13, 45, tzinfo=timezone.utc).timestamp())
         self.assertEqual(self.readonly()["admission"], {
-            "allowed": True,
-            "daily": {"limit": 5, "used": 0, "remaining": 5,
+            "policy_version": "account-v1", "scope": "account", "allowed": True,
+            "daily": {"limit": 15, "used": 0, "remaining": 15,
                       "resets_at": int(datetime(2026, 11, 30, tzinfo=timezone.utc).timestamp())},
             "monthly": {"limit": 50, "used": 0, "remaining": 50,
                         "resets_at": int(datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp())},
         })
         self.assertEqual(self.ddb.accounts, {})
 
-    def test_actual_shared_counts_and_reduced_caps_are_reported_without_writes(self):
+    def test_actual_account_counts_and_reduced_caps_are_reported_without_writes(self):
         self.now = int(datetime(2026, 11, 29, 13, 45, tzinfo=timezone.utc).timestamp())
         self.set_counter("day/2026-11-29", 2)
         self.set_counter("month/2026-11", 12)
         result = self.readonly()["admission"]
         self.assertTrue(result["allowed"])
-        self.assertEqual((result["daily"]["used"], result["daily"]["remaining"]), (2, 3))
+        self.assertEqual((result["daily"]["used"], result["daily"]["remaining"]), (2, 13))
         self.assertEqual((result["monthly"]["used"], result["monthly"]["remaining"]), (12, 38))
-        for period, field, used in (("day/2026-11-29", "daily", 5),
-                                   ("day/2026-11-29", "daily", 8),
+        for period, field, used in (("day/2026-11-29", "daily", 15),
+                                   ("day/2026-11-29", "daily", 18),
                                    ("month/2026-11", "monthly", 50),
                                    ("month/2026-11", "monthly", 53)):
             with self.subTest(period=period, used=used):
@@ -100,12 +100,12 @@ class AccountStatusTests(unittest.TestCase):
 
     def test_admission_uses_current_utc_windows_at_day_month_and_year_rollover(self):
         self.now = int(datetime(2026, 12, 30, 23, 59, 59, tzinfo=timezone.utc).timestamp())
-        self.set_counter("day/2026-12-30", 5)
+        self.set_counter("day/2026-12-30", 15)
         self.set_counter("month/2026-12", 50)
         self.assertFalse(self.readonly()["admission"]["allowed"])
         self.now += 1
         result = self.readonly()["admission"]
-        self.assertEqual(result["daily"]["remaining"], 5)
+        self.assertEqual(result["daily"]["remaining"], 15)
         self.assertEqual(result["monthly"]["remaining"], 0)
         self.assertFalse(result["allowed"])
         next_year = int(datetime(2027, 1, 1, tzinfo=timezone.utc).timestamp())
@@ -117,7 +117,7 @@ class AccountStatusTests(unittest.TestCase):
         self.assertEqual(result["monthly"]["remaining"], 50)
         self.assertEqual(result["monthly"]["resets_at"], int(datetime(2027, 2, 1, tzinfo=timezone.utc).timestamp()))
 
-    def test_weekly_allowance_renewal_does_not_clear_the_shared_monthly_limit(self):
+    def test_weekly_allowance_renewal_does_not_clear_the_accounts_monthly_limit(self):
         self.now = int(datetime(2026, 11, 10, 12, tzinfo=timezone.utc).timestamp())
         self.reserve()
         anchor = self.now
@@ -132,7 +132,7 @@ class AccountStatusTests(unittest.TestCase):
 
     def test_malformed_or_unavailable_admission_counter_fails_closed(self):
         self.now = int(datetime(2026, 11, 29, 12, tzinfo=timezone.utc).timestamp())
-        key = "__strokesense_cpu_admissions__/day/2026-11-29"
+        key = _account_admission_key("alice", "day/2026-11-29")
         get_item = self.ddb.get_item
         malformed = (
             None, {}, {"user_id": {"S": key}},

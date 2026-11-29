@@ -74,7 +74,7 @@ resource "aws_iam_role_policy_attachment" "api_logs" {
 }
 
 # Uploads/analysis/reports are authorized through Cognito JWT at API Gateway.
-# Only GET /health and rate-limited POST /feedback are public routes. The
+# Only GET /health is public. Feedback also requires verified sign-in. The
 # Lambda separately checks Cognito sub against user records and S3 keys.
 data "aws_iam_policy_document" "api" {
   statement {
@@ -105,7 +105,7 @@ data "aws_iam_policy_document" "api" {
   }
 
   statement {
-    sid       = "SubmitAnonymousWebsiteFeedbackOnly"
+    sid       = "SubmitWebsiteFeedbackWithCooldown"
     actions   = ["dynamodb:PutItem", "dynamodb:UpdateItem"]
     resources = [aws_dynamodb_table.feedback.arn]
 
@@ -176,6 +176,28 @@ resource "aws_iam_role_policy" "api" {
   name   = "${local.prefix}-api-data"
   role   = aws_iam_role.api.id
   policy = data.aws_iam_policy_document.api.json
+}
+
+# A dedicated policy lets the bounded review rollout add only this read grant.
+data "aws_iam_policy_document" "feedback_cooldown" {
+  statement {
+    sid       = "ReadWebsiteFeedbackCooldownOnly"
+    actions   = ["dynamodb:GetItem"]
+    resources = [aws_dynamodb_table.feedback.arn]
+
+    # The status route reads cooldown markers, never review contents.
+    condition {
+      test     = "ForAllValues:StringLike"
+      variable = "dynamodb:LeadingKeys"
+      values   = ["cooldown#*"]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "feedback_cooldown" {
+  name   = "${local.prefix}-feedback-cooldown"
+  role   = aws_iam_role.api.id
+  policy = data.aws_iam_policy_document.feedback_cooldown.json
 }
 
 # The bounded preview deployment preserves the original API policy while

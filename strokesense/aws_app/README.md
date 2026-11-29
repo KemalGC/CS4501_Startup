@@ -12,8 +12,8 @@ until server-side admissions and public-user flows have been reviewed.
 
 Configure an API Gateway HTTP API JWT authorizer with the intended Cognito user
 pool issuer, audience, and JWT scopes as appropriate. Authenticate **every**
-user-data route. Only `GET /health` and the strictly validated, rate-limited
-`POST /feedback` usability survey are public. Lambda uses the verified
+user-data route. Only `GET /health` is public; feedback also requires sign-in.
+Lambda uses the verified
 `requestContext.authorizer.jwt.claims.sub` as the account key; it does not trust
 user IDs from incoming JSON. Do not expose this Lambda directly via a public
 Function URL or attach additional routes without their authorizer. The AWS execution role
@@ -27,7 +27,7 @@ opaque 32-hex ID, and all record lookups require the matching Cognito owner.
 
 | HTTP route | Request JSON | Success response |
 | --- | --- | --- |
-| `GET /account` | None | `200 {capabilities:{premium_cpu_preview},admission:{allowed,daily:{limit,used,remaining,resets_at},monthly:{limit,used,remaining,resets_at}},allowance:{policy_version,limit_bytes,remaining_bytes,reserved_bytes,used_bytes,period_seconds,period_start,period_end}}` |
+| `GET /account` | None | `200 {capabilities:{premium_cpu_preview},admission:{policy_version:"account-v1",scope:"account",allowed,daily:{limit,used,remaining,resets_at},monthly:{limit,used,remaining,resets_at}},allowance:{policy_version,limit_bytes,remaining_bytes,reserved_bytes,used_bytes,period_seconds,period_start,period_end}}` |
 | `POST /uploads/start` | `{ "size_bytes": 100000000, "content_type": "video/mp4", "tier": "free", "compute_mode":"standard", "filename":"eights.mp4", "allow_admin_review":false }` | `201 {video_id, part_size_bytes, part_count, expires_at, tier,compute_mode,filename,allow_admin_review}` |
 | `POST /uploads/part` | `{ "video_id": "...", "part_number": 1 }` | `200 {url, method:"PUT", part_number, required_size_bytes, expires_in}` |
 | `POST /uploads/complete` | `{ "video_id": "...", "parts": [{"part_number":1,"etag":"..."}, ...] }` | `200 {video_id, status:"uploaded", size_bytes}` |
@@ -41,16 +41,22 @@ opaque 32-hex ID, and all record lookups require the matching Cognito owner.
 | `GET /admin/jobs?limit=20&cursor=...` | None | `200 {jobs:[...],next_cursor}` for **explicitly opted-in** videos only |
 | `GET /admin/videos/{job_id}` | None | `200 {job_id,video_url,video_type,expires_in,video_expires_at}`; only if signed-in admin, opted in, annotated or original retained, atomic audit succeeds |
 | `GET /health` | None | `200 {status:"ok"}` public |
-| `POST /feedback` | `{ "rating": 1, "comment": "Optional short comment" }` | `201 {submitted:true}` public |
+| `GET /feedback` | None | `200 {feedback_policy_version:"weekly-v1",cooldown_seconds:604800,can_submit,next_allowed_at,retry_after_seconds}` for this account only |
+| `POST /feedback` | `{ "rating": 1, "comment": "Optional short comment" }` | `201 {submitted:true,...eligibility}`; `429 feedback_cooldown` includes the next eligible time |
 
-Website usability ratings are anonymous: a 1–5 integer is required, a comment
+Website usability ratings require sign-in: a 1–5 integer is required, a comment
 of at most 1000 characters is optional, and unknown fields are rejected.
 Neither Cognito identity nor the originating raw IP is stored in a review.
-Per-source (10/day) and global (100/day) DynamoDB transaction limits plus API
-Gateway route throttling reduce anonymous spam. Short-lived daily limit keys
-expire after three days; feedback records expire after roughly 90 days by
-DynamoDB TTL. The public API exposes no feedback-reading endpoint. Operators
-can inspect the private feedback table using their AWS console permissions.
+A separate `cooldown#<sha256(Cognito sub)>` marker allows one accepted review
+per account every 604800 seconds. It commits atomically with the review and
+per-source (10/day) and global (100/day) counters, so rejected or concurrent
+requests cannot consume another cooldown or bypass it. Time comparisons, not
+DynamoDB TTL deletion, reopen eligibility at exactly seven days. The marker
+expires three days after eligibility reopens; daily counters expire after
+three days, and feedback records after roughly 90 days. `GET /feedback` returns
+only this account's eligibility, never review contents. Operators can inspect
+the private feedback table with their AWS console permissions. See
+[weekly review rollout](../../infra/aws/REVIEW_COOLDOWN.md) for deployment.
 
 The browser slices `File` into `part_size_bytes` blobs, calls `/uploads/part`
 for every 1-based part, `PUT`s each blob to the returned S3 URL and captures
@@ -135,15 +141,39 @@ calculated boundaries. A missing first-period ledger, future anchor, invalid
 number, owner/policy mismatch, or unbalanced totals yields an unavailable error
 instead of reporting extra bytes. Remaining + reserved + used equals the limit.
 
-The account response also reads the current shared admission counters strongly
-consistently. `daily` and `monthly` expose limits, usage, remaining submissions,
+The account response reads only the signed-in account's submission counters
+strongly consistently. `admission.scope:"account"` and `policy_version:"account-v1"`
+identify this policy. The defaults are **15 submissions per UTC day and 50 per
+UTC calendar month per account**. `daily` and `monthly` expose limits, usage, remaining submissions,
 and `resets_at` in epoch seconds at the next UTC day/month boundary. Missing
 rows mean zero usage; malformed/unavailable reads return
 `503 analysis_limit_unavailable`. A known full cap rejects `POST /uploads/start`
-with `429 analysis_limit_reached` before creating an account, reserving bytes,
+with `429 account_analysis_limit_reached` before creating an account, reserving bytes,
 or opening an S3 upload. The conditional submission transaction remains the
 authority for races. Already admitted jobs can finish, settle, and serve reports
-while the account balance or shared limits are exhausted.
+while that account's balance or submission limits are exhausted. A different
+account's activity cannot consume these slots.
+
+Counter keys use the full SHA-256 of the verified Cognito subject under
+`__strokesense_cpu_admissions__/account/<hash>/day|month/<period>`. Filenames,
+email, and JSON `user_id` fields cannot select a different account's counters.
+The old aggregate rows are retained but never read or incremented by this
+policy. Existing submitted/submitting/running jobs retain their state and
+finish without a new account charge; new account counters begin at rollout.
+Each new submission atomically increments both owner counters with its
+uploaded-to-submitting transition. Retries cannot consume two slots. Failed
+or ambiguous Batch attempts retain a submission slot; failed jobs still return
+the reserved **bytes**, as before. Aborting an unsubmitted upload consumes no
+submission slot.
+
+The legacy settings names `CPU_GLOBAL_DAILY_LIMIT` and
+`CPU_GLOBAL_MONTHLY_LIMIT` are retained for deployment compatibility but now
+configure independent account limits. The rollout sets the former to `15` and
+retains the existing monthly value of `50`. No new DynamoDB table, index or IAM
+permission is required. `/health.analysis_admission` advertises
+`{policy_version:"account-v1",scope:"account",daily_limit:15,monthly_limit:50}`
+after that configured code is deployed. The Free byte allowance remains
+300,000,000 bytes every seven days; the worker concurrency capacity is separate.
 
 Private CPU preview requires `PREMIUM_CPU_PREVIEW_ENABLED=true` and the verified
 subject in `PREMIUM_CPU_PREVIEW_SUBS`. Operators resolve a unique enabled Cognito
@@ -155,7 +185,7 @@ does not grant access.
 `compute_mode: "premium_preview"` is allowed only with `tier: "free"`. It requests
 4 vCPUs, 8 GiB, and four threads, but shares the Free byte reservation, 100 MB
 cap, report schema, paths, and retention. Standard Free remains 2 vCPUs/4 GiB/two
-threads. Both modes use the existing queue and global submission limits. The
+threads. Both modes use the existing queue and the same account's submission limits. The
 worker must be updated before this gate is enabled; see
 [private preview rollout](../../infra/aws/PREMIUM_PREVIEW.md).
 
@@ -253,7 +283,7 @@ ZIP root must contain `aws_app/`, and Lambda's handler setting is
 deployment artifact or use a Python runtime that already contains boto3.
 
 Required environment variables: `S3_BUCKET`, `USERS_TABLE`, `JOBS_TABLE`.
-`FEEDBACK_TABLE` is required to enable public feedback collection; without it
+`FEEDBACK_TABLE` is required to enable authenticated feedback collection; without it
 only that endpoint returns `503`.
 Optional (defaults in parentheses): `CPU_BATCH_JOB_QUEUE` (empty),
 `CPU_BATCH_JOB_DEFINITION` (empty), `FREE_LIFETIME_BYTES` (300000000),
@@ -270,7 +300,7 @@ branch's defaults), `TERMINAL_RECORD_GRACE_SECONDS` (604800),
 DynamoDB tables: `users` PK `user_id`; `jobs` PK `job_id`, GSI
 `user_id-created_at-index` on PK `user_id` and SK `created_at`. S3 prefixes:
 `uploads/`, `reports/free/`, `reports/paid/`.
-Anonymous reviews use a separate private `feedback` table keyed by
+Reviews and separate hashed account cooldowns use a private `feedback` table keyed by
 `feedback_id` and automatically expire after about 90 days.
 
 ## Local tests

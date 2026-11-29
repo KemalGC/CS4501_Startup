@@ -30,6 +30,7 @@ resource "aws_lambda_function" "api" {
       FEEDBACK_TABLE                     = aws_dynamodb_table.feedback.name
       CPU_BATCH_JOB_QUEUE                = var.enable_cpu_analysis ? aws_batch_job_queue.cpu.arn : ""
       CPU_BATCH_JOB_DEFINITION           = aws_batch_job_definition.cpu.arn
+      # Legacy names retained; the API applies both limits per signed-in account.
       CPU_GLOBAL_DAILY_LIMIT             = tostring(var.cpu_global_daily_limit)
       CPU_GLOBAL_MONTHLY_LIMIT           = tostring(var.cpu_global_monthly_limit)
       AWS_S3_US_EAST_1_REGIONAL_ENDPOINT = "regional"
@@ -101,6 +102,7 @@ resource "aws_apigatewayv2_authorizer" "cognito" {
 locals {
   authenticated_routes = toset([
     "GET /account",
+    "GET /feedback",
     "POST /uploads/start",
     "POST /uploads/part",
     "POST /uploads/complete",
@@ -132,13 +134,14 @@ resource "aws_apigatewayv2_route" "health" {
   target    = "integrations/${aws_apigatewayv2_integration.lambda.id}"
 }
 
-# Explicit public route: no Cognito account is required to rate site usability.
-# Lambda validates a tiny JSON schema and caps daily writes transactionally.
+# Retain this existing resource address while requiring verified sign-in.
+# Lambda commits the seven-day account cooldown and review atomically.
 resource "aws_apigatewayv2_route" "feedback" {
   api_id             = aws_apigatewayv2_api.public.id
   route_key          = "POST /feedback"
   target             = "integrations/${aws_apigatewayv2_integration.lambda.id}"
-  authorization_type = "NONE"
+  authorization_type = "JWT"
+  authorizer_id      = aws_apigatewayv2_authorizer.cognito.id
 }
 
 resource "aws_apigatewayv2_stage" "default" {

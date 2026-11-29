@@ -7,6 +7,7 @@
   const signIn = document.getElementById('site-sign-in');
   const signedIn = document.getElementById('site-signed-in');
   const name = document.getElementById('site-account-name');
+  const status = document.getElementById('site-account-status');
   const avatar = document.getElementById('site-account-avatar');
   const signOut = document.getElementById('site-sign-out');
   let busy = false;
@@ -16,6 +17,7 @@
     const auth = session.get();
     signIn.hidden = Boolean(auth);
     signedIn.hidden = !auth;
+    if (status) status.hidden = !auth;
     signOut.disabled = busy;
     signIn.setAttribute('aria-disabled', String(busy));
     if (auth) {

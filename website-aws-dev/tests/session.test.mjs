@@ -226,12 +226,15 @@ test('header presents the account name as text, returns sign-in to the current p
   runInNewContext(headerSource, page.context);
   assert.equal(elements.get('site-sign-in').href, '/demos/?login=feedback');
   assert.equal(elements.get('site-signed-in').hidden, true);
+  assert.equal(elements.get('site-account-status').hidden, true);
   page.session.saveTokens({ access_token: 'user-access', id_token: jwt({ sub: 'owner-2', name: '<img onerror=alert(1)>', email: 'member@example.com' }), expires_in: 3600 });
   assert.equal(elements.get('site-account-name').textContent, '<img onerror=alert(1)>');
   assert.equal(elements.get('site-sign-in').hidden, true);
   assert.equal(elements.get('site-signed-in').hidden, false);
+  assert.equal(elements.get('site-account-status').hidden, false);
   elements.get('site-sign-out').handlers.get('click')();
   assert.equal(page.session.get(), null);
   assert.equal(elements.get('site-account-name').textContent, '');
   assert.equal(elements.get('site-signed-in').hidden, true);
+  assert.equal(elements.get('site-account-status').hidden, true);
 });

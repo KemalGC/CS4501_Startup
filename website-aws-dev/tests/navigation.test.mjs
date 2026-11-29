@@ -36,7 +36,9 @@ test('top navigation, mobile navigation, and account controls remain consistent 
     assert.match(html, /id="site-sign-in" href="\/demos\/\?login=analyzer"/);
     assert.match(html, /id="site-account-name"/);
     assert.match(html, /id="site-sign-out" type="button">Sign out/);
-    assert.match(html, /class="strokesense-mark"/);
+    assert.match(html, /<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M2 10c5-6 10-6 15 0s10 6 16 0M2 18/);
+    assert.doesNotMatch(html, /class="strokesense-mark"/);
+    assert.match(html, /id="site-account-status" role="img" aria-label="Signed in" title="Signed in" hidden/);
     assert.ok(html.indexOf('/assets/session.js') < html.indexOf('/assets/account-header.js'));
     assert.doesNotMatch(desktop, /AWS analyzer|Live website/);
   }

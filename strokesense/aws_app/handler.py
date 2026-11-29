@@ -1,7 +1,7 @@
 """AWS HTTP API v2 Lambda handler for StrokeSense.
 
-Only GET /health and POST /feedback are public. All upload, analysis, job and
-report routes require a Cognito JWT verified by API Gateway; this code trusts
+Only GET /health is public. Feedback, upload, analysis, job and report routes
+require a Cognito JWT verified by API Gateway; this code trusts
 only claims in requestContext. Never expose a public Lambda Function URL.
 """
 
@@ -15,7 +15,8 @@ import re
 from typing import Any
 
 from .core import ApiError, AwsBackend, Settings
-from .feedback import MAX_FEEDBACK_BODY_BYTES, save_feedback, validate_feedback
+from .feedback import (FEEDBACK_COOLDOWN_SECONDS, FEEDBACK_POLICY_VERSION, FeedbackCooldownError,
+                       MAX_FEEDBACK_BODY_BYTES, feedback_status, save_feedback, validate_feedback)
 from .deletion import delete_owned_analysis
 from .library import admin_video_url, change_review_consent, list_owner_jobs, list_review_jobs, require_admin
 
@@ -85,9 +86,9 @@ def _build_service() -> AwsBackend:
     )
 
 
-def _submit_public_feedback(event: dict[str, Any]) -> dict[str, bool]:
-    # The only anonymous write operation. The source comes from API Gateway's
-    # request context, not from untrusted forwarded headers or request JSON.
+def _submit_feedback(event: dict[str, Any], user_id: str) -> dict[str, Any]:
+    # Account identity and source come from API Gateway's verified request
+    # context, never from request JSON, decoded browser JWTs or forwarded IPs.
     raw = event.get("body", "")
     if isinstance(raw, str):
         max_encoded_bytes = (
@@ -110,6 +111,7 @@ def _submit_public_feedback(event: dict[str, Any]) -> dict[str, bool]:
         dynamodb=boto3.client("dynamodb"),
         table_name=table_name,
         source_ip=str(http.get("sourceIp") or "unknown"),
+        user_id=user_id,
     )
 
 
@@ -127,12 +129,19 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                 "status": "ok",
                 "quota_ledger_version": 1,
                 "free_allowance": settings.public_free_allowance(),
+                "analysis_admission": settings.public_analysis_admission(),
+                "feedback": {"policy_version": FEEDBACK_POLICY_VERSION,
+                             "cooldown_seconds": FEEDBACK_COOLDOWN_SECONDS, "sign_in_required": True},
             })
 
-        if method == "POST" and path == "/feedback":
-            return _response(201, _submit_public_feedback(event))
-
         user_id = _user_id(event)
+        if method == "POST" and path == "/feedback":
+            return _response(201, _submit_feedback(event, user_id))
+        if method == "GET" and path == "/feedback":
+            import boto3
+            return _response(200, feedback_status(
+                dynamodb=boto3.client("dynamodb"), table_name=os.getenv("FEEDBACK_TABLE", ""), user_id=user_id,
+            ))
         service = _build_service()
 
         if method == "GET" and path == "/account":
@@ -176,6 +185,13 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
             return _response(200, service.report_artifacts(user_id, match.group(1)))
         raise ApiError(404, "not_found", "Route not found")
     except ApiError as exc:
+        if isinstance(exc, FeedbackCooldownError):
+            response = _response(exc.status, {
+                "error": {"code": exc.code, "message": exc.message},
+                "feedback": exc.eligibility,
+            })
+            response["headers"]["retry-after"] = str(exc.eligibility["retry_after_seconds"])
+            return response
         return _response(exc.status, {"error": {"code": exc.code, "message": exc.message}})
     except Exception:
         LOGGER.exception("AWS backend request failed")

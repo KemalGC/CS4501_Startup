@@ -166,7 +166,7 @@ test('busy uploads keep authentication and the submitted review choice stable', 
   release();
   await running;
   assert.equal(app.element('google-logout').disabled, false);
-  assert.match(app.element('upload-feedback').textContent, /shared daily or monthly analysis limit/);
+  assert.match(app.element('upload-feedback').textContent, /analysis service is temporarily limiting new submissions/);
 });
 
 test('an inaccessible saved report clears polling state without exposing provider diagnostics', async () => {

@@ -55,6 +55,28 @@ def definition(revision=1):
             }}
 
 
+def native_manifest_document():
+    return {"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": {"mediaType": "application/vnd.oci.image.config.v1+json",
+                       "digest": "sha256:" + "a" * 64, "size": 123},
+            "layers": [{"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+                        "digest": "sha256:" + "d" * 64, "size": 456}]}
+
+
+def native_index_document():
+    return {"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": [
+        {"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": "sha256:" + "a" * 64,
+         "size": 123, "platform": {"os": "linux", "architecture": "amd64"}},
+        {"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": "sha256:" + "d" * 64,
+         "size": 123, "platform": {"os": "unknown", "architecture": "unknown"}},
+    ]}
+
+
+def native_manifest_response(document):
+    raw = json.dumps(document, separators=(",", ":"))
+    return raw, "sha256:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 class FakeAws(WeeklyFake):
     def __init__(self, digest):
         super().__init__(digest, async_revisions=True)
@@ -481,6 +503,99 @@ class PreviewDeploymentTests(unittest.TestCase):
         with self.assertRaisesRegex(preview.DeploymentError, "exact locally benchmarked image"):
             self.deploy()
         self.assertEqual(self.local.calls, [])
+        self.assertEqual(self.aws.mutations, [])
+
+    def test_native_manifest_id_deploys_without_a_second_config_id_failure_or_push(self):
+        document = native_manifest_document()
+        raw, image_id = native_manifest_response(document)
+        self.aws.remote_present = True
+        self.aws.manifest = lambda: (raw, image_id)
+        self.prepared = preview.Prepared(COMMIT, "preview-" + COMMIT, image_id,
+                                         self.prepared.package, self.prepared.package_digest, self.prepared.benchmarks)
+        result = self.deploy()
+        self.assertEqual(result["status"], "PRIVATE_PREVIEW_VERIFIED")
+        self.assertEqual(result["image"], preview.REPOSITORY_URI + "@" + image_id)
+        self.assertEqual(self.local.calls, [])
+        self.assertNotEqual(document["config"]["digest"], image_id)
+
+    def test_native_index_id_deploys_the_exact_verified_linux_amd64_index_without_push(self):
+        raw, image_id = native_manifest_response(native_index_document())
+        self.aws.remote_present = True
+        self.aws.manifest = lambda: (raw, image_id)
+        self.prepared = preview.Prepared(COMMIT, "preview-" + COMMIT, image_id,
+                                         self.prepared.package, self.prepared.package_digest, self.prepared.benchmarks)
+        result = self.deploy()
+        self.assertEqual(result["status"], "PRIVATE_PREVIEW_VERIFIED")
+        self.assertEqual(result["image"], preview.REPOSITORY_URI + "@" + image_id)
+        self.assertEqual(self.local.calls, [])
+
+    def test_native_identity_requires_valid_config_layer_and_platform_descriptors(self):
+        documents = []
+        for mutation in (
+            lambda item: item.update(schemaVersion=1),
+            lambda item: item.update(mediaType="application/json"),
+            lambda item: item["config"].update(digest="matching-label-is-not-an-image"),
+            lambda item: item["config"].update(size=True),
+            lambda item: item["config"].update(mediaType="application/json"),
+            lambda item: item["layers"][0].update(digest="sha256:" + "z" * 64),
+            lambda item: item["layers"][0].update(size=-1),
+            lambda item: item["layers"][0].update(urls=["https://unexpected.invalid/layer"]),
+        ):
+            document = native_manifest_document()
+            mutation(document)
+            documents.append(document)
+        for mutation in (
+            lambda item: item["manifests"][0].update(size=0),
+            lambda item: item["manifests"][0].update(platform={"os": "linux", "architecture": "arm64"}),
+            lambda item: item["manifests"][0].pop("platform"),
+            lambda item: item["manifests"][0].update(mediaType="application/vnd.oci.image.index.v1+json"),
+            lambda item: item["manifests"].append(deepcopy(item["manifests"][0])),
+        ):
+            document = native_index_document()
+            mutation(document)
+            documents.append(document)
+        for document in documents:
+            with self.subTest(document=document):
+                raw, image_id = native_manifest_response(document)
+                self.aws.remote_present = True
+                self.aws.manifest = lambda: (raw, image_id)
+                with self.assertRaises(preview.DeploymentError):
+                    self.rollout.remote_image("preview-" + COMMIT, image_id)
+                self.assertEqual(self.aws.mutations, [])
+                self.assertEqual(self.local.calls, [])
+
+    def test_native_identity_still_rejects_a_wrong_reported_registry_hash(self):
+        raw, image_id = native_manifest_response(native_manifest_document())
+        self.aws.remote_present = True
+        self.aws.manifest = lambda: (raw, "sha256:" + "f" * 64)
+        with self.assertRaisesRegex(preview.DeploymentError, "exact locally benchmarked image"):
+            self.rollout.remote_image("preview-" + COMMIT, image_id)
+        self.assertEqual(self.aws.mutations, [])
+
+    def test_native_identity_cannot_accept_an_unrelated_manifest_with_same_revision_text(self):
+        document = native_manifest_document()
+        document["annotations"] = {"org.opencontainers.image.revision": COMMIT}
+        raw, image_id = native_manifest_response(document)
+        self.aws.remote_present = True
+        self.aws.manifest = lambda: (raw, image_id)
+        with self.assertRaisesRegex(preview.DeploymentError, "exact locally benchmarked image"):
+            self.rollout.remote_image("preview-" + COMMIT, IMAGE_ID)
+        self.assertEqual(self.aws.mutations, [])
+
+    def test_native_identity_accepts_docker_schema_two_and_manifest_list_types(self):
+        single = native_manifest_document()
+        single["mediaType"] = "application/vnd.docker.distribution.manifest.v2+json"
+        single["config"]["mediaType"] = "application/vnd.docker.container.image.v1+json"
+        single["layers"][0]["mediaType"] = "application/vnd.docker.image.rootfs.diff.tar.gzip"
+        index = native_index_document()
+        index["mediaType"] = "application/vnd.docker.distribution.manifest.list.v2+json"
+        for child in index["manifests"]:
+            child["mediaType"] = "application/vnd.docker.distribution.manifest.v2+json"
+        for document in (single, index):
+            raw, image_id = native_manifest_response(document)
+            self.aws.remote_present = True
+            self.aws.manifest = lambda: (raw, image_id)
+            self.assertEqual(self.rollout.remote_image("preview-" + COMMIT, image_id), image_id)
         self.assertEqual(self.aws.mutations, [])
 
     def test_wrong_ecr_authorization_registry_never_receives_password(self):

@@ -204,6 +204,10 @@
     if (!accountToken || accountToken !== readAuth()?.accessToken) return null;
     const value = accountSnapshot?.admission;
     if (!value || typeof value.allowed !== 'boolean') return null;
+    const personal = value.scope === 'account' && value.policy_version === 'account-v1';
+    // Older APIs returned service-wide counters without a policy or scope.
+    // Keep their safety gate, but never display those counts as this user's.
+    if (!personal && (Object.hasOwn(value, 'scope') || Object.hasOwn(value, 'policy_version'))) return null;
     for (const period of [value.daily, value.monthly]) {
       if (!period || !['limit', 'used', 'remaining', 'resets_at'].every(key =>
         Number.isSafeInteger(period[key]) && period[key] >= 0) || period.limit <= 0 ||
@@ -211,11 +215,20 @@
     }
     return value.allowed === (value.daily.remaining > 0 && value.monthly.remaining > 0) ? value : null;
   }
-  function sharedLimitMessage(admission) {
-    const period = admission.monthly.remaining === 0 ? 'monthly' : 'daily';
-    const reset = new Date(admission[period].resets_at * 1000).toLocaleString(undefined,
+  function accountAdmission(admission) {
+    return admission?.scope === 'account' && admission.policy_version === 'account-v1';
+  }
+  function submissionReset(timestamp) {
+    return new Date(timestamp * 1000).toLocaleString(undefined,
       { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    return 'The shared ' + period + ' submission limit has been reached. It resets ' + reset +
+  }
+  function submissionLimitMessage(admission) {
+    if (!accountAdmission(admission)) {
+      return 'The analysis service is temporarily limiting new submissions. Please try again later. Your upload allowance is shown separately, and existing analyses can still finish.';
+    }
+    const period = admission.monthly.remaining === 0 ? 'monthly' : 'daily';
+    return 'Your account has reached its ' + period + ' limit of ' + admission[period].limit +
+      ' analysis submissions. It resets ' + submissionReset(admission[period].resets_at) +
       '. You can still view previous reports and check analyses already in progress.';
   }
   function analysisBlock() {
@@ -231,9 +244,11 @@
           : 'This video is ' + formatMB(file.size) + ', but only ' + formatRemaining(balance.remaining_bytes) +
             ' remains. Choose a smaller video or wait for your allowance to renew.' };
     }
-    if (admission && !admission.allowed) return { label: 'Shared limit reached', message: sharedLimitMessage(admission) };
-    if (admissionFailure?.token === token) return { label: admissionFailure.code === 'analysis_limit_reached'
-      ? 'Shared limit reached' : admissionFailure.code === 'free_quota_exhausted' ? 'Not enough allowance' : 'Refresh allowance',
+    if (admission && !admission.allowed) return { label: accountAdmission(admission) ? 'Your analysis limit reached' : 'Analysis temporarily paused',
+      message: submissionLimitMessage(admission) };
+    if (admissionFailure?.token === token) return { label: admissionFailure.code === 'account_analysis_limit_reached'
+      ? 'Your analysis limit reached' : admissionFailure.code === 'analysis_limit_reached'
+        ? 'Analysis temporarily paused' : admissionFailure.code === 'free_quota_exhausted' ? 'Not enough allowance' : 'Refresh allowance',
       message: admissionFailure.message };
     // Only an absent route on the older API may use its existing atomic upload
     // authorization. Unreadable or malformed current account data fails closed.
@@ -340,6 +355,7 @@
         const admission = admissionSnapshot();
         if ((admissionFailure.code === 'free_quota_exhausted' && balance) ||
             (admissionFailure.code === 'analysis_limit_reached' && admission?.allowed) ||
+            (admissionFailure.code === 'account_analysis_limit_reached' && accountAdmission(admission) && admission.allowed) ||
             (admissionFailure.code === 'analysis_limit_unavailable' && admission)) admissionFailure = null;
       }
     } catch (error) {
@@ -442,12 +458,18 @@
       ui.backendStatus.textContent = 'Analysis is temporarily paused';
       ui.backendDetail.textContent = 'You can still preview your video and view previous reports. Please check back later to start a new analysis.';
     } else {
-      ui.backendStatus.textContent = admission && !admission.allowed ? 'Shared analysis limit reached' : 'Video analysis · limited beta';
-      ui.backendDetail.textContent = admission ? admission.allowed
-        ? admission.daily.remaining + ' of ' + admission.daily.limit + ' daily submissions and ' +
-          admission.monthly.remaining + ' of ' + admission.monthly.limit + ' monthly submissions remain across all accounts.'
-        : sharedLimitMessage(admission)
-        : 'Up to 5 submissions per day and 50 per month across all accounts. If the shared limit is reached, please try again later.';
+      ui.backendStatus.textContent = admission && !admission.allowed
+        ? accountAdmission(admission) ? 'Your analysis limit reached' : 'Analysis temporarily paused'
+        : 'Video analysis · limited beta';
+      ui.backendDetail.textContent = admission && !admission.allowed
+        ? submissionLimitMessage(admission)
+        : accountAdmission(admission)
+          ? 'Your account: ' + admission.daily.remaining + ' of ' + admission.daily.limit + ' submissions left today · ' +
+            admission.monthly.remaining + ' of ' + admission.monthly.limit + ' left this month. Daily limit resets ' +
+            submissionReset(admission.daily.resets_at) + '; monthly limit resets ' + submissionReset(admission.monthly.resets_at) + '.'
+          : auth
+            ? 'Your upload allowance is shown below. Submission availability is checked before each analysis.'
+            : 'Sign in to see your own remaining upload allowance and analysis limits.';
     }
     const tooLarge = file && file.size > limit();
     const ready = Boolean(backendReady && auth && file && !tooLarge && !nameIssue && !busy && !pausedJobId && cpuAnalysisEnabled && !block);
@@ -683,7 +705,8 @@
         free_quota_exhausted: window.StrokeSenseAllowance?.isWeekly
           ? 'This video exceeds your remaining 300 MB weekly allowance. Try a smaller video or wait for your next seven-day period.'
           : 'This video exceeds your remaining 300 MB free allowance. Try a smaller video if you have allowance left.',
-        analysis_limit_reached: 'The shared daily or monthly analysis limit has been reached. Please try again later.',
+        account_analysis_limit_reached: 'Your account has reached its daily or monthly analysis limit. Refresh to see when you can submit again.',
+        analysis_limit_reached: 'The analysis service is temporarily limiting new submissions. Please try again later. Your personal upload allowance is shown separately.',
         analysis_limit_unavailable: 'Analysis availability could not be checked. Please refresh before starting a new analysis.',
         video_too_large: 'This video exceeds the 100 MB limit. Trim or compress it before trying again.',
         unsupported_media_type: 'Choose an MP4, MOV, or WebM video.',
@@ -909,8 +932,8 @@
     const analysisName = selectedAnalysisName();
     busy = true;
     render();
-    // Refresh before reserving bytes: another tab or another account may have
-    // consumed the allowance or shared submission capacity since page load.
+    // Refresh before reserving bytes: another tab or device on this account
+    // may have used allowance or submitted an analysis since page load.
     await refreshAccount();
     if (readAuth()?.accessToken !== token || analysisBlock()) {
       busy = false;
@@ -968,7 +991,7 @@
       await waitForAnalysis(job.job_id, abortController.signal);
     } catch (error) {
       if (['duplicate_analysis_name', 'invalid_filename'].includes(error?.code)) lastNameError = error.message;
-      if (['free_quota_exhausted', 'analysis_limit_reached', 'analysis_limit_unavailable'].includes(error?.code)) {
+      if (['free_quota_exhausted', 'account_analysis_limit_reached', 'analysis_limit_reached', 'analysis_limit_unavailable'].includes(error?.code)) {
         admissionFailure = { token, code: error.code, message: error.message + ' Select Refresh to check availability again.' };
       }
       // Losing the submit response (including cancellation) does not prove

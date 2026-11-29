@@ -69,13 +69,20 @@ The authenticated `GET /account` response supplies the Free meter's remaining,
 reserved, and used bytes, and the actual renewal time. The page refreshes this
 after sign-in, before each new upload, and after relevant upload/analysis
 transitions, and offers a manual Refresh button. The response also supplies
-read-only shared daily/monthly counts and reset times. A video exceeding the
-remaining bytes or a full shared cap disables Start; its click handler repeats
+read-only per-account daily/monthly counts and reset times with
+`admission.scope = "account"` and `policy_version = "account-v1"`. A video exceeding the
+remaining bytes or the signed-in account's submission cap disables Start; its click handler repeats
 the guard. An unreadable or malformed current response blocks new uploads.
 Only a 404 from the older, absent account route falls back to existing server
 authorization. No balance is invented. Already admitted jobs can finish and
 open reports at zero remaining allowance. The first seven-day period starts
 with a successful upload reservation, not by viewing the page.
+
+During a backend rollout, an older response with unscoped admission counters is
+treated as a temporary service-availability gate. Its counts are never labeled
+as the user's personal limits. The new `account_analysis_limit_reached` error
+identifies an individual limit; legacy `analysis_limit_reached` remains neutral
+service-availability guidance until the backend is updated.
 
 Both analyzer themes and embedded reports follow the selected site theme,
 including the pale inline validation panels in already stored reports.
@@ -152,7 +159,7 @@ public coordinates into `dist/assets/aws-config.js`.
 | `STROKESENSE_AWS_API_URL` | `https://example.execute-api.us-east-1.amazonaws.com` | AWS HTTP API base URL |
 | `STROKESENSE_COGNITO_DOMAIN` | `https://example.auth.us-east-1.amazoncognito.com` | Cognito managed login domain |
 | `STROKESENSE_COGNITO_CLIENT_ID` | Cognito **public** app client ID | Public SPA OAuth client |
-| `STROKESENSE_ENABLE_CPU_ANALYSIS` | `false` | Frontend safety switch: turn on only after AWS Batch and global admission guards are live and verified |
+| `STROKESENSE_ENABLE_CPU_ANALYSIS` | `false` | Frontend safety switch: turn on only after AWS Batch and account admission guards are live and verified |
 | `STROKESENSE_ENABLE_DEEP_ANALYSIS` | `false` | Must remain false until payment and GPU testing are approved |
 
 Do not put Google client secrets, AWS secret keys, AWS session credentials,
@@ -212,8 +219,9 @@ stable `strokesense-aws-dev.vercel.app` domain once established.
   not implemented. See [Premium CPU notes](../infra/aws/PAID_CPU.md).
 - All sizes are decimal MB (1 MB = 1,000,000 bytes).
 - Free reports: 72 hours; the gated paid backend retains reports for 30 days.
-- Public-beta CPU analysis: **at most 5 job submissions per UTC day and
-  50 per UTC month across all users**, enforced by DynamoDB transactions.
+- Public-beta CPU analysis: **at most 15 job submissions per UTC day and
+  50 per UTC month for each account**, enforced by DynamoDB transactions.
+  One account's submissions do not consume another account's limit.
   Ten maximum Batch vCPUs supports five Free jobs or two paid jobs plus one
   Free job, only if the account's Fargate quota allows it. Allocation does
   not guarantee a proportional reduction in analysis time.
@@ -249,7 +257,7 @@ The client expects an authenticated AWS HTTP API:
 
 | Route | Description |
 | --- | --- |
-| `GET /account` | Read the signed-in user's Free allowance/renewal, shared admission counts/reset times, and private preview capability |
+| `GET /account` | Read the signed-in user's Free allowance/renewal, individual admission counts/reset times, and private preview capability |
 | `POST /uploads/start` | Reserve quota and authorize the compute mode; return `video_id`, `part_size_bytes`, `part_count` |
 | `POST /uploads/part` | Sign the PUT for an upload part |
 | `POST /uploads/complete` | Complete multipart upload using part ETags |

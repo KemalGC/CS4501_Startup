@@ -235,24 +235,24 @@ variable "cpu_job_timeout_seconds" {
 variable "free_lifetime_bytes" {
   type        = number
   default     = 300000000
-  description = "Legacy lifetime quota retained for existing jobs and gate rollback (300 decimal MB)."
+  description = "Legacy lifetime ledger configuration retained for existing jobs (300 decimal MB); not an aggregate cap for new per_video uploads."
 }
 
 variable "free_allowance_mode" {
   type        = string
-  default     = "weekly"
-  description = "Desired admission policy. FIRST migration must use deploy-weekly-allowance.ps1 before a Terraform apply; both Lambdas need ledger-aware code."
+  default     = "per_video"
+  description = "Desired Free upload policy. FIRST migrate with deploy-free-upload-policy.ps1 before Terraform: both Lambda packages must support per-video-v1 and older reconciler invocations must drain."
 
   validation {
-    condition     = contains(["lifetime", "weekly"], var.free_allowance_mode)
-    error_message = "free_allowance_mode must be lifetime or weekly."
+    condition     = contains(["lifetime", "weekly", "per_video"], var.free_allowance_mode)
+    error_message = "free_allowance_mode must be lifetime, weekly, or per_video."
   }
 }
 
 variable "free_weekly_bytes" {
   type        = number
   default     = 300000000
-  description = "Free allowance in each seven-day account window. The current backend supports exactly 300 decimal MB."
+  description = "Legacy weekly-v1 ledger configuration retained for existing jobs. New per_video uploads do not consume or check this aggregate byte allowance."
 
   validation {
     condition     = var.free_weekly_bytes == 300000000
@@ -264,6 +264,11 @@ variable "free_max_video_bytes" {
   type        = number
   default     = 100000000
   description = "Maximum single free upload (100 decimal MB), preserving the current limit."
+
+  validation {
+    condition     = var.free_max_video_bytes == 100000000
+    error_message = "The Free per-video policy requires free_max_video_bytes = 100000000."
+  }
 }
 
 variable "paid_max_video_bytes" {

@@ -32,10 +32,11 @@ cognito_domain_prefix = "strokesense-dev"
 api_reserved_concurrency       = -1
 reconcile_reserved_concurrency = -1
 
-# First migration: use deploy-weekly-allowance.ps1 before any Terraform apply.
-free_allowance_mode      = "weekly"
-free_weekly_bytes        = 300000000
-free_lifetime_bytes      = 300000000 # Retained only for old jobs / gate rollback.
+# First migrate both Lambda packages with deploy-free-upload-policy.ps1.
+# Changing this value with Terraform alone cannot drain older reconciler work.
+free_allowance_mode      = "per_video"
+free_weekly_bytes        = 300000000 # Retained only to settle older weekly jobs.
+free_lifetime_bytes      = 300000000 # Retained only to settle older lifetime jobs.
 free_max_video_bytes     = 100000000
 paid_max_video_bytes     = 750000000
 cpu_max_vcpus            = 10 # Shared capacity: free 2 vCPU/job, planned paid 4 vCPU/job

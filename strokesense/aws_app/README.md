@@ -130,16 +130,25 @@ both polling and the scheduled reconciler use this path. Missing metrics
 from older workers remain `null`, never synthetic. These measurements are
 not Fargate billing totals.
 
-## Account balance and private CPU preview
+## Account status and private CPU preview
 
-`GET /account` uses the Gateway-verified subject and strong-consistent reads of
-that account and its current weekly quota ledger. It never creates an account,
-anchors a period, reserves bytes, or runs reconciliation. A new account has the
-configured full balance with null period boundaries until its first successful
-reservation. A renewed period with no ledger yet has a fresh balance and the
-calculated boundaries. A missing first-period ledger, future anchor, invalid
-number, owner/policy mismatch, or unbalanced totals yields an unavailable error
-instead of reporting extra bytes. Remaining + reserved + used equals the limit.
+With `FREE_ALLOWANCE_MODE=per_video`, `GET /account` reports
+`allowance.policy_version:"per-video-v1"` and `max_video_bytes:100000000`.
+`limit_bytes`, `remaining_bytes`, `reserved_bytes`, `used_bytes`,
+`period_seconds`, `period_start`, and `period_end` are all `null`: there is no
+aggregate byte balance or weekly upload renewal. It does not read, create, reset
+or change legacy byte ledgers. Their exhausted balances do not block new Free
+uploads. This response is distinct from a missing or malformed allowance.
+
+Retained `weekly` and `lifetime` modes still use the Gateway-verified subject
+and strong-consistent reads of the appropriate account/weekly ledger.
+`GET /account` never creates an account, anchors a period, reserves bytes, or
+runs reconciliation. In those legacy modes, a new account has the configured
+full balance with null period boundaries until its first successful reservation.
+A renewed period with no ledger yet has a fresh balance and calculated
+boundaries. A missing first-period ledger, future anchor, invalid number,
+owner/policy mismatch, or unbalanced totals yields an unavailable error instead
+of reporting extra bytes. Remaining + reserved + used equals the legacy limit.
 
 The account response reads only the signed-in account's submission counters
 strongly consistently. `admission.scope:"account"` and `policy_version:"account-v1"`
@@ -162,9 +171,9 @@ policy. Existing submitted/submitting/running jobs retain their state and
 finish without a new account charge; new account counters begin at rollout.
 Each new submission atomically increments both owner counters with its
 uploaded-to-submitting transition. Retries cannot consume two slots. Failed
-or ambiguous Batch attempts retain a submission slot; failed jobs still return
-the reserved **bytes**, as before. Aborting an unsubmitted upload consumes no
-submission slot.
+or ambiguous Batch attempts retain a submission slot. Legacy jobs still return
+their reserved bytes on failure; new per-video jobs have no byte reservation
+to refund. Aborting an unsubmitted upload consumes no submission slot.
 
 The legacy settings names `CPU_GLOBAL_DAILY_LIMIT` and
 `CPU_GLOBAL_MONTHLY_LIMIT` are retained for deployment compatibility but now
@@ -172,8 +181,9 @@ configure independent account limits. The rollout sets the former to `15` and
 retains the existing monthly value of `50`. No new DynamoDB table, index or IAM
 permission is required. `/health.analysis_admission` advertises
 `{policy_version:"account-v1",scope:"account",daily_limit:15,monthly_limit:50}`
-after that configured code is deployed. The Free byte allowance remains
-300,000,000 bytes every seven days; the worker concurrency capacity is separate.
+after that configured code is deployed. These submission counts continue to
+apply when the aggregate Free byte cap is removed. Worker concurrency capacity
+is separate.
 
 Private CPU preview requires `PREMIUM_CPU_PREVIEW_ENABLED=true` and the verified
 subject in `PREMIUM_CPU_PREVIEW_SUBS`. Operators resolve a unique enabled Cognito
@@ -183,7 +193,7 @@ it at upload creation and submission; an email or claimed entitlement in JSON
 does not grant access.
 
 `compute_mode: "premium_preview"` is allowed only with `tier: "free"`. It requests
-4 vCPUs, 8 GiB, and four threads, but shares the Free byte reservation, 100 MB
+4 vCPUs, 8 GiB, and four threads, but shares the Free upload policy, 100 MB
 cap, report schema, paths, and retention. Standard Free remains 2 vCPUs/4 GiB/two
 threads. Both modes use the existing queue and the same account's submission limits. The
 worker must be updated before this gate is enabled; see
@@ -191,12 +201,25 @@ worker must be updated before this gate is enabled; see
 
 ## Plan, quota, and failure rules
 
-- Free: **300,000,000 bytes every seven days** with `FREE_ALLOWANCE_MODE=weekly`
-  (the legacy lifetime mode remains available for migration), and at most
-  **100,000,000 bytes per video**. Bytes are reserved before presigning; every
-  create/settle/refund is an atomic DynamoDB transaction with an owner/job
-  state condition. Failed/cancelled jobs refund their reservation; successful
-  analyses consume it only if Batch succeeds and a report exists in S3.
+- Free with `FREE_ALLOWANCE_MODE=per_video`: **at most 100,000,000 bytes per
+  video**, with **15 submissions per UTC day and 50 per UTC calendar month per
+  account**. There is no aggregate lifetime or weekly byte cap. Configuration
+  rejects a per-video maximum other than exactly 100,000,000 bytes. Multipart
+  presigning still binds each part's size, and completion verifies the actual
+  S3 object size before analysis. Each new job stores the immutable
+  `free_quota_policy:"per-video-v1"` with no period field. Creation, abort and
+  settlement conditionally update only that owned job; the existing individual
+  admission transaction increments both counters at Batch submission.
+- Retained lifetime/weekly jobs settle their original byte reservation, even
+  after `per_video` activation. Their original ledgers and anchors are never
+  reset or migrated. Conversely, a per-video job never charges or refunds a
+  legacy ledger if an operator later changes the admission mode. Unknown or
+  malformed job policies stop settlement. The code default remains `lifetime`
+  for staged deployment; operators explicitly activate `per_video` only after
+  both API and reconciler contain compatible code and old reconciler invocations
+  have drained. The worker image does not implement quota settlement and needs
+  no change for this policy. See the
+  [Free upload policy rollout](../../infra/aws/FREE_UPLOAD_POLICY.md).
 - Paid: at most **750,000,000 bytes per video**, one verified credit per video.
   `PAID_BILLING_ENABLED=false` and `PAID_CPU_ANALYSIS_ENABLED=false` by default,
   and zero paid credits at account creation. The prepared paid CPU profile is
@@ -210,12 +233,20 @@ worker must be updated before this gate is enabled; see
   `aws_app.reconcile` Lambda every 15 minutes, independently of browser polls.
   Ambiguous in-flight Batch submissions raise an operations alarm and require
   manual review rather than risking a double refund.
+- Submission counters are charged at Batch submission, not upload creation.
+  An account with slots remaining can therefore open several unsubmitted
+  uploads before using a slot. Existing API throttling, the one-hour upload
+  expiry, scheduled cleanup (bounded to 25 records per state per invocation)
+  and S3 lifecycle limit exposure over time; they do not impose a per-account
+  pending-upload count. Removing the aggregate byte cap deliberately retains
+  that existing submission accounting and does not add a new storage quota.
 - Report links are presigned for at most 15 minutes and are accessible only
   before **72 hours (free)** or **30 days (paid)** after successful settlement.
   API checks expiry server-side. S3 lifecycle/deletion policy should also
   physically remove expired data; don't rely on URL expiration alone.
-- A missing report after Batch success is treated as failure, and quota is
-  refunded. The worker exits nonzero on decoding failures, invalid measurement
+- A missing report after Batch success is treated as failure, and any actual
+  legacy byte or paid credit reservation is refunded. The worker exits nonzero
+  on decoding failures, invalid measurement
   artifacts, analysis failures, or failed S3 uploads. No fake reports.
 
 ## AWS Batch CPU container (operator smoke-tested)
@@ -286,7 +317,8 @@ Required environment variables: `S3_BUCKET`, `USERS_TABLE`, `JOBS_TABLE`.
 `FEEDBACK_TABLE` is required to enable authenticated feedback collection; without it
 only that endpoint returns `503`.
 Optional (defaults in parentheses): `CPU_BATCH_JOB_QUEUE` (empty),
-`CPU_BATCH_JOB_DEFINITION` (empty), `FREE_LIFETIME_BYTES` (300000000),
+`CPU_BATCH_JOB_DEFINITION` (empty), `FREE_ALLOWANCE_MODE` (`lifetime`, explicitly
+set to `per_video` by the policy rollout), `FREE_LIFETIME_BYTES` (300000000),
 `FREE_MAX_VIDEO_BYTES` (100000000), `PAID_MAX_VIDEO_BYTES` (750000000),
 `FREE_REPORT_TTL_SECONDS` (259200), `PAID_REPORT_TTL_SECONDS` (2592000),
 `PAID_BILLING_ENABLED` (`false`). The compute job requires both CPU Batch

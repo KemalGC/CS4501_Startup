@@ -14,7 +14,7 @@ test('analyzer presents Free analysis and Coming soon Premium with a hidden priv
   const html = read('demos/index.html');
   const home = read('index.html');
   assert.match(html, /100 MB/);
-  assert.match(html, /300 MB/);
+  assert.doesNotMatch(html, /300 MB/);
   assert.match(html, /3 days/);
   assert.match(html, /id="google-login"/);
   assert.match(html, /id="run-analysis"/);
@@ -29,8 +29,8 @@ test('analyzer presents Free analysis and Coming soon Premium with a hidden priv
   assert.match(home, /class="premium-crown" aria-hidden="true"/);
   assert.match(home, /Premium is coming soon<\/button>/);
   assert.match(home, /<button[^>]+disabled>Premium is coming soon/);
-  assert.match(home, /3 GB/);
-  assert.match(home, /10× the weekly upload allowance/);
+  assert.doesNotMatch(home, /3 GB/);
+  assert.doesNotMatch(home, /10× the weekly upload allowance/);
   assert.doesNotMatch(html + home, /href="[^"]*(?:checkout|subscribe)|id="tier-paid"/i);
   for (const page of ['index.html', 'demos/index.html', 'library/index.html', 'admin/index.html', 'feedback/index.html', 'study/index.html']) {
     const source = read(page);

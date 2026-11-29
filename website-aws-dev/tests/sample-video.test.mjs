@@ -106,10 +106,11 @@ function harness({ fetchResult, hash = SAMPLE_HASH, busy = false } = {}) {
   };
 }
 
-test('one public sample previews without preloading and discloses normal analysis allowance', () => {
+test('one public sample previews without preloading and counts toward normal analysis limits', () => {
   assert.equal((page.match(/id="use-sample-video"/g) || []).length, 1);
   assert.match(page, /id="sample-video-player"[^>]*controls[^>]*playsinline[^>]*preload="none"/);
-  assert.match(page, /requires Google sign-in and uses about <span data-sample-size>7\.8 MB<\/span> of your 300 MB free allowance/);
+  assert.match(page, /requires Google sign-in and counts as one analysis toward your account’s daily and monthly limits/);
+  assert.doesNotMatch(page, /300 MB/);
   assert.match(page, /20 seconds/);
   assert.match(page, /poster="\/sample-media\/rowing-20s-poster\.jpg"/);
   assert.match(page, /Selecting it does not upload the video or start an analysis/);

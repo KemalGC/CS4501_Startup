@@ -22,7 +22,7 @@ Annotated playback and the rower frame gallery appear above the written report.
 
 New visits default to dark mode. An explicit saved light or dark preference is
 applied before the stylesheets load. Every account-enabled page loads the shared
-account-header stylesheet so the signed-in name, blue oar badge, and sign-out
+account-header stylesheet so the signed-in name, blue crossed-oars badge, and sign-out
 button stay compact.
 
 The uploader includes an unchecked, optional **administrator review** consent.
@@ -78,20 +78,28 @@ The authenticated `GET /account` response supplies the primary **Daily analyses*
 panel: remaining submissions, the actual daily limit, and a timezone-labeled
 reset time. The deployed policy allows 15 per day; the UI uses server counts
 rather than inventing a balance. Monthly submissions appear on a compact line.
-Remaining upload bytes are secondary, with usage and weekly renewal information
-inside **Upload allowance details**. All these counters retain their distinct
-server-enforced periods.
+The **100 MB maximum per video** appears below those counts. Once the API
+advertises `per-video-v1`, there is no aggregate upload balance, second meter,
+weekly renewal, or upload-details dropdown. The account contract explicitly
+uses `null` for all aggregate byte and period fields; it does not invent a
+large remaining balance. Until that policy is activated, a concise notice and
+the verified legacy upload balance remain visible so the page describes the
+limit the service still enforces.
 
 The page refreshes the account response after sign-in, before each new upload,
 and after relevant upload/analysis transitions, and offers a manual Refresh
 button. Personal submission counts require `admission.scope = "account"` and
-`policy_version = "account-v1"`. A video exceeding the
-remaining bytes or the signed-in account's submission cap disables Start; its click handler repeats
-the guard. An unreadable or malformed current response blocks new uploads.
+`policy_version = "account-v1"`. The per-video policy additionally requires
+`max_video_bytes = 100000000`, explicit null aggregate fields, and valid
+personal admission counters. A video over 100 MB or an exhausted daily/monthly
+submission cap disables Start; its click handler repeats the guard. Legacy
+weekly/lifetime responses also enforce their remaining byte allowance. An
+unreadable or malformed current response blocks new uploads.
 Only a 404 from the older, absent account route falls back to existing server
 authorization. No balance is invented. Already admitted jobs can finish and
-open reports at zero remaining allowance. The first seven-day period starts
-with a successful upload reservation, not by viewing the page.
+open reports at zero remaining submissions or legacy byte allowance. The
+legacy seven-day period starts with a successful upload reservation, not by
+viewing the page; it is absent from the per-video policy.
 
 The **Currently analyzing** card retains the active job ID through a refresh,
 then obtains the file name, size, and status from the authenticated job endpoint.
@@ -112,11 +120,11 @@ Both analyzer themes and embedded reports follow the selected site theme,
 including the pale inline validation panels in already stored reports.
 
 Public Premium cards retain **Coming soon**, with a gold crown and planned
-faster turnaround/more-footage benefits, without CPU specifications or an
+faster turnaround, without byte-budget comparisons, CPU specifications, or an
 unmeasured speed/accuracy claim. Only an account
 whose server response grants `capabilities.premium_cpu_preview` can choose the
 private 4-vCPU preview. That request still uses `tier: "free"` and adds
-`compute_mode: "premium_preview"`; it uses the same Free allowance, 100 MB
+`compute_mode: "premium_preview"`; it uses the same Free account limits, 100 MB
 upload cap, and three-day report access. The frontend contains no email
 allowlist. See [private preview deployment](../infra/aws/PREMIUM_PREVIEW.md).
 
@@ -233,11 +241,14 @@ stable `strokesense-aws-dev.vercel.app` domain once established.
 
 ## Product limits
 
-- Free analysis: **100 MB max per video**, **300 MB every seven days** once
-  the ordered weekly rollout is verified. The UI reads the active policy from
-  the API and does not assume that a code deployment activated weekly renewals.
-- Premium remains **Coming soon**: planned **3 GB per week** and faster report
-  turnaround. The prepared backend profile is 4 vCPUs / 8 GiB /
+- Free analysis: **100 MB max per video**, **15 analyses per day and 50 per
+  month per account**. Once `per-video-v1` is activated, there is no combined
+  weekly upload cap. The UI reads the active policy from the API and retains
+  truthful legacy limit guidance until the backend update is verified.
+- Premium remains **Coming soon**, with planned faster report turnaround.
+  Features and limits will be announced before launch; the old public 3 GB
+  weekly comparison has been removed alongside the Free aggregate cap.
+  The prepared backend profile is 4 vCPUs / 8 GiB /
   four inference threads; Free uses 2 vCPUs / 4 GiB / two threads. The browser
   still submits only Free jobs. Billing and the Premium weekly allowance are
   not implemented. See [Premium CPU notes](../infra/aws/PAID_CPU.md).

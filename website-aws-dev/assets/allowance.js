@@ -3,11 +3,11 @@
   'use strict';
   let policy = 'unknown';
   window.StrokeSenseAllowance = Object.freeze({
-    get isWeekly() { return policy === 'weekly'; }
+    get isWeekly() { return policy === 'weekly'; },
+    get isPerVideo() { return policy === 'per-video'; }
   });
 
-  function show(period, detail) {
-    for (const element of document.querySelectorAll('[data-free-allowance-period]')) element.textContent = period;
+  function show(detail) {
     for (const element of document.querySelectorAll('[data-free-allowance-detail]')) element.textContent = detail;
   }
 
@@ -28,13 +28,17 @@
       const result = await response.json();
       if (result?.status !== 'ok') return;
       const allowance = result.free_allowance;
-      if (allowance?.policy_version === 'weekly-v1' && allowance.period_seconds === 604800 &&
+      if (allowance?.policy_version === 'per-video-v1' && allowance.period_seconds === null &&
+          allowance.limit_bytes === null && allowance.max_video_bytes === 100_000_000) {
+        policy = 'per-video';
+        show('100 MB maximum per video. Daily and monthly analysis limits apply; there is no combined weekly upload limit.');
+      } else if (allowance?.policy_version === 'weekly-v1' && allowance.period_seconds === 604800 &&
           allowance.limit_bytes === 300_000_000 && allowance.max_video_bytes === 100_000_000) {
         policy = 'weekly';
-        show('Every 7 days', '300 MB per week. Your seven-day period begins when you start your first analysis; unused allowance does not roll over.');
+        show('100 MB maximum per video. The service still applies a weekly upload limit until the update is activated. Check the analyzer for your current limits.');
       } else if (!allowance || allowance.policy_version === 'lifetime-v1') {
         policy = 'lifetime';
-        show('Per account', '300 MB total per account. Weekly renewals are coming soon.');
+        show('100 MB maximum per video. The service still applies an account-wide upload limit until the update is activated. Check the analyzer for your current limits.');
       }
     } catch (_) {
       // Keep neutral copy when the policy cannot be verified. This request

@@ -11,8 +11,8 @@
 .site-account-avatar { display: grid; place-items: center; flex: none; width: 33px; height: 33px; border: 1px solid #ffafa8; border-radius: 50%; color: #fff; background: #933f48; font-size: .875rem; font-weight: 800; letter-spacing: .025em; }
 .site-account-identity { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .site-account-name { display: block; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; font-size: .875rem; font-weight: 750; }
-.site-account-status { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 27px; height: 27px; border: 1px solid #77caff55; border-radius: 8px; background: #2b9de21a; color: #8ed8ff; }
-.site-account-status svg { display: block; width: 22px; height: 22px; }
+.site-account-status { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; border: 1px solid #77caff55; border-radius: 8px; background: #2b9de21a; color: #8ed8ff; }
+.site-account-status svg { display: block; width: 24px; height: 24px; }
 .site-sign-out { flex: none; padding: 6px 12px; border: 1px solid #ffffff48; background: #ffffff0d; color: #fff; white-space: nowrap; }
 .site-sign-out:hover { background: #ffffff20; }
 .site-sign-out:disabled, .site-sign-in[aria-disabled="true"] { cursor: wait; opacity: .6; }

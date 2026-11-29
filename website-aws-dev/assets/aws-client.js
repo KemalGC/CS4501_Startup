@@ -676,9 +676,10 @@
     if (ui.chooseVideo) ui.chooseVideo.disabled = busy || Boolean(pausedJobId);
     if (ui.sampleTab) {
       ui.sampleTab.disabled = busy || Boolean(pausedJobId);
-      ui.sampleTab.setAttribute?.('aria-pressed', String(!hasCurrentJob && (!file || selectedPublicSample)));
+      ui.sampleTab.setAttribute?.('aria-pressed', String(!file || selectedPublicSample));
     }
-    if (ui.samplePreview) ui.samplePreview.hidden = Boolean(file) || hasCurrentJob;
+    // The public sample remains playable even when a personal video is selected or a job is active.
+    if (ui.samplePreview) ui.samplePreview.hidden = false;
     if (ui.footageHeading) ui.footageHeading.textContent = hasCurrentJob ? 'Your current video'
       : file && !selectedPublicSample ? 'Your rowing footage' : 'Prepared rowing clip';
     ui.dropzone.setAttribute?.('aria-disabled', String(busy || Boolean(pausedJobId)));
@@ -781,8 +782,8 @@
       return true;
     },
     preview() {
-      if (busy || pausedJobId) return false;
-      setFile(null);
+      // Viewing the public sample must not discard an uploaded file, revoke
+      // its local preview URL, or forget an already submitted job.
       return true;
     },
     restoreAfterSignIn: () => startup.then(() => {

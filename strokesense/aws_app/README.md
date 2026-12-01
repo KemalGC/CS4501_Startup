@@ -360,3 +360,16 @@ Before deployment, add AWS emulator/integration tests with
 real S3 presigned multipart signatures, IAM, CORS, JWT enforcement, and
 failure/retry races; verify AWS costs and budget alarms. A successful Docker
 build and real-video inference benchmark are still required.
+
+
+### Fully prepared public demo
+
+For the byte-identical fixed 20-second public rowing sample, the new worker
+bundles a verified, build-time measured report skeleton, metrics, gallery
+and annotated video covering all 200 sampled frames. Only Qwen coaching is
+computed after the demo is started. The report identifies prepared
+measurements and includes live coaching provenance when generation succeeds.
+The fixed sample fast path is selected by exact source size and SHA-256;
+all different uploaded videos still execute the full pose pipeline. The
+local rollout verifies zero live pose frames and real Qwen output before
+publishing an image. See infra/aws/SAMPLE_WORKER.md for deployment details.

@@ -1,37 +1,91 @@
 # StrokeSense — Video-based rowing technique analysis
 
-[**🌐 Open the live StrokeSense website on Vercel**](https://strokesense-review.vercel.app/) · [**Try the video analyzer**](https://strokesense-review.vercel.app/demos/)
+[**Open the live StrokeSense website**](https://strokesense-review.vercel.app/) · [**Try the video analyzer**](https://strokesense-review.vercel.app/demos/) · [**Reviewer feedback study**](https://strokesense-review.kemalgcortuk.chatgpt.site/)
 
 **StrokeSense** analyzes rowing footage using markerless computer vision, highlights recurring technique patterns, and produces a visual coaching report for individual rowers or a crew. It is a prototype intended to support—not replace—a rowing coach's judgment.
 
-## Live public website
+## Try StrokeSense
 
-**[StrokeSense website](https://strokesense-review.vercel.app/)** · **[Live video analyzer and dashboard](https://strokesense-review.vercel.app/demos/)** · **[Reviewer feedback study](https://strokesense-review.kemalgcortuk.chatgpt.site/)**
+The live analyzer runs on **Vercel and AWS**. Select **Try the demo video** to run the fixed 20-second rowing sample without signing in. Alternatively, sign in with Google and upload your own MP4, MOV, or WebM video.
 
-The Vercel website provides the full visible analyzer: choose the prepared rowing clip or upload an MP4, MOV, or WebM video (up to 100 MB), follow analysis progress, play the annotated result, and read the built-in coaching dashboard. The report supports **By technique** and **By rower** views, with sorting for numeric technique comparisons. Render performs the processing and generates model-assisted coaching feedback in the background; visitors do not need to open a separate Render page. The original study site continues to hold private reviewer participation and results. Both deployment branches retain the shared analyzer, dashboard API, and LLM report code.
+| Feature | Current availability |
+| --- | --- |
+| Free public demo | Prepared full-clip measurements with fresh Qwen coaching per new demo run; no account required |
+| Personal video analysis | Google sign-in; up to 100 MB per video |
+| Personal analysis allowance | 15 submissions per UTC day and 50 per UTC month; no aggregate weekly upload cap |
+| Guest demo allowance | 50 new attempts per UTC day and 250 per UTC month across visitors |
+| Results | Annotated playback, technique report with Qwen coaching when successful, downloadable HTML report; private analyses are available for 3 days |
+| My Analyses | Account-scoped history and status checks; reconnect to an unfinished private job after refresh |
+| Website feedback | Signed-in usability rating and optional comment, with a seven-day review cooldown |
+| Premium | Coming soon; a faster CPU preview is separately restricted to authorized accounts. Public paid and GPU analysis are not enabled. |
 
-### Deployment branches
+The deployed AWS CPU worker (Batch revision 7, December 1, 2026; source `987bf2d`) prepares verified measurements and presentation assets for the entire fixed 20-second public sample at build time: all 200 sampled frames at 10 FPS, with zero live pose frames on demo requests. Each new demo job runs Qwen2.5-1.5B-Instruct locally on the worker to generate fresh crew and rower coaching from those measurements. The local 2-vCPU/4-GiB deployment benchmark completed in 55.2 seconds with 45 usable strokes and verified Qwen feedback; this exceeded the 25-second local processing target and is not an end-to-end cloud latency guarantee. The worker identifies prepared measurements and distinguishes genuine Qwen output from rule-based fallback. Personal footage other than the exact public sample runs full live pose and technique analysis before Qwen coaching. Each new demo run has its own job; retrying an unfinished session reconnects rather than submitting a duplicate. See the [guest demo contract](infra/aws/GUEST_DEMO.md) and [sample worker deployment](infra/aws/SAMPLE_WORKER.md).
 
-| Branch | Active `render.yaml` | Responsibility |
-| --- | --- | --- |
-| `dev-consolidated` | `strokesense-alpha` | Reviewer feedback study; retains the study's persistent data and settings. |
-| `strokesense-render-live` | `strokesense-real-analysis-demo` | Paid compute-backed video uploads, cancellation, tracking, and coaching reports for the Vercel site. |
-| `aws-dev` | Inherited Render configuration, **not connected to Render** | Separate AWS Terraform/API development and an isolated Vercel testing site; no AWS infrastructure has been applied. |
+The analyzer presents annotated playback, rower-by-rower frames and the technique report as three independently collapsible sections, with the video expanded initially.
 
-The application code and related tests are kept aligned across these branches, while their active Render Blueprints stay separate. To deploy a **second** compute service from `dev-consolidated`, review the optional [`render-demo.yaml`](render-demo.yaml), which uses its own `strokesense-dev-analysis-demo` service and `strokesense-dev-demo` disk names, and approve any paid resource changes in Render yourself. Merging code does not switch either running service or migrate stored videos, reports, or study data.
+Free demo results have their own analyzer workspace and the latest run can be restored on refresh in the same tab without starting another job. The download action saves the self-contained HTML technique report, not raw JSON. Signed-in visitors can edit their display name by clicking it in the header, with a ten-minute cooldown after each successful change and a live countdown. The account-scoped preference and cooldown are saved in their browser and do not alter Google/Cognito identity or report ownership.
 
-### AWS development branch (not live)
+## Architecture
 
-[`aws-dev`](https://github.com/KemalGC/CS4501_Startup/tree/aws-dev) contains an isolated
-[Vercel preview website](website-aws-dev/README.md),
-[Terraform infrastructure](infra/aws/README.md) and a Python AWS API scaffold.
-It is intended for a **separate** Vercel project, not the existing
-`strokesense-review` production project. The preview exposes CPU Free Analysis
-(300 MB lifetime quota, 100 MB per video) and a **disabled** GPU Deep Analysis
-(750 MB per video). The local UI can validate video limits without uploading
-any footage; AWS login, computation and credit purchases are unavailable until
-the owner authorizes provisioning and completes setup. The existing Render
-site remains unchanged.
+```mermaid
+flowchart LR
+    A[Browser / Vercel] --> B[API Gateway / Lambda]
+    A --> C[Amazon Cognito / Google]
+    A --> D[Private Amazon S3]
+    B --> D
+    B --> E[Amazon DynamoDB]
+    B --> F
+    G[Amazon ECR] --> F
+    subgraph W[AWS Batch / Fargate CPU worker]
+        F{Exact public sample?}
+        F -->|Yes| P[Verified prepared demo measurements]
+        F -->|No| Y[YOLO11n-pose / ONNX Runtime]
+        Y --> M[Biomechanical metrics and candidate flags]
+        P --> Q[Qwen2.5-1.5B-Instruct / llama.cpp]
+        M --> Q
+        Q --> R[Validated coaching and HTML report]
+    end
+    R --> D
+    H[EventBridge / reconciliation Lambda] --> E
+    H --> F
+```
+
+The AWS API verifies authenticated account ownership, enforces per-video and submission limits, and issues short-lived signed links for private uploads and reports. A separate, fixed-sample guest route uses session-bound job identifiers and atomic guest budgets. The standard CPU worker uses 2 vCPUs and 4 GiB of memory. The analysis pipeline uses YOLO11n-pose via ONNX Runtime, crew tracking, stroke segmentation and technique heuristics. The worker runs quantized Qwen2.5-1.5B-Instruct locally through llama.cpp to interpret measured candidate findings and generate coaching prose. Numerical measurements remain deterministic; Qwen does not inspect the raw video or calculate the metrics. Failed generation preserves the measured report and explicitly labels the rule-based fallback. The infrastructure is defined in Terraform, with bounded deployment helpers for API and worker updates.
+
+## Competitive benchmark
+
+A local seven-clip comparison on the **November 29 development snapshot** (`fa1da784`) compared StrokeSense with Sports2D 0.8.35 using the same 10 FPS inputs and Docker resource limits (2 vCPUs, 4 GiB RAM). Both tools completed seven runs, for 14 total attempts.
+
+| Metric | Target | StrokeSense | Sports2D |
+| --- | ---: | ---: | ---: |
+| Video frame retention | ≥95% | 100% (1,430/1,430) | 99.5% (1,423/1,430) |
+| Median analysis time | <150 s | 128.0 s | 166.6 s |
+| Estimated median compute cost per clip | <$0.005 | $0.00354 | $0.00458 |
+| Successful analyses | 100% | 7/7 | 7/7 |
+
+StrokeSense recorded **23.2% lower median processing time** and **22.8% lower estimated median compute cost** than Sports2D on these clips. The cost calculation uses the same $0.09874/hour compute-rate assumption for both tools. These are local benchmark results, not actual AWS bills, cloud latency, independently labeled tracking accuracy or proof of coaching effectiveness. The evaluation predates the December guest-demo and Qwen worker updates; it must not be represented as a benchmark of the current Qwen-enabled pipeline.
+
+## Repository and deployment branches
+
+| Branch | Responsibility |
+| --- | --- |
+| `main` | Consolidated project source and public documentation |
+| `dev-consolidated` | Integrated development snapshot, synchronized with `main` and `aws-dev` |
+| `aws-dev` | Active development and deployment source for the AWS-backed Vercel analyzer |
+| `strokesense-render-live` | Separate legacy Render analysis service configuration |
+
+The public Vercel project `strokesense-review` uses `website-aws-dev/` from `aws-dev`. The reviewer study remains separate. Legacy Render code and blueprints are retained for their respective services; the public analyzer no longer depends on Render for its AWS analysis workflow. Branch synchronization does not migrate videos, reports, or reviewer data. Do not deploy a separate Render service, provision AWS infrastructure or enable paid compute without operator approval.
+
+| Directory | Purpose |
+| --- | --- |
+| [`website-aws-dev/`](website-aws-dev/) | Live AWS-backed website, analyzer, account history and browser regression tests |
+| [`strokesense/`](strokesense/) | Python computer-vision pipeline, local CLI, tracking and reporting |
+| [`strokesense/aws_app/`](strokesense/aws_app/) | Lambda API, quota handling, worker and reconciliation |
+| [`infra/aws/`](infra/aws/) | Terraform and deployment/verification helpers |
+| [`docs/`](docs/) | Project evaluation and report-preview materials |
+| [`README-startups/`](README-startups/) | Original startup proposals and selected project criteria |
+
+For operators: [AWS infrastructure](infra/aws/README.md), [current personal upload policy](infra/aws/FREE_UPLOAD_POLICY.md), [guest demo deployment](infra/aws/GUEST_DEMO.md), and [sample worker deployment](infra/aws/SAMPLE_WORKER.md). The older weekly and Render deployment documents are retained as historical/alternate deployment instructions.
 
 ## Report preview
 
@@ -60,8 +114,9 @@ A coach could review the highlighted frames and sequencing chart, investigate ea
 - Flags recurring movements using explicit configurable heuristics (for example, early arms, shooting the slide, rushed recovery, too much layback).
 - Estimates crew catch timing per seat relative to the crew median.
 - Creates an **annotated video**, an **HTML coaching report**, and **JSON metrics**.
+- Generates measurement-grounded crew and per-rower coaching with **Qwen2.5-1.5B-Instruct (Q4_K_M) via llama.cpp** in the deployed AWS CPU worker, with a clearly identified rule-based fallback.
 
-The default local workflow documented below is a Python command-line analyzer that writes report files. The separately deployed **Vercel + Render demo** adds a hosted upload workflow, native browser dashboard, and LLM-assisted coaching.
+The local Python command-line analyzer writes report files. The live Vercel + AWS analyzer adds authenticated uploads, the independent public demo, real job status checks, annotated playback and report viewing in the browser.
 
 ## Run locally
 
@@ -97,9 +152,9 @@ python tests\test_analysis.py
 
 These tests inject known technique patterns into **synthetic pose sequences**. They do **not** establish diagnostic accuracy on real rowing videos.
 
-## Hosted LLM coaching and planned safeguards
+## Coaching feedback and planned safeguards
 
-The hosted Render pipeline can generate coaching observations from its measured stroke metrics and expose them in the Vercel dashboard. The dashboard shows LLM feedback only when its report sidecar passes the backend's provenance checks; estimated measurements and machine-generated guidance still require coach review.
+The deployed AWS analyzer runs Qwen2.5-1.5B-Instruct locally in a separate, time-bounded CPU subprocess after measurement. The pinned model weights are verified offline, and the backend validates structured output, rower references, measurement binding and report provenance before publishing Qwen feedback. These checks do not establish semantic or coach-validated accuracy. If the language model fails, the report retains its measured results and rule-based cues. No external LLM inference API receives the footage or coaching prompts. Estimated measurements and automatically generated guidance require coach review.
 
 A future enhancement would add a coach-approved cue library and an **independent content validator** to check cited seat/stroke IDs, measurements, and cue IDs before publication, with bounded retries for invalid candidates. That separate semantic-validation and retry workflow remains **planned**, not a claim about the deployed service. See the [selected startup proposal](README-startups/readme-startupSelected.md) for the eight project criteria and delivery plan.
 

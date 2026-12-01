@@ -46,3 +46,17 @@
   .site-account-name { max-width: min(180px, 42vw); }
   .hero-inner { padding-top: 205px; }
 }
+
+/* An editable display name, scoped to the signed-in browser profile. */
+button.site-account-name { appearance: none; border: 0; background: transparent; color: #fff; padding: 9px 4px; font-family: inherit; cursor: pointer; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 4px; }
+button.site-account-name:hover { text-decoration-style: solid; }
+.site-profile-dialog { width: min(440px, calc(100vw - 28px)); margin: auto; padding: 24px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); color: var(--ink); box-shadow: 0 24px 80px #0006; }
+.site-profile-dialog:not([open]) { display: none; }
+.site-profile-dialog::backdrop { background: #0009; }
+.site-profile-dialog h2 { margin: 0 0 12px; font-size: 22px; }
+.site-profile-dialog p { color: var(--muted); margin: 10px 0 16px; font-size: 14px; }
+.site-profile-dialog label { display: block; font-weight: 700; margin: 8px 0; }
+.site-profile-dialog input { width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); color: var(--ink); font: inherit; padding: 12px; box-sizing: border-box; }
+.site-profile-buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.site-profile-buttons button { border: 1px solid var(--line); border-radius: 9px; background: var(--soft); color: var(--ink); font: inherit; font-size: 14px; font-weight: 700; padding: 10px 14px; cursor: pointer; }
+.site-profile-buttons button[type="submit"] { background: #b93d3a; color: #fff; border-color: #ff8c84; }

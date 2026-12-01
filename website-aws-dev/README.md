@@ -7,10 +7,13 @@ that configuration it allows local video previews and explains why analysis
 is unavailable. When real CPU analysis completes, it displays the self-contained HTML technique report
 from private S3 JSON inside a restricted sandboxed iframe, with a separate
 report download link.
-On successful analysis the browser also requests an HTML download automatically,
-with the visible download button as a fallback. If the report preview cannot be
-fetched (for example because of a browser CORS restriction), the button offers
-the signed raw JSON report until that short-lived URL expires.
+The analyzer offers the actual self-contained HTML technique report as a
+download for both the free demo and personal videos, including embedded
+photos and charts. Personal analyses also request an HTML download automatically
+after successful processing. The JSON envelope remains an internal transport
+format and is not offered as a download. If the HTML cannot be loaded, guests
+can retry the same run without spending another admission; signed-in visitors
+can reopen the completed job from My Analyses.
 The browser displays a horizontally scrollable, rower-by-rower frame gallery
 using owner-scoped, signed S3 artifact URLs from `/reports/{job_id}/artifacts`
 when available. For older reports it can display only bounded embedded PNG,
@@ -320,3 +323,7 @@ source-verified Lambda ZIP to deploy allowance/admission changes independently
 of the worker-image push. The sample optimization requires the updated worker.
 Additional infrastructure, paid billing, GPU work, or capacity changes require
 their own authorization. Preserve the active weekly Free policy during updates.
+
+### Browser profile and free demo recovery
+
+Click the signed-in name in the shared header to edit the display name, or reset it to the Google name. The preference is account-scoped and stored on this browser; it never changes Google/Cognito identity or report ownership. The latest guest demo has a dedicated workspace. On refresh, a tab-scoped opaque job token retrieves the same report and renewed media links using GET only. No report HTML or signed links are persisted, and refresh never submits a new analysis. A deliberate new demo run uses an independent job. The existing report retention still applies.

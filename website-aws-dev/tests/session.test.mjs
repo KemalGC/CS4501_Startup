@@ -238,3 +238,29 @@ test('header presents the account name as text, returns sign-in to the current p
   assert.equal(elements.get('site-signed-in').hidden, true);
   assert.equal(elements.get('site-account-status').hidden, true);
 });
+
+
+test('display name survives reload, is scoped to stable account identity, and can reset', async () => {
+  const first = browser();
+  await first.session.ready;
+  first.session.saveTokens({access_token:'one',id_token:idToken,expires_in:3600});
+  const owner = first.session.identity();
+  first.session.setDisplayName('  New   display name  ');
+  assert.equal(first.session.user().name,'New display name');
+  assert.equal(first.session.identity(),owner);
+  assert.equal(first.session.user().email,'owner@example.com');
+  assert.throws(()=>first.session.setDisplayName('  '),/1–60/);
+  assert.throws(()=>first.session.setDisplayName('a'.repeat(61)),/1–60/);
+  assert.throws(()=>first.session.setDisplayName('bad\nname'),/1–60/);
+  const second = browser({local:first.local});
+  await second.session.ready;
+  assert.equal(second.session.user().name,'New display name');
+  second.session.saveTokens({access_token:'two',id_token:jwt({sub:'owner-2',name:'Other account'}),expires_in:3600});
+  assert.equal(second.session.user().name,'Other account');
+  second.session.saveTokens({access_token:'three',id_token:idToken,expires_in:3600});
+  assert.equal(second.session.user().name,'New display name');
+  second.session.setDisplayName(null);
+  assert.equal(second.session.user().name,'Kemal Çortuk');
+  second.session.clear();
+  assert.throws(()=>second.session.setDisplayName('No account'),/Sign in again/);
+});

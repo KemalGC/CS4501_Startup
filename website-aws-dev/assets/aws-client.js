@@ -172,6 +172,7 @@
     ui.result.hidden = true;
     ui.reportPreview.hidden = true;
     ui.reportFrame.removeAttribute('srcdoc');
+    window.StrokeSenseAutoReportFrame?.setCoachingAttribution?.($('private-coaching-attribution'), null);
     ui.download.removeAttribute('href');
     ui.download.removeAttribute('download');
     ui.download.textContent = 'Download technique report (HTML)';
@@ -1085,6 +1086,7 @@
         ui.download.removeAttribute('download');
         ui.download.hidden = true;
         ui.download.textContent = 'Download technique report (HTML)';
+        window.StrokeSenseAutoReportFrame?.setCoachingAttribution?.($('private-coaching-attribution'), null);
         privateContentToken = readAuth()?.accessToken || '';
         ui.result.hidden = false;
         // The report and media are independent: a failed optional HTML preview
@@ -1115,6 +1117,7 @@
           ui.download.download = 'strokesense-report-' + jobId + '.html';
           ui.download.textContent = 'Download technique report (HTML)';
           ui.download.hidden = false;
+          window.StrokeSenseAutoReportFrame?.setCoachingAttribution?.($('private-coaching-attribution'), document);
           // Browser download policies differ; the visible link always remains.
           if (autoDownload) ui.download.click();
         } catch (_) {

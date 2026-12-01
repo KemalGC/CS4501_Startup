@@ -122,6 +122,7 @@
     download.removeAttribute('href');
     download.removeAttribute('download');
     download.hidden = true;
+    window.StrokeSenseAutoReportFrame?.setCoachingAttribution?.($('guest-coaching-attribution'), null);
   }
   async function showReport(data, signal) {
     // Retain the completed run's token until its actual report is loaded.
@@ -151,6 +152,7 @@
       download.href = downloadedReportUrl;
       download.download = 'strokesense-technique-report-' + data.job_id + '.html';
       download.hidden = false;
+      window.StrokeSenseAutoReportFrame?.setCoachingAttribution?.($('guest-coaching-attribution'), report);
       reportRetry = false;
       try { window.StrokeSenseGuestFrames?.render(report); } catch (_) {}
       window.StrokeSenseAutoReportFrame?.attach(frame);

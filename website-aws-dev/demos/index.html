@@ -20,6 +20,7 @@
   <script src="/assets/account-header.js" defer></script>
   <script src="/assets/allowance.js" defer></script>
   <script src="/assets/report-frame.js" defer></script>
+  <script src="/assets/guest-demo-cache.js" defer></script>
   <script src="/assets/guest-demo.js" defer></script>
   <script src="/assets/aws-client.js" defer></script>
   <script src="/assets/recent-analyses.js" defer></script>
@@ -127,11 +128,12 @@
         </div>
         <section id="guest-demo-result" class="aws-result aws-guest-workspace" aria-labelledby="guest-demo-heading">
           <div class="aws-guest-heading">
-            <div><span class="studio-label">Free demo · No account required</span><h3 id="guest-demo-heading">Your free demo analysis</h3><p class="aws-guest-description">Your latest demo result stays in this tab, separate from personal analysis history.</p></div>
-            <button id="guest-demo-reopen" class="aws-button aws-button-outline" type="button" hidden>Reopen saved demo</button>
+            <div><span class="studio-label">Free demo · No account required</span><h3 id="guest-demo-heading">Your free demo analysis</h3><p class="aws-guest-description">Your latest public demo is saved in this browser, separate from private analysis history. Delete it or run a new demo whenever you like.</p></div>
+            <div class="aws-history-actions"><button id="guest-demo-reopen" class="aws-button aws-button-outline" type="button" hidden>Reopen saved demo</button><button id="guest-demo-delete" class="aws-button aws-button-outline" type="button" hidden>Delete saved demo</button></div>
           </div>
           <p id="guest-demo-status" role="status" aria-live="polite">No demo analysis yet. Select Try the demo video above.</p>
           <progress id="guest-demo-progress" aria-label="Sample analysis in progress" hidden></progress>
+          <p id="guest-demo-persistence" role="status" hidden></p>
           <div id="guest-demo-output" hidden>
             <div class="aws-history-actions"><a id="guest-demo-download" class="aws-button aws-button-outline" rel="noopener noreferrer" hidden>Download technique report (HTML)</a></div>
             <p id="guest-coaching-attribution" role="status" hidden></p>
@@ -140,6 +142,7 @@
               <div class="aws-result-part-body aws-annotated-video-panel">
                 <video id="guest-demo-video" controls playsinline preload="metadata" aria-label="Public sample annotated rowing video" hidden></video>
                 <p id="guest-demo-video-note" role="status">Annotated video availability is being checked.</p>
+                <div class="aws-history-actions"><button id="guest-demo-video-refresh" class="aws-button aws-button-outline" type="button" hidden>Refresh video access</button><a id="guest-demo-video-link" class="aws-button aws-button-outline" rel="noopener noreferrer" referrerpolicy="no-referrer" target="_blank" hidden>Open / download annotated video</a></div>
               </div>
             </details>
             <details class="aws-result-part" id="guest-frames-part">

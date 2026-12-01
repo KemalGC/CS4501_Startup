@@ -20,8 +20,10 @@ annotated video player is shown only when the backend provides an actual
 private, signed MP4/WebM URL; legacy reports display an unavailable message.
 Annotated playback and the rower frame gallery appear above the written report.
 
-New visits default to dark mode. An explicit saved light or dark preference is
-applied before the stylesheets load. Every account-enabled page loads the shared
+Dark mode is the default on every page, including the CSS fallback before
+JavaScript runs. The theme preference key is versioned once to reset older
+light-mode preferences. Explicit light or dark choices made after this release
+are remembered across pages and applied before the stylesheets load. Every account-enabled page loads the shared
 account-header stylesheet so the signed-in name, blue crossed-oars badge, and sign-out
 button stay compact.
 

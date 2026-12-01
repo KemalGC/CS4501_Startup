@@ -1,6 +1,8 @@
 (function () {
   'use strict';
-  const key = 'strokesense-color-theme';
+  // Version the preference once so old light defaults do not carry forward.
+  // Explicit choices made after this release are remembered across pages.
+  const key = 'strokesense-color-theme-v2';
   let theme = 'dark';
   try {
     const saved = window.localStorage.getItem(key);

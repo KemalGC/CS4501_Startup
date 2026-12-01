@@ -174,7 +174,8 @@
     ui.reportFrame.removeAttribute('srcdoc');
     ui.download.removeAttribute('href');
     ui.download.removeAttribute('download');
-    ui.download.textContent = 'Download report';
+    ui.download.textContent = 'Download technique report (HTML)';
+    ui.download.hidden = true;
   }
 
   function feedback(message, tone = '') {
@@ -1080,8 +1081,10 @@
         if (!report.download_url || new URL(report.download_url).protocol !== 'https:') {
           throw Error('The report is complete but a secure download URL is unavailable.');
         }
-        ui.download.href = report.download_url;
-        ui.download.textContent = 'Download report data (JSON)';
+        ui.download.removeAttribute('href');
+        ui.download.removeAttribute('download');
+        ui.download.hidden = true;
+        ui.download.textContent = 'Download technique report (HTML)';
         privateContentToken = readAuth()?.accessToken || '';
         ui.result.hidden = false;
         // The report and media are independent: a failed optional HTML preview
@@ -1110,7 +1113,8 @@
           }));
           ui.download.href = downloadedReportUrl;
           ui.download.download = 'strokesense-report-' + jobId + '.html';
-          ui.download.textContent = 'Download HTML report';
+          ui.download.textContent = 'Download technique report (HTML)';
+          ui.download.hidden = false;
           // Browser download policies differ; the visible link always remains.
           if (autoDownload) ui.download.click();
         } catch (_) {
@@ -1128,8 +1132,14 @@
         try {
           window.StrokeSenseMediaViewer?.render(reportDocument, artifacts, report.download_url);
         } catch (_) { /* A gallery issue must never invalidate a finished report. */ }
-        feedback('Your report is ready. Download a copy to keep it; online copies are temporary.', 'success');
-        progress('Report ready', 100, 'Your analysis is complete. You can view or download your report below.', 'complete');
+        if (downloadedReportUrl) {
+          feedback('Your report is ready. Download a copy to keep it; online copies are temporary.', 'success');
+          progress('Report ready', 100, 'Your analysis is complete. You can view or download your report below.', 'complete');
+        } else {
+          // Do not expose the transport JSON as a substitute for the report.
+          feedback('Your analysis is complete, but the technique report could not be loaded. Reopen this analysis from My Analyses to retry the HTML download.', 'error');
+          progress('Analysis complete', 100, 'The report could not be loaded. Reopen this analysis from My Analyses to retry.', 'complete');
+        }
         window.StrokeSenseRecentAnalyses?.notifyCompleted(jobId);
         return;
       }

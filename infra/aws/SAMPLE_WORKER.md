@@ -53,3 +53,19 @@ definition and API binding plan. The separate exact-revision submit grant
 (sample-worker-submit) is an additive transition policy; do not remove it
 until the normal API policy authorizes the active definition and old
 invocations have drained. No Terraform state is edited by this helper.
+
+## Faster public sample target
+
+The optimized CPU worker indexes the verified prefix by source frame and the
+live pilot's exact crop plan. It seeks to source frame 570 and performs real
+inference on the final ten sampled frames. The full tracking and measurements
+are still recomputed. The Docker build generates video, still-frame and chart
+assets locally, with no completed report included. At runtime those assets are
+reused only if the full freshly computed pose/rower/synchronization state and
+source code fingerprint match the verified reference. Otherwise the worker
+renders the real result normally. A new HTML report and metrics are produced
+for every job. The local rollout verifies the fast path, reports measured
+processing time and whether it meets the 25-second target. It does not assert
+that Fargate queue, container startup, uploads, or browser turnaround will
+meet that target; those remain variable. No warm fleet or paid capacity is
+added. Existing quota and per-visitor admission rules are unchanged.

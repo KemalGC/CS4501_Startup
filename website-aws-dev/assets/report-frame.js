@@ -103,6 +103,12 @@
       observedDocument = null;
       requestAnimationFrame(measure);
     });
+    // A previously collapsed outer report must be measured at its actual
+    // expanded width, not while its ancestors have zero layout size.
+    const disclosure = frame.closest?.('details');
+    disclosure?.addEventListener('toggle', () => {
+      if (disclosure.open) requestAnimationFrame(measure);
+    });
     frame.style.height = '720px'; // Fallback if a browser blocks measurement.
     requestAnimationFrame(measure);
   }

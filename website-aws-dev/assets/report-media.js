@@ -183,7 +183,7 @@ function clearMedia() {
   if (videoRetry) { videoRetry.hidden = true; videoRetry.disabled = false; }
 }
 
-function renderFrames(rower) {
+function renderFrames(rower, strip = document.getElementById('rower-media-scroll'), rowerHeading = document.getElementById('rower-media-current')) {
   strip.replaceChildren();
   rowerHeading.textContent = rower.track + ' · model track';
   if (!rower.frames.length) {
@@ -212,7 +212,7 @@ function renderFrames(rower) {
   strip.scrollLeft = 0;
 }
 
-function showRowers(rowers) {
+function showRowers(rowers, tabs = document.getElementById('rower-media-tabs'), strip = document.getElementById('rower-media-scroll'), rowerHeading = document.getElementById('rower-media-current')) {
   tabs.replaceChildren();
   const initial = rowers.findIndex(rower => rower.frames.length > 0);
   let selected = initial >= 0 ? initial : 0;
@@ -224,7 +224,7 @@ function showRowers(rowers) {
       buttons[i].setAttribute('aria-pressed', String(active));
       buttons[i].classList.toggle('is-selected', active);
     }
-    renderFrames(rowers[selected]);
+    renderFrames(rowers[selected], strip, rowerHeading);
   };
   rowers.forEach((rower, index) => {
     const button = document.createElement('button');
@@ -290,3 +290,31 @@ function renderMedia(reportDocument, artifacts, reportDownloadUrl) {
 // The analysis client loads the report only after checking owner-scoped API
 // state and validating report schema and matching job ID.
 window.StrokeSenseMediaViewer = { render: renderMedia, clear: clearMedia };
+
+// The guest endpoint already returns a full, validated self-contained report.
+// Use the same bounded embedded-raster parser; no guest token or personal
+// authorization is forwarded, and no raw report markup is inserted here.
+function clearGuestFrames() {
+  const guestTabs = document.getElementById('guest-rower-media-tabs');
+  const guestStrip = document.getElementById('guest-rower-media-scroll');
+  const heading = document.getElementById('guest-rower-media-current');
+  const hint = document.getElementById('guest-rower-media-source');
+  guestTabs?.replaceChildren();
+  guestStrip?.replaceChildren();
+  if (heading) heading.textContent = 'Selected rower';
+  if (hint) hint.textContent = 'Frames from your sample report appear here.';
+}
+function renderGuestFrames(reportDocument) {
+  clearGuestFrames();
+  const guestTabs = document.getElementById('guest-rower-media-tabs');
+  const guestStrip = document.getElementById('guest-rower-media-scroll');
+  const heading = document.getElementById('guest-rower-media-current');
+  const hint = document.getElementById('guest-rower-media-source');
+  if (!guestTabs || !guestStrip || !heading || !hint) return;
+  const rows = extractLegacyReportFrames(reportDocument?.report_html, reportDocument?.metrics?.rowers);
+  hint.textContent = rows.some(rower => rower.frames.length)
+    ? 'Browse the analyzed still frames from your sample report. Rower IDs are model tracks.'
+    : 'Separate still frames are unavailable. Open the technique report for the complete analysis.';
+  showRowers(rows, guestTabs, guestStrip, heading);
+}
+window.StrokeSenseGuestFrames = { render: renderGuestFrames, clear: clearGuestFrames };

@@ -126,6 +126,15 @@ if ($sample.Length -eq 7773815 -and (Get-FileHash -LiteralPath $sample.FullName 
         throw 'The prepared-sample benchmark did not verify a 19-second prefix and a fresh final one second. Do not publish this image.'
     }
     Write-Host 'Prepared sample 19-second prefix reuse and fresh final one second verified.'
+    if ($Tier -eq 'free') {
+        if ($processing.indexed_prefix_frames -ne 190 -or
+            $processing.presentation_video_reused -ne $true -or
+            $processing.presentation_snapshots_reused -ne $true -or
+            $processing.presentation_charts_reused -lt 1) {
+            throw 'The fast sample did not verify indexed prefix and matching presentation assets. Do not publish this image.'
+        }
+        Write-Host 'Fast sample indexed prefix and verified presentation assets confirmed.'
+    }
 }
 $usableStrokeCount = 0
 foreach ($rower in $metrics.rowers) {

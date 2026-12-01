@@ -22,7 +22,6 @@
   <script src="/assets/report-frame.js" defer></script>
   <script src="/assets/guest-demo.js" defer></script>
   <script src="/assets/aws-client.js" defer></script>
-  <script src="/assets/sample-video.js" defer></script>
   <script src="/assets/recent-analyses.js" defer></script>
   <script src="/assets/report-media.js" type="module"></script>
 </head>
@@ -64,10 +63,8 @@
             <div id="sample-preview" class="studio-sample-preview">
               <div id="sample-videos" class="sample-media"><video id="sample-video-player" src="/sample-media/rowing-20s.mp4" poster="/sample-media/rowing-20s-poster.jpg" controls playsinline preload="none" aria-label="Preview of the 20-second rowing sample"></video></div>
               <p class="sample-details">20 seconds · <span data-sample-size>7.8 MB</span> · MP4</p>
-              <p class="sample-note">Take a practice run: analyze this 20-second clip to explore your report and annotated playback.</p>
-              <div class="sample-actions"><button id="run-free-demo" class="aws-button aws-button-primary" type="button" disabled>Run free demo</button><button id="use-sample-video" class="aws-button aws-button-outline" type="button">Use this sample</button><button id="cancel-sample-video" class="aws-button aws-button-outline" type="button" hidden>Cancel sample download</button></div>
-              <p id="sample-video-status" class="sample-status" role="status" aria-live="polite" aria-atomic="true">Selecting it does not upload the video or start an analysis.</p>
-              <p class="sample-note">Try the free shared demo without signing in. Sign in only to save your own analysis or upload personal footage.</p>
+              <div class="sample-actions"><button id="run-free-demo" class="aws-button aws-button-primary" type="button" disabled>Try the demo video</button></div>
+              <p class="sample-note">Try the free shared demo without signing in. Sign in to analyze your own footage and save private reports.</p>
             </div>
             <video id="local-preview" class="aws-video-preview" controls playsinline preload="metadata" hidden aria-label="Selected rowing video preview"></video>
             <div id="file-review" class="aws-file-review" hidden>

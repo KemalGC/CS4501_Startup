@@ -106,16 +106,17 @@ function harness({ fetchResult, hash = SAMPLE_HASH, busy = false } = {}) {
   };
 }
 
-test('one public sample previews without preloading and counts toward normal analysis limits', () => {
-  assert.equal((page.match(/id="use-sample-video"/g) || []).length, 1);
+test('one public demo action previews without preloading or asking for an account', () => {
+  assert.doesNotMatch(page, /id="use-sample-video"|id="cancel-sample-video"|Use this sample/);
   assert.match(page, /id="sample-video-player"[^>]*controls[^>]*playsinline[^>]*preload="none"/);
   assert.match(page, /Try the free shared demo without signing in/);
-  assert.match(page, /id="run-free-demo"/);
+  assert.equal((page.match(/id="run-free-demo"/g) || []).length, 1);
+  assert.match(page, /id="run-free-demo"[^>]*>Try the demo video<\/button>/);
   assert.doesNotMatch(page, /300 MB/);
   assert.match(page, /20 seconds/);
   assert.match(page, /poster="\/sample-media\/rowing-20s-poster\.jpg"/);
-  assert.match(page, /Selecting it does not upload the video or start an analysis/);
-  assert.ok(page.indexOf('/assets/sample-video.js') > page.indexOf('/assets/aws-client.js'));
+  assert.match(page, /\/assets\/guest-demo\.js/);
+  assert.doesNotMatch(page, /\/assets\/sample-video\.js/);
   assert.equal((config.rewrites || []).some(item => item.source.startsWith('/sample-media/')), false,
     'the sample is a local static asset, never a proxy to another analysis service');
   assert.equal(readFileSync(new URL('../sample-media/rowing-20s.mp4', import.meta.url)).length, SAMPLE_BYTES);

@@ -29,7 +29,8 @@ test('guest sample posts only to the fixed public endpoint without credentials a
   };
   vm.runInNewContext(source, {window, document, fetch, URL, AbortController, Event, setTimeout, clearTimeout});
   assert.equal(window.StrokeSenseGuestDemo.available(), true);
-  await window.StrokeSenseGuestDemo.start();
+  assert.equal(ids.get('run-free-demo').textContent, 'Try the demo video');
+  await ids.get('run-free-demo').listeners.click();
   assert.equal(calls.length, 2);
   assert.equal(calls[0].url, '/guest-sample/');
   assert.equal(calls[0].options.mode, 'same-origin');

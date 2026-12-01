@@ -1228,31 +1228,17 @@ test('a private-storage network failure preserves the name and local file withou
 });
 
 
-test('signed-out visitors can run only the fixed sample without a private upload', async () => {
+test('the sole demo action is independent from the authenticated personal upload controls', async () => {
   let starts = 0;
   const app = page({ signedIn: false, guestDemo: { available: () => true, busy: () => false,
     start: async () => { starts += 1; } } });
-  await eventually(() => app.element('run-analysis').textContent === 'Run free demo');
-  assert.equal(app.element('run-analysis').disabled, false);
+  await eventually(() => app.element('run-analysis').disabled);
+  assert.equal(app.element('run-analysis').textContent, 'Start analysis');
   await app.click('run-analysis');
-  assert.equal(starts, 1);
-  await app.sample();
-  assert.equal(app.element('run-analysis').disabled, false);
-  await app.click('run-analysis');
-  assert.equal(starts, 2);
+  assert.equal(starts, 0);
   app.choose(new File(['private video'], 'private.mp4', {type: 'video/mp4'}));
   assert.equal(app.element('run-analysis').disabled, true);
   await app.click('run-analysis');
-  assert.equal(starts, 2, 'even a programmatic click cannot send personal footage through the guest path');
-  assert.equal(app.posts().length, 0, 'guest clicks must not call authenticated upload or submission endpoints');
-});
-
-test('the CPU feature switch also gates the anonymous main action', async () => {
-  let starts = 0;
-  const app = page({ signedIn: false, guestDemo: { available: () => false, busy: () => false,
-    start: async () => { starts += 1; } } });
-  await eventually(() => app.element('run-analysis').disabled);
-  await app.click('run-analysis');
-  assert.equal(starts, 0);
-  assert.equal(app.posts().length, 0);
+  assert.equal(starts, 0, 'the personal upload action cannot call the guest path');
+  assert.equal(app.posts().length, 0, 'personal upload requires sign-in');
 });

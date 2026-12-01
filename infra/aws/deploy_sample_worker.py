@@ -25,6 +25,14 @@ MAX_RETAINED_WORKER_REVISIONS = 8
 REUSE_SAFE_PATHS = frozenset((
     "infra/aws/deploy_sample_worker.py",
     "infra/aws/test_deploy_sample_worker.py",
+    # These static site files and tests are outside the worker Docker context.
+    # Do not allow sample-media or build/deployment configuration changes here.
+    "website-aws-dev/index.html",
+    "website-aws-dev/demos/index.html",
+    "website-aws-dev/assets/report-frame.js",
+    "website-aws-dev/assets/guest-demo.js",
+    "website-aws-dev/assets/aws-client.js",
+    "website-aws-dev/tests/coaching-attribution.test.mjs",
 ))
 REGISTRATION_METHODS = preview.PreviewRollout
 require = guest.require
@@ -56,7 +64,7 @@ def scoped_policy(current_arn, new_arn, existing=None):
 
 
 def verify_worker_source(local, requested=None):
-    """Allow reuse of an ancestor image only after helper-only source changes.
+    """Allow reuse of an ancestor image only after allowlisted helper/site changes.
 
     The original commit label, exact local image ID, benchmark, and ECR
     manifest verification still apply. Never relabel or rebuild an ancestor
@@ -223,7 +231,7 @@ def main(argv=None):
     parser.add_argument("--profile", default="strokesense-admin")
     parser.add_argument("--powershell-command", default="powershell.exe")
     parser.add_argument("--reuse-worker-commit",
-                        help="Reuse a locally prepared ancestor image after helper-only edits; requires the full original commit")
+                        help="Reuse a locally prepared ancestor image after allowlisted helper/site edits; requires the full original commit")
     args = parser.parse_args(argv)
     try:
         local = preview.LocalBuild(args.powershell_command)

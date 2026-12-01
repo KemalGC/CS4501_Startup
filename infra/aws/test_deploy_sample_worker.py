@@ -29,6 +29,11 @@ class SampleWorkerRolloutTests(unittest.TestCase):
         local.run.side_effect = ["", "infra/aws/deploy_sample_worker.py\ninfra/aws/test_deploy_sample_worker.py\n"]
         self.assertEqual(worker.verify_worker_source(local, old), old)
         self.assertEqual(local.run.call_args_list[0].args[0], ["git", "merge-base", "--is-ancestor", old, new])
+        local.run.side_effect = ["", "website-aws-dev/index.html\nwebsite-aws-dev/assets/report-frame.js\n"]
+        self.assertEqual(worker.verify_worker_source(local, old), old)
+        local.run.side_effect = ["", "website-aws-dev/sample-media/rowing-20s.mp4\n"]
+        with self.assertRaisesRegex(base.DeploymentError, "Worker source"):
+            worker.verify_worker_source(local, old)
         local.run.side_effect = ["", "strokesense/aws_app/worker.py\n"]
         with self.assertRaisesRegex(base.DeploymentError, "Worker source"):
             worker.verify_worker_source(local, old)

@@ -20,6 +20,7 @@
   <script src="/assets/account-header.js" defer></script>
   <script src="/assets/allowance.js" defer></script>
   <script src="/assets/report-frame.js" defer></script>
+  <script src="/assets/guest-demo.js" defer></script>
   <script src="/assets/aws-client.js" defer></script>
   <script src="/assets/sample-video.js" defer></script>
   <script src="/assets/recent-analyses.js" defer></script>
@@ -64,9 +65,9 @@
               <div id="sample-videos" class="sample-media"><video id="sample-video-player" src="/sample-media/rowing-20s.mp4" poster="/sample-media/rowing-20s-poster.jpg" controls playsinline preload="none" aria-label="Preview of the 20-second rowing sample"></video></div>
               <p class="sample-details">20 seconds · <span data-sample-size>7.8 MB</span> · MP4</p>
               <p class="sample-note">Take a practice run: analyze this 20-second clip to explore your report and annotated playback.</p>
-              <div class="sample-actions"><button id="use-sample-video" class="aws-button aws-button-outline" type="button">Use this sample</button><button id="cancel-sample-video" class="aws-button aws-button-outline" type="button" hidden>Cancel sample download</button></div>
+              <div class="sample-actions"><button id="run-free-demo" class="aws-button aws-button-primary" type="button" disabled>Run free demo</button><button id="use-sample-video" class="aws-button aws-button-outline" type="button">Use this sample</button><button id="cancel-sample-video" class="aws-button aws-button-outline" type="button" hidden>Cancel sample download</button></div>
               <p id="sample-video-status" class="sample-status" role="status" aria-live="polite" aria-atomic="true">Selecting it does not upload the video or start an analysis.</p>
-              <p class="sample-note">Analyzing this clip requires Google sign-in and counts as one analysis toward your account’s daily and monthly limits.</p>
+              <p class="sample-note">Try the free shared demo without signing in. Sign in only to save your own analysis or upload personal footage.</p>
             </div>
             <video id="local-preview" class="aws-video-preview" controls playsinline preload="metadata" hidden aria-label="Selected rowing video preview"></video>
             <div id="file-review" class="aws-file-review" hidden>
@@ -89,7 +90,7 @@
             <div class="aws-section-heading"><div><span class="studio-label">02 · Analysis</span><h2 id="run-heading">Analysis controls</h2></div></div>
             <p class="studio-controls-intro">Review stroke timing and movement, then explore your annotated video and private technique report.</p>
             <section class="aws-auth-panel" aria-labelledby="account-heading">
-              <div><h3 id="account-heading">Your account</h3><p id="account-status">Sign in with Google to start an analysis and see your private reports.</p><p id="auth-feedback" class="aws-feedback" role="status" aria-live="polite"></p></div>
+              <div><h3 id="account-heading">Your account</h3><p id="account-status">Try the free demo without an account. Sign in with Google to analyze your own videos and save private reports.</p><p id="auth-feedback" class="aws-feedback" role="status" aria-live="polite"></p></div>
               <div class="aws-auth-actions"><button id="google-login" class="aws-button aws-button-outline" type="button" disabled>Continue with Google</button><button id="google-logout" class="aws-button aws-button-outline" type="button" hidden>Sign out</button></div>
             </section>
             <section class="studio-balance" aria-labelledby="allowance-heading">
@@ -117,7 +118,7 @@
             </aside>
             <label id="premium-private-preview" class="studio-preview-choice" for="premium-preview-toggle" hidden><input id="premium-preview-toggle" type="checkbox" disabled><span><strong>Use your private Premium preview</strong><span>Try the upcoming Premium analysis experience. Your account’s analysis limits and 100 MB video maximum still apply. No payment.</span></span></label>
             <label class="aws-admin-review-choice" for="allow-admin-review"><input id="allow-admin-review" type="checkbox" name="allow_admin_review" value="true"><span><strong>Share with an administrator (optional)</strong><span>Off by default. Only enable this if you want a StrokeSense administrator to review this video and report.</span></span></label>
-            <p id="run-helper">Select the sample or your own video, then sign in to start.</p>
+            <p id="run-helper">Run the free sample without signing in, or sign in to analyze your own footage.</p>
             <div class="aws-run-buttons"><button id="run-analysis" class="aws-button aws-button-primary aws-run-button" type="button" disabled>Start analysis</button><button id="cancel-upload" class="aws-button aws-button-outline" type="button" hidden>Cancel upload</button><button id="resume-analysis" class="aws-button aws-button-outline" type="button" hidden>Check analysis status</button></div>
             <div id="analysis-progress" class="aws-progress-wrap" hidden>
               <div class="aws-progress-stages" aria-label="Analysis steps"><span id="analysis-stage-upload">1 · Upload</span><span id="analysis-stage-analysis">2 · Analyze</span><span id="analysis-stage-report">3 · Report</span></div>
@@ -127,6 +128,24 @@
             <p id="upload-feedback" class="aws-feedback" role="status" aria-live="polite"></p>
           </section>
         </div>
+        <section id="guest-demo-result" class="aws-result" aria-labelledby="guest-demo-heading" hidden>
+          <h3 id="guest-demo-heading">Free sample analysis</h3>
+          <p id="guest-demo-status" role="status" aria-live="polite"></p>
+          <progress id="guest-demo-progress" aria-label="Sample analysis in progress" hidden></progress>
+          <div id="guest-demo-output" hidden>
+            <p>This shared report is generated from our public 20-second clip. No account or personal upload is required.</p>
+            <div class="aws-annotated-video-panel">
+              <h4>Annotated video playback</h4>
+              <video id="guest-demo-video" controls playsinline preload="metadata" aria-label="Public sample annotated rowing video" hidden></video>
+            </div>
+            <div class="aws-history-actions"><a id="guest-demo-download" class="aws-button aws-button-outline" rel="noopener noreferrer" target="_blank">Download sample report data</a></div>
+            <div class="aws-report-preview" id="guest-demo-preview" hidden>
+              <h4>Technique report</h4>
+              <p>Automated coaching cues are preliminary. Review them with your coach.</p>
+              <iframe id="guest-demo-frame" title="StrokeSense public sample technique report" sandbox="allow-same-origin" scrolling="no" referrerpolicy="no-referrer"></iframe>
+            </div>
+          </div>
+        </section>
         <p class="aws-privacy-note studio-retention-note">Your video is uploaded only when you choose Start analysis. Reports and annotated playback are private to your account and available for 3 days. Download a copy to keep it. <a href="/#privacy-and-limits">Privacy and limits</a> · <a href="/library/">My Analyses</a></p>
           <div id="analysis-result" class="aws-result" hidden>
             <h3>Analysis complete</h3>

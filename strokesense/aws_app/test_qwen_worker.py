@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -80,6 +81,53 @@ class QwenWorkerTests(unittest.TestCase):
         self.assertEqual(report["coaching"]["state"], "unavailable")
         self.assertIn("rule-based cues", report["report_html"])
         self.assertIn("Measured technique", report["report_html"])
+
+    def test_crew_prompt_excludes_counts_from_eight_rower_demo(self):
+        metrics = {"rowers": [
+            {"seat": f"R{i}", "summary": {"n_strokes": 5,
+             "issues": [{"code": "late_body_prep" if i == 7 else "short_catch", "frac": 0.8}]}}
+            for i in range(1, 9)
+        ]}
+        request = llm_feedback.build_feedback_request(metrics)
+        prompt = request["crew_request"]["prompt"]
+        evidence = json.loads(prompt.split("\nEVIDENCE:\n", 1)[1])
+        self.assertEqual(evidence["candidate_findings"], [
+            "limited forward body angle at catch", "knees rising before body preparation"])
+        self.assertIsNone(re.search(r"\d", prompt))
+        self.assertNotIn("candidate_priorities", prompt)
+        self.assertNotIn("supporting_rowers", prompt)
+
+    def test_numeric_crew_output_retried_but_never_published(self):
+        metrics = {"rowers": [
+            {"seat": f"R{i}", "summary": {"n_strokes": 5,
+             "issues": [{"code": "late_body_prep" if i == 7 else "short_catch", "frac": 0.8}]}}
+            for i in range(1, 9)
+        ]}
+        crew_calls = []
+        invalid = ("Review only the candidate technique priorities: knees rising before "
+                   "body preparation (1), limited forward body angle at catch (7). "
+                   "Use the short sample video.")
+        valid = ("In this short sample, review forward body angle at the catch and "
+                 "body preparation before the knees rise.")
+        def fake_generate(prompt, **options):
+            if "crew_summary" in options["response_schema"]["properties"]:
+                crew_calls.append(prompt)
+                value = {"crew_summary": invalid if len(crew_calls) == 1 else valid}
+            else:
+                code = options["response_schema"]["properties"]["evidence_codes"]["items"]["enum"][0]
+                value = {"observation": "The sample suggests a possible technique issue.",
+                         "cue": "Review the movement sequence with controlled body preparation.",
+                         "evidence_codes": [code]}
+            return {"text": json.dumps(value), "model": "synthetic-test-model",
+                    "model_revision": "test-revision", "model_sha256": "a" * 64}
+        result = llm_feedback.generate_feedback(metrics, generate=fake_generate)
+        self.assertEqual(len(crew_calls), 2)
+        self.assertEqual(result["feedback"]["crew_summary"], valid)
+        self.assertEqual(len(result["feedback"]["rowers"]), 8)
+        self.assertEqual(result["usage"]["model_calls"], 10)
+        bad = {**result["feedback"], "crew_summary": invalid}
+        with self.assertRaisesRegex(llm_feedback.FeedbackError, "without numbers"):
+            llm_feedback.parse_feedback_output(json.dumps(bad), llm_feedback.build_feedback_request(metrics))
 
     def test_offline_model_integrity_failure_never_downloads(self):
         with patch.dict("os.environ", {"STROKESENSE_LLM_OFFLINE": "1"}), \

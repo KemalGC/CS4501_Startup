@@ -2,6 +2,9 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "cleanUrls": true,
   "trailingSlash": true,
+  "rewrites": [
+    { "source": "/guest-sample/", "destination": "https://jzk7fbck01.execute-api.us-east-1.amazonaws.com/public/sample" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

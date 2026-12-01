@@ -20,7 +20,11 @@
   } catch (_) {}
   let busy = false;
   let controller = null;
-  const available = () => Boolean(origin && config.cpuAnalysisEnabled === true);
+  // The Vercel rewrite is deliberately limited to this one public route.
+  // Do not silently forward a different environment's requests to AWS dev.
+  const SAMPLE_API_ORIGIN = 'https://jzk7fbck01.execute-api.us-east-1.amazonaws.com';
+  const SAMPLE_ROUTE = '/guest-sample/';
+  const available = () => Boolean(origin === SAMPLE_API_ORIGIN && config.cpuAnalysisEnabled === true);
   const update = () => {
     button.disabled = !available() || busy;
     button.textContent = busy ? 'Demo in progress…' : 'Run free demo';
@@ -36,15 +40,23 @@
     } catch (_) { return ''; }
   }
   async function request(method, signal) {
-    const response = await fetch(origin + '/public/sample', {
-      method, signal, credentials: 'omit', cache: 'no-store', redirect: 'error'
-    });
+    let response;
+    try {
+      response = await fetch(SAMPLE_ROUTE, {
+        method, signal, credentials: 'omit', mode: 'same-origin', cache: 'no-store', redirect: 'error'
+      });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw Error('Could not reach the free demo service. Check your connection and select Run free demo to reconnect.');
+    }
     if (!response.ok) {
-      const error = Error('The free demo is temporarily unavailable. Select Run free demo to try again.');
+      const error = Error('The free demo service returned HTTP ' + response.status + '. Select Run free demo to reconnect.');
       error.status = response.status;
       throw error;
     }
-    const data = await response.json();
+    let data;
+    try { data = await response.json(); }
+    catch (_) { throw Error('The free demo service returned an unexpected response. Please try again.'); }
     if (data?.sample !== 'rowing-20s-v1' ||
         (data.status !== 'ready' && !/^[a-f0-9]{32}$/.test(data.job_id || ''))) {
       throw Error('The sample response could not be verified.');

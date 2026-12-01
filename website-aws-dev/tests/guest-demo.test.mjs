@@ -4,13 +4,19 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = fs.readFileSync(new URL('../assets/guest-demo.js', import.meta.url), 'utf8');
+const vercel = JSON.parse(fs.readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+const apiBase = 'https://jzk7fbck01.execute-api.us-east-1.amazonaws.com';
+test('only the fixed public sample is proxied, with the canonical trailing slash', () => {
+  assert.deepEqual(vercel.rewrites, [{source: '/guest-sample/', destination: apiBase + '/public/sample'}]);
+  assert.equal(vercel.trailingSlash, true);
+});
 test('guest sample posts only to the fixed public endpoint without credentials and renders its verified report', async () => {
   const ids = new Map();
   const element = () => ({hidden: false, disabled: false, textContent: '', listeners: {},
     addEventListener(name, callback) { this.listeners[name] = callback; },
     pause() {}, load() {}, removeAttribute(key) { delete this[key]; }, scrollIntoView() {}});
   const document = {getElementById(id) { if (!ids.has(id)) ids.set(id, element()); return ids.get(id); }, dispatchEvent() {}};
-  const window = {STROKESENSE_AWS_CONFIG: {apiBaseUrl: 'https://api.example.com', cpuAnalysisEnabled: true}, addEventListener() {}};
+  const window = {STROKESENSE_AWS_CONFIG: {apiBaseUrl: apiBase, cpuAnalysisEnabled: true}, addEventListener() {}};
   const calls = [];
   const job = 'a'.repeat(32);
   const signed = 'https://sample.s3.us-east-1.amazonaws.com/report.json?test=1';
@@ -25,7 +31,8 @@ test('guest sample posts only to the fixed public endpoint without credentials a
   assert.equal(window.StrokeSenseGuestDemo.available(), true);
   await window.StrokeSenseGuestDemo.start();
   assert.equal(calls.length, 2);
-  assert.equal(calls[0].url, 'https://api.example.com/public/sample');
+  assert.equal(calls[0].url, '/guest-sample/');
+  assert.equal(calls[0].options.mode, 'same-origin');
   assert.equal(calls[0].options.method, 'POST');
   assert.equal(calls[0].options.credentials, 'omit');
   assert.equal(calls[0].options.headers, undefined);
@@ -34,4 +41,30 @@ test('guest sample posts only to the fixed public endpoint without credentials a
   assert.equal(ids.get('guest-demo-video').src, video);
   assert.equal(ids.get('guest-demo-output').hidden, false);
   assert.equal(window.StrokeSenseGuestDemo.busy(), false);
+});
+
+test('network and upstream errors show actionable text and never upload personal files', async () => {
+  const ids = new Map();
+  const document = {getElementById(id) {
+    if (!ids.has(id)) ids.set(id, {hidden: true, disabled: false, textContent: '',
+      addEventListener() {}, pause() {}, load() {}, removeAttribute(key) { delete this[key]; }});
+    return ids.get(id);
+  }, dispatchEvent() {}};
+  const window = {STROKESENSE_AWS_CONFIG: {apiBaseUrl: apiBase, cpuAnalysisEnabled: true}, addEventListener() {}};
+  let mode = 'network';
+  const calls = [];
+  const fetch = async (url, options) => {
+    calls.push({url, options});
+    if (mode === 'network') throw new TypeError('Failed to fetch');
+    return {ok: false, status: 503};
+  };
+  vm.runInNewContext(source, {window, document, fetch, URL, AbortController, Event, setTimeout, clearTimeout});
+  await window.StrokeSenseGuestDemo.start();
+  assert.match(ids.get('guest-demo-status').textContent, /Could not reach the free demo service/);
+  assert.equal(ids.get('run-free-demo').disabled, false);
+  mode = 'server';
+  await window.StrokeSenseGuestDemo.start();
+  assert.match(ids.get('guest-demo-status').textContent, /HTTP 503/);
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(x => x.url === '/guest-sample/' && x.options.body === undefined && x.options.credentials === 'omit'));
 });

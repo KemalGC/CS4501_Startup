@@ -27,7 +27,7 @@
   const available = () => Boolean(origin === SAMPLE_API_ORIGIN && config.cpuAnalysisEnabled === true);
   const update = () => {
     button.disabled = !available() || busy;
-    button.textContent = busy ? 'Demo in progress…' : 'Run free demo';
+    button.textContent = busy ? 'Demo in progress…' : 'Try the demo video';
     document.dispatchEvent(new Event('strokesense:guest-demo-state'));
   };
   function mediaUrl(value) {
@@ -47,10 +47,10 @@
       });
     } catch (error) {
       if (signal.aborted) throw error;
-      throw Error('Could not reach the free demo service. Check your connection and select Run free demo to reconnect.');
+      throw Error('Could not reach the free demo service. Check your connection and select Try the demo video to reconnect.');
     }
     if (!response.ok) {
-      const error = Error('The free demo service returned HTTP ' + response.status + '. Select Run free demo to reconnect.');
+      const error = Error('The free demo service returned HTTP ' + response.status + '. Select Try the demo video to reconnect.');
       error.status = response.status;
       throw error;
     }
@@ -125,7 +125,7 @@
           throw Error('Today’s shared sample did not finish. Please try another day, or sign in to analyze your own footage.');
         }
         if (data.status === 'ready') {
-          throw Error('The sample session changed. Select Run free demo to reconnect.');
+          throw Error('The sample session changed. Select Try the demo video to reconnect.');
         }
         status.textContent = ['running', 'starting'].includes(data.status)
           ? 'Analyzing the public rowing sample…'
@@ -138,7 +138,7 @@
           await sleep(10000, signal);
         }
       }
-      throw Error('The sample is still processing. Select Run free demo to check again.');
+      throw Error('The sample is still processing. Select Try the demo video to check again.');
     } catch (error) {
       if (!signal.aborted) status.textContent = error?.message || 'The free demo is temporarily unavailable.';
     } finally {
@@ -149,7 +149,11 @@
     }
   }
   window.StrokeSenseGuestDemo = Object.freeze({ available, busy: () => busy, start });
-  button.addEventListener('click', () => void start());
+  button.addEventListener('click', () => start());
+  $('preview-sample-video')?.addEventListener('click', () => {
+    $('sample-preview')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    button.focus?.();
+  });
   window.addEventListener('pagehide', () => controller?.abort());
   update();
 })();

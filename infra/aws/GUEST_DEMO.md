@@ -25,7 +25,7 @@ If the worker is an older image, it still performs the real sample analysis;
 prepared-cache eligibility depends on the worker version.
 
 Check GET /public/sample without credentials (read-only), then open /demos/
-in a signed-out browser and select Run free demo. Test personal upload still
+in a signed-out browser and select Try the demo video. Test personal upload still
 requires sign-in. Do not use live POST as an automated health check, because
 it may submit a real Batch job. The printed Terraform import IDs should be
 imported into aws_apigatewayv2_route.public_sample["GET /public/sample"] and
@@ -44,3 +44,7 @@ The rollout now requires a successful live, unauthenticated GET response before
 printing GUEST_DEMO_DEPLOYED. If AWS returns HTTP 404, the operator must inspect
 the guest route deployment; a configured route is not proof of availability.
 This smoke check never starts a Batch job and never prints signed media URLs.
+
+The live worker must use the current sample cache boundary: first 15 seconds of
+pose detections reused, final five seconds freshly detected, full-clip tracking
+and report generation. See SAMPLE_WORKER.md for the separate worker rollout.

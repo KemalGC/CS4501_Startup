@@ -35,11 +35,11 @@ class CheckedInSampleCacheTests(unittest.TestCase):
         self.assertEqual(video.stat().st_size, cache.SAMPLE_BYTES)
         self.assertEqual(cache.file_sha256(video), cache.SAMPLE_SHA256)
         entries = cache._read_bundle(cache.CACHE_DIRECTORY)
-        self.assertEqual(cache.PREFIX_SECONDS, 16)
-        self.assertEqual(len(entries), 164)
+        self.assertEqual(cache.PREFIX_SECONDS, 15)
+        self.assertEqual(len(entries), 154)
         source_frames = {entry[0] for entry in entries.values()}
-        self.assertTrue(all(0 <= frame < 480 for frame in source_frames))
-        self.assertTrue(set(range(0, 480, 3)) <= source_frames)
+        self.assertTrue(all(0 <= frame < 450 for frame in source_frames))
+        self.assertTrue(set(range(0, 450, 3)) <= source_frames)
 
 
 class SampleCacheTests(unittest.TestCase):
@@ -86,27 +86,27 @@ class SampleCacheTests(unittest.TestCase):
         np.testing.assert_array_equal(original[0], self.values[0][0])
         original[0][0, 0] = 999  # A consumer cannot corrupt future cache reads.
         np.testing.assert_array_equal(wrapped.detect_at_frame(self.prefix, source_frame=0)[0], self.values[0][0])
-        wrapped.detect_at_frame(self.tail, source_frame=480)
+        wrapped.detect_at_frame(self.tail, source_frame=450)
         wrapped.detect_at_frame(self.prefix, source_frame=0, tiles=[(0, 0, 3, 2)])
         self.assertEqual(len(self.detector.calls), 2)
         metadata = wrapped.reuse_statistics()
         self.assertEqual(metadata["reused_prefix_detector_calls"], 2)
         self.assertEqual(metadata["fresh_detector_calls"], 2)
-        self.assertEqual(metadata["reuse_eligible_prefix_seconds"], 16)
-        self.assertEqual(metadata["always_fresh_tail_seconds"], 4)
+        self.assertEqual(metadata["reuse_eligible_prefix_seconds"], 15)
+        self.assertEqual(metadata["always_fresh_tail_seconds"], 5)
         self.assertNotIn("full_clip_measurements_recomputed", metadata)
 
     def test_full_clip_provenance_requires_complete_extraction_and_fresh_tail(self):
         wrapped = self.wrap()
         with self.assertRaises(ValueError):
             wrapped.processing_metadata(sampled_frames=200, analysis_fps=10)
-        for source_frame in range(480, 600, 3):
+        for source_frame in range(450, 600, 3):
             wrapped.detect_at_frame(self.prefix, source_frame=source_frame)
         for count, fps in ((199, 10), (200, 15)):
             with self.subTest(count=count, fps=fps), self.assertRaises(ValueError):
                 wrapped.processing_metadata(sampled_frames=count, analysis_fps=fps)
         metadata = wrapped.processing_metadata(sampled_frames=200, analysis_fps=10)
-        self.assertEqual(metadata["observed_fresh_tail_sampled_frames"], 40)
+        self.assertEqual(metadata["observed_fresh_tail_sampled_frames"], 50)
         self.assertEqual(metadata["report_scope_seconds"], 20)
         self.assertEqual(metadata["reused_prefix_detector_calls"], 0)
         self.assertTrue(metadata["full_clip_measurements_recomputed"])
@@ -117,7 +117,7 @@ class SampleCacheTests(unittest.TestCase):
 
     def test_identical_tail_pixels_and_unindexed_calls_still_invoke_model(self):
         wrapped = self.wrap()
-        for source_frame in (479, 480, 599, None, -1, True):
+        for source_frame in (449, 450, 599, None, -1, True):
             wrapped.detect_at_frame(self.prefix, source_frame=source_frame)
         wrapped(self.prefix)
         self.assertEqual(len(self.detector.calls), 7)
@@ -153,23 +153,34 @@ class SampleCacheTests(unittest.TestCase):
         self.assertIs(self.wrap(), self.detector)
 
     def test_manifest_must_not_contain_any_tail_frame(self):
-        self.change_manifest(lambda manifest: manifest["entries"][0].update(source_frame=480))
+        self.change_manifest(lambda manifest: manifest["entries"][0].update(source_frame=450))
         self.assertIs(self.wrap(), self.detector)
 
     def test_last_prefix_frame_can_reuse_but_first_tail_frame_always_runs_model(self):
-        self.change_manifest(lambda manifest: manifest["entries"][0].update(source_frame=479))
+        self.change_manifest(lambda manifest: manifest["entries"][0].update(source_frame=449))
         wrapped = self.wrap()
         self.assertIsInstance(wrapped, cache.PreparedSampleDetector)
         np.testing.assert_array_equal(
-            wrapped.detect_at_frame(self.prefix, source_frame=479)[0], self.values[0][0])
-        wrapped.detect_at_frame(self.prefix, source_frame=480)
-        self.assertEqual(wrapped.reused_frames, {479})
-        self.assertEqual(wrapped.fresh_frames, {480})
+            wrapped.detect_at_frame(self.prefix, source_frame=449)[0], self.values[0][0])
+        wrapped.detect_at_frame(self.prefix, source_frame=450)
+        self.assertEqual(wrapped.reused_frames, {449})
+        self.assertEqual(wrapped.fresh_frames, {450})
         self.assertEqual(len(self.detector.calls), 1)
 
-    def test_previous_fifteen_second_artifact_is_not_presented_as_sixteen_second_reuse(self):
-        self.change_manifest(lambda manifest: manifest.update(prefix_seconds=15))
+    def test_unrecognized_bundle_prefix_is_rejected(self):
+        self.change_manifest(lambda manifest: manifest.update(prefix_seconds=17))
         self.assertIs(self.wrap(), self.detector)
+
+    def test_valid_legacy_bundle_entries_after_cutoff_are_discarded(self):
+        self.change_manifest(lambda manifest: manifest.update(prefix_seconds=16))
+        self.change_manifest(lambda manifest: manifest["entries"][0].update(source_frame=450))
+        wrapped = self.wrap()
+        self.assertIsInstance(wrapped, cache.PreparedSampleDetector)
+        self.assertEqual(wrapped.entries, {})
+        wrapped.detect_at_frame(self.prefix, source_frame=450)
+        self.assertEqual(wrapped.reused_calls, 0)
+        self.assertEqual(wrapped.fresh_frames, {450})
+        self.assertEqual(len(self.detector.calls), 1)
 
     def test_manifest_key_must_match_actual_frame_and_tiles(self):
         self.change_manifest(lambda manifest: manifest["entries"][0].update(frame_sha256="0" * 64))

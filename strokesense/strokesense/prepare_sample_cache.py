@@ -133,8 +133,8 @@ def main(argv=None):
                          progress=lambda i, n: print(f"Verified frames {i}/{n}", flush=True))
     repeated_seconds = time.monotonic() - before
     verify_equal(baseline, repeated)
-    # Includes one pilot call from the tail plus 40 new 10-fps tail detections.
-    if wrapped.reused_calls != 164 or wrapped.fresh_calls != 41:
+    # Includes one pilot call from the tail plus 50 new 10-fps tail detections.
+    if wrapped.reused_calls != 154 or wrapped.fresh_calls != 51:
         raise ValueError("unexpected_sample_reuse_coverage")
     print(json.dumps({
         "status": "VERIFIED", "baseline_seconds": baseline_seconds,

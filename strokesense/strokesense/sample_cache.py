@@ -1,6 +1,6 @@
-"""Verified pose reuse for the first 16 seconds of one public sample.
+"""Verified pose reuse for the first 15 seconds of one public sample.
 
-Only detector outputs are reused. The last four seconds still invoke the model,
+Only detector outputs are reused. The last five seconds still invoke the model,
 and tracking, stroke measurements, annotation and the report run over all twenty
 seconds together. Personal uploads cannot select a cache by a name or API field.
 """
@@ -19,7 +19,11 @@ import numpy as np
 SAMPLE_SHA256 = "05f0e673576a0ceb1f37eb83ca4a31ab9a0645f3535dc8432f0b56cb4a74186b"
 SAMPLE_BYTES = 7_773_815
 SAMPLE_SECONDS = 20
-PREFIX_SECONDS = 16
+PREFIX_SECONDS = 15
+# The checked-in artifact was verified at a 16-second boundary. It is safe
+# to reuse a strict subset of those immutable detector outputs. New bundles
+# may be prepared at the current boundary; neither can supply tail frames.
+LEGACY_BUNDLE_PREFIX_SECONDS = 16
 SOURCE_FPS = 30
 SOURCE_FRAMES = 600
 WIDTH, HEIGHT = 1920, 1080
@@ -83,11 +87,14 @@ def _read_bundle(directory):
     expected = {
         "version": FORMAT_VERSION, "source_sha256": SAMPLE_SHA256,
         "source_bytes": SAMPLE_BYTES, "source_frames": SOURCE_FRAMES,
-        "source_fps": SOURCE_FPS, "prefix_seconds": PREFIX_SECONDS,
+        "source_fps": SOURCE_FPS,
         "width": WIDTH, "height": HEIGHT, "detector": detector_identity(),
     }
     if not isinstance(manifest, dict) or any(manifest.get(k) != v for k, v in expected.items()):
         raise ValueError("incompatible_sample_cache")
+    bundle_prefix = manifest.get("prefix_seconds")
+    if type(bundle_prefix) is not int or bundle_prefix not in (PREFIX_SECONDS, LEGACY_BUNDLE_PREFIX_SECONDS):
+        raise ValueError("incompatible_sample_cache_prefix")
     if manifest.get("arrays_sha256") != file_sha256(array_path):
         raise ValueError("sample_cache_integrity_failed")
     entries = manifest.get("entries")
@@ -98,7 +105,7 @@ def _read_bundle(directory):
         if not isinstance(entry, dict):
             raise ValueError("invalid_sample_cache_entry")
         index = entry.get("source_frame")
-        if type(index) is not int or not 0 <= index < PREFIX_SECONDS * SOURCE_FPS:
+        if type(index) is not int or not 0 <= index < bundle_prefix * SOURCE_FPS:
             raise ValueError("sample_cache_includes_live_tail")
         digest, tiles, key = entry.get("frame_sha256"), entry.get("tiles"), entry.get("key")
         if not _hex_digest(digest) or not _hex_digest(key) or key in keys:
@@ -155,8 +162,11 @@ def _read_bundle(directory):
                 or np.any(keypoints[..., 2] < 0) or np.any(keypoints[..., 2] > 1)):
             raise ValueError("invalid_sample_cache_confidence")
         offsets = np.r_[0, np.cumsum(counts)]
+        # Validate the entire original bundle before filtering it. Never make
+        # source frame 450 or later available to the live detector wrapper.
         return {entry["key"]: (entry["source_frame"], boxes[a:b].copy(), scores[a:b].copy(), keypoints[a:b].copy())
-                for entry, a, b in zip(entries, offsets[:-1], offsets[1:])}
+                for entry, a, b in zip(entries, offsets[:-1], offsets[1:])
+                if entry["source_frame"] < PREFIX_SECONDS * SOURCE_FPS}
 
 
 class PreparedSampleDetector:

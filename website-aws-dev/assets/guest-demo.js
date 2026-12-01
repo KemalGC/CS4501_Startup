@@ -21,6 +21,8 @@
   let busy = false;
   let controller = null;
   let demoToken = "";
+  let downloadedReportUrl = '';
+  let reportRetry = false;
   const TOKEN_KEY = "strokesense.guest-demo.pending.v1";
   const TOKEN_PATTERN = /^[0-9a-f]{64}$/;
   function sessionToken() {
@@ -43,7 +45,7 @@
   const available = () => Boolean(origin === SAMPLE_API_ORIGIN && config.cpuAnalysisEnabled === true && window.crypto?.getRandomValues);
   const update = () => {
     button.disabled = !available() || busy;
-    button.textContent = busy ? 'Demo in progress…' : 'Try the demo video';
+    button.textContent = busy ? 'Demo in progress…' : reportRetry ? 'Retry loading technique report' : 'Try the demo video';
     document.dispatchEvent(new Event('strokesense:guest-demo-state'));
   };
   function mediaUrl(value) {
@@ -83,10 +85,18 @@
     }
     return data;
   }
+  function clearReportDownload() {
+    if (downloadedReportUrl) URL.revokeObjectURL(downloadedReportUrl);
+    downloadedReportUrl = '';
+    download.removeAttribute('href');
+    download.removeAttribute('download');
+    download.hidden = true;
+  }
   async function showReport(data, signal) {
+    // Retain the completed run's token until its actual report is loaded.
+    reportRetry = true;
     const url = mediaUrl(data.report_url);
-    if (!url) throw Error('The sample report link is unavailable.');
-    download.href = url;
+    if (!url) throw Error('The technique report link is unavailable. Select Retry loading technique report.');
     const annotated = mediaUrl(data.video_url);
     const videoNote = $('guest-demo-video-note');
     if (annotated) {
@@ -101,12 +111,27 @@
       const report = await response.json();
       if (report?.job_id !== data.job_id || report.schema_version !== 'strokesense-free-report-v1' ||
           typeof report.report_html !== 'string' || report.report_html.length > 24 * 1024 * 1024) throw Error('invalid_report');
-      window.StrokeSenseGuestFrames?.render(report);
+      if (signal.aborted) throw Error('Demo check stopped.');
+      // The signed JSON is only the transport envelope. Download the visual,
+      // self-contained HTML report, including its embedded charts and photos.
+      downloadedReportUrl = URL.createObjectURL(new Blob([report.report_html], {
+        type: 'text/html;charset=utf-8'
+      }));
+      download.href = downloadedReportUrl;
+      download.download = 'strokesense-technique-report-' + data.job_id + '.html';
+      download.hidden = false;
+      reportRetry = false;
+      try { window.StrokeSenseGuestFrames?.render(report); } catch (_) {}
       window.StrokeSenseAutoReportFrame?.attach(frame);
       frame.srcdoc = report.report_html;
       preview.hidden = false;
     } catch (_) {
-      // The verified download link and annotated video remain available.
+      if (!downloadedReportUrl) {
+        clearReportDownload();
+        reportRetry = true;
+        throw Error('Your analysis is complete, but the technique report could not be loaded. Select Retry loading technique report to reopen this run.');
+      }
+      // A preview issue must not remove the valid HTML download.
     }
   }
   function sleep(ms, signal) {
@@ -132,8 +157,8 @@
     video.removeAttribute('src');
     video.hidden = true;
     video.load();
-    download.removeAttribute('href');
-    status.textContent = 'Preparing your free demo analysis…';
+    clearReportDownload();
+    status.textContent = reportRetry ? 'Reopening your completed technique report…' : 'Preparing your free demo analysis…';
     update();
     result.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     try {
@@ -153,6 +178,7 @@
         }
         if (['failed', 'aborted', 'cancelled', 'expired'].includes(data.status)) {
           finishSession();
+          reportRetry = false;
           throw Error('This demo run is no longer available. Select Try the demo video to start another run.');
         }
         if (data.status === 'ready') {

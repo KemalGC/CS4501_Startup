@@ -39,3 +39,8 @@ slash is intentional to avoid a redirect. No private routes are proxied.
 The browser still downloads signed report/media URLs under the existing
 S3 CORS policy. The public GET through Vercel is a read-only smoke check;
 POST can start the shared job and should be tested explicitly by a visitor.
+
+The rollout now requires a successful live, unauthenticated GET response before
+printing GUEST_DEMO_DEPLOYED. If AWS returns HTTP 404, the operator must inspect
+the guest route deployment; a configured route is not proof of availability.
+This smoke check never starts a Batch job and never prints signed media URLs.

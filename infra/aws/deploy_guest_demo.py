@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 import sys
 import zipfile
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 import deploy_weekly_allowance as base
 
@@ -22,6 +24,37 @@ SAMPLE_HASH = "05f0e673576a0ceb1f37eb83ca4a31ab9a0645f3535dc8432f0b56cb4a74186b"
 def require(condition, message):
     if not condition:
         raise base.DeploymentError(message)
+
+
+def read_public_sample_status():
+    """Verify the deployed route itself, not just API Gateway configuration.
+
+    GET never submits an analysis. Do not print response contents: a completed
+    demo can include short-lived signed media links.
+    """
+    request = Request(base.API_BASE + "/public/sample", method="GET",
+                      headers={"Accept": "application/json", "Cache-Control": "no-cache"})
+    try:
+        with urlopen(request, timeout=15) as response:
+            if response.status != 200:
+                raise base.DeploymentError(f"Public sample endpoint returned HTTP {response.status}.")
+            raw = response.read(32769)
+            if len(raw) > 32768:
+                raise base.DeploymentError("Public sample endpoint returned an oversized response.")
+            payload = json.loads(raw)
+    except HTTPError as exc:
+        raise base.DeploymentError(f"Public sample endpoint returned HTTP {exc.code}.") from None
+    except (URLError, TimeoutError, OSError):
+        raise base.DeploymentError("Public sample endpoint could not be reached.") from None
+    except (ValueError, TypeError):
+        raise base.DeploymentError("Public sample endpoint returned invalid JSON.") from None
+    statuses = {"ready", "uploading", "uploaded", "submitting", "submitted",
+                "pending", "runnable", "starting", "running", "succeeded",
+                "failed", "aborted", "cancelled"}
+    require(isinstance(payload, dict) and payload.get("sample") == "rowing-20s-v1"
+            and isinstance(payload.get("status"), str) and payload["status"] in statuses,
+            "Public sample endpoint did not return the expected guest response.")
+    return payload["status"]
 
 
 class GuestRollout(base.Rollout):
@@ -66,6 +99,19 @@ class GuestRollout(base.Rollout):
         require(stage.get("AutoDeploy") is True, "The existing API stage is not auto-deploying.")
         return config, routes, target, stage
 
+    def verify_public_route(self):
+        # Allow auto-deployment to settle. A successful control-plane update
+        # is not sufficient evidence that the public data-plane route works.
+        last = None
+        for attempt in range(5):
+            try:
+                return read_public_sample_status()
+            except base.DeploymentError as exc:
+                last = exc
+                if attempt < 4:
+                    self.sleep(3)
+        raise base.DeploymentError(str(last) + " The route configuration was updated, but live GET verification failed. Rerun Check and inspect API Gateway deployment status.")
+
     def deploy_guest(self, package, digest, before, routes, target, stage):
         # Recheck the function and all routes before making any changes.
         current, current_routes, current_target, current_stage = self.preflight()
@@ -95,7 +141,9 @@ class GuestRollout(base.Rollout):
         require(all(all(final.get("RouteSettings", {}).get(key, {}).get(k) == v for k, v in THROTTLE.items())
                     for key in ROUTES), "Guest throttles were not verified.")
         require(base.settled_identity(self.config(base.API_NAME)) == base.settled_identity(after), "API changed after deployment.")
+        live_status = self.verify_public_route()
         return {"status": "GUEST_DEMO_DEPLOYED", "routes": list(ROUTES),
+                "public_endpoint_verified": True, "sample_status": live_status,
                 "max_guest_jobs_per_utc_day": 1, "batch_jobs_submitted": 0,
                 "personal_account_limits_changed": False, "worker_changed": False,
                 "terraform_import_ids": {k: base.API_ID + "/" + new_routes[k]["RouteId"] for k in ROUTES}}

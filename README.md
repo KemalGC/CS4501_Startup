@@ -25,6 +25,12 @@ The analyzer presents annotated playback, rower-by-rower frames and the techniqu
 
 Free demo results have their own analyzer workspace and the latest run can be restored on refresh in the same tab without starting another job. The download action saves the self-contained HTML technique report, not raw JSON. Signed-in visitors can edit their display name by clicking it in the header, with a ten-minute cooldown after each successful change and a live countdown. The account-scoped preference and cooldown are saved in their browser and do not alter Google/Cognito identity or report ownership.
 
+The next prepared worker revision caches Qwen feedback for six of the eight
+demo rowers and generates the remaining two and the crew summary live. It
+requires a successful local real-model benchmark and AWS deployment before
+replacing revision 7. The exact report score note has been removed from new
+reports; score calculations and the documented accuracy limitations are unchanged.
+
 ## Architecture
 
 ```mermaid

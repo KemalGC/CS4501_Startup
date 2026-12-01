@@ -366,9 +366,10 @@ build and real-video inference benchmark are still required.
 
 For the byte-identical fixed 20-second public rowing sample, the new worker
 bundles a verified, build-time measured report skeleton, metrics, gallery
-and annotated video covering all 200 sampled frames. Only Qwen coaching is
-computed after the demo is started. The report identifies prepared
-measurements and includes live coaching provenance when generation succeeds.
+and annotated video covering all 200 sampled frames. The updated build also
+prepares six of eight rowers' genuine Qwen responses in a separate verified
+cache. At runtime only the remaining two rowers and crew summary use live
+Qwen inference. The report distinguishes prepared and live coaching.
 The fixed sample fast path is selected by exact source size and SHA-256;
 all different uploaded videos still execute the full pose pipeline. The
 local rollout verifies zero live pose frames and real Qwen output before

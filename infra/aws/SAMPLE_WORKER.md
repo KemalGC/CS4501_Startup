@@ -11,7 +11,10 @@ computes all stroke and synchronization measurements, and renders annotated
 footage, evidence photographs, charts and a measured HTML report skeleton.
 It validates usable strokes and media, then bundles only the measured report,
 metrics, manifest, annotated video and gallery images with per-file hashes.
-No original source video or generated Qwen feedback is bundled.
+The original source video is not bundled. After the pinned Qwen model is
+installed, the build generates and validates coaching for six of the eight
+measured rowers, then stores those responses in a separate read-only cache
+bound to the complete sample metrics, prompt hashes and model identity.
 
 ## What runs when a user starts the demo
 
@@ -19,9 +22,10 @@ The existing guest endpoint submits a normal private-per-session Batch job.
 The worker verifies the downloaded sample's exact content and its immutable
 bundle, then copies the verified artifacts to that job's fresh results
 directory. No YOLO, video decoding, tracking, metric recomputation or rendering
-runs for a matched sample. Qwen2.5-1.5B-Instruct generates new coaching in a
-bounded, isolated subprocess, and the validated result is saved with the
-existing report/media contract. The HTML explicitly identifies prepared
+runs for a matched sample. Qwen2.5-1.5B-Instruct reuses the six verified
+rower responses and generates coaching for the remaining two rowers and
+the crew summary in a bounded, isolated subprocess. The final validated
+report records separate preparation and live-generation provenance. The HTML explicitly identifies prepared
 measurements; failed Qwen generation retains a clearly labelled measured
 fallback. Other videos never match the demo hash and are analyzed normally.
 A byte-identical copy of the public sample can reuse the same public bundle.
@@ -36,7 +40,8 @@ Start Docker Desktop in Linux mode and update the clean aws-dev checkout.
 
 Prepare runs locally, with no AWS calls. The helper requires verified
 full-sample reuse (zero live pose frames), a real successful offline Qwen
-generation under the 2-vCPU/4-GiB profile, and valid report output before
+generation under the 2-vCPU/4-GiB profile, verified six-rower cache reuse,
+two live rower responses, a live crew summary, and valid report output before
 publishing the image. The 25-second target is not guaranteed: live Qwen
 generation, Fargate startup and storage transfers still take time.
 

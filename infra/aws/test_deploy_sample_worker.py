@@ -64,6 +64,7 @@ class SampleWorkerRolloutTests(unittest.TestCase):
                 return ("CPU container benchmark PASSED.\n"
                         "Full 20-second prepared demo verified; zero live pose frames.\n"
                         "Qwen coaching verified.\n"
+                        "Prepared Qwen coaching verified: six cached rowers, two live rowers and live crew summary.\n"
                         "Elapsed seconds: 53.9\nUsable strokes: 45\n")
             self.fail("Ancestor image must not be rebuilt")
         local.run.side_effect = run
@@ -116,6 +117,7 @@ class SampleWorkerRolloutTests(unittest.TestCase):
                 return ("CPU container benchmark PASSED.\n"
                         "Full 20-second prepared demo verified; zero live pose frames.\n"
                         "Qwen coaching verified.\n"
+                        "Prepared Qwen coaching verified: six cached rowers, two live rowers and live crew summary.\n"
                         "Elapsed seconds: 23.0\nUsable strokes: 45\n")
             self.fail("Unexpected command")
         local.run.side_effect = run
@@ -126,6 +128,9 @@ class SampleWorkerRolloutTests(unittest.TestCase):
         self.assertEqual(result.benchmarks["live_pose_frames"], 0)
         self.assertTrue(result.benchmarks["verified_presentation_assets_reused"])
         self.assertTrue(result.benchmarks["verified_qwen_coaching"])
+        self.assertEqual(result.benchmarks["prepared_coaching_rowers"], 6)
+        self.assertEqual(result.benchmarks["live_coaching_rowers"], 2)
+        self.assertTrue(result.benchmarks["live_crew_summary"])
         self.assertTrue(result.benchmarks["local_target_met"])
 
     def test_old_image_verification_is_not_accepted(self):

@@ -137,6 +137,7 @@
         throw Error('Report data did not pass validation.');
       }
       if (!disclosure.open || controller.signal.aborted || !sameAccount(auth)) return;
+      report.report_html = window.StrokeSenseAutoReportFrame?.presentationHtml?.(report.report_html) ?? report.report_html;
       // The coaching report is third-party-like HTML: never interpolate it into
       // the parent DOM or grant it scripts, navigation, forms or same-origin.
       window.StrokeSenseAutoReportFrame?.attach(frame);

@@ -36,3 +36,16 @@ test('both result sections render and reset report-specific attribution', () => 
     assert.ok(source.includes("setCoachingAttribution?.($('" + id + "'), " + (id.startsWith('guest') ? 'report' : 'document') + ")"));
   }
 });
+
+test('presentation cleanup removes only the old repeated flagged-frame caption suffix', () => {
+  const { presentationHtml } = window.StrokeSenseAutoReportFrame;
+  const old = 'Flagged-stroke context frame; candidate finding, not coach-verified. Motion faults require the surrounding video.</figcaption>';
+  const clean = 'Flagged-stroke context frame.</figcaption>';
+  const html = '<p>Preliminary coaching, review with your coach.</p><figure><img src="data:image/jpeg;base64,AA"><figcaption>R1 · Early arms<br/>' + old + '</figure><figure><figcaption>R2<br>' + old + '</figure>';
+  const expected = html.replaceAll(old, clean);
+  assert.equal(presentationHtml(html), expected);
+  assert.equal(presentationHtml(expected), expected);
+  for (const path of ['../assets/guest-demo.js', '../assets/aws-client.js', '../assets/recent-analyses.js']) {
+    assert.match(read(path), /presentationHtml\?\.\(/);
+  }
+});

@@ -1106,6 +1106,7 @@
               document.job_id !== jobId || typeof document.report_html !== 'string' ||
               document.report_html.length > 24 * 1024 * 1024) throw Error('preview_unavailable');
           requireReportOwner();
+          document.report_html = window.StrokeSenseAutoReportFrame?.presentationHtml?.(document.report_html) ?? document.report_html;
           reportDocument = document;
           window.StrokeSenseAutoReportFrame?.attach(ui.reportFrame);
           ui.reportFrame.srcdoc = document.report_html;

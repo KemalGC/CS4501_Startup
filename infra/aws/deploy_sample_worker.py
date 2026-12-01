@@ -19,6 +19,13 @@ import deploy_weekly_allowance as base
 
 POLICY_NAME = preview.PREFIX + "-sample-worker-submit"
 POLICY_SID = "SubmitVerifiedSampleWorkerOnly"
+# A bounded transition allowance, not a wildcard. Do not revoke old exact
+# grants automatically: older API invocations may still be submitting jobs.
+MAX_RETAINED_WORKER_REVISIONS = 8
+REUSE_SAFE_PATHS = frozenset((
+    "infra/aws/deploy_sample_worker.py",
+    "infra/aws/test_deploy_sample_worker.py",
+))
 REGISTRATION_METHODS = preview.PreviewRollout
 require = guest.require
 
@@ -41,10 +48,31 @@ def scoped_policy(current_arn, new_arn, existing=None):
                 and all(r == preview.QUEUE or preview.definition_arn(r) for r in statement["Resource"]),
                 "The existing sample-worker policy has unexpected permissions.")
         resources.update(statement["Resource"])
-    require(len(resources) <= 5, "Too many retained worker revisions; review the narrow grant before further upgrades.")
+    require(len(resources) <= 1 + MAX_RETAINED_WORKER_REVISIONS,
+            "Too many retained worker revisions; review the narrow grant before further upgrades.")
     return {"Version": "2012-10-17", "Statement": [
         {"Sid": POLICY_SID, "Effect": "Allow", "Action": "batch:SubmitJob",
          "Resource": sorted(resources)}]}
+
+
+def verify_worker_source(local, requested=None):
+    """Allow reuse of an ancestor image only after helper-only source changes.
+
+    The original commit label, exact local image ID, benchmark, and ECR
+    manifest verification still apply. Never relabel or rebuild an ancestor
+    image from a newer checkout.
+    """
+    checkout = local.commit()
+    if requested is None or requested == checkout:
+        return checkout
+    require(isinstance(requested, str) and re.fullmatch(r"[0-9a-f]{40}", requested),
+            "Specify the full previously prepared worker source commit.")
+    local.run(["git", "merge-base", "--is-ancestor", requested, checkout], stage="source check")
+    changed = set(local.run(["git", "diff", "--no-renames", "--name-only", requested, checkout, "--"],
+                            stage="source check").splitlines())
+    require(changed <= REUSE_SAFE_PATHS,
+            "Worker source or other rollout inputs changed; prepare a new image from HEAD.")
+    return requested
 
 
 def worker_environment(before, new_arn):
@@ -99,7 +127,8 @@ class WorkerRollout(guest.GuestRollout):
         require(base.settled_identity(current["api"]) == base.settled_identity(before["api"])
                 and all(current[k] == before[k] for k in ("routes", "target", "definition", "policy")),
                 "The API, worker or route changed during the local benchmark. Rerun Check.")
-        require(local.commit() == prepared.commit, "The checkout changed during local preparation.")
+        require(verify_worker_source(local, prepared.commit) == prepared.commit,
+                "The checkout changed during local preparation.")
         image = self.publish_image(prepared, local)
         old_arn = before["definition"]["jobDefinitionArn"]
         new_arn = self.ensure_definition(before["definition"], image)
@@ -140,7 +169,8 @@ class WorkerRollout(guest.GuestRollout):
 
 
 def prepare_worker(local, commit):
-    require(local.commit() == commit and preview.sha256(preview.SAMPLE) == preview.SAMPLE_SHA256,
+    require(verify_worker_source(local, commit) == commit
+            and preview.sha256(preview.SAMPLE) == preview.SAMPLE_SHA256,
             "The reviewed source or fixed sample changed.")
     require(local.run(["docker", "info", "--format", "{{.OSType}}"], stage="Docker check").strip() == "linux",
             "Start Docker Desktop in Linux-container mode.")
@@ -151,6 +181,8 @@ def prepare_worker(local, commit):
     exists = local.run(["docker", "image", "ls", "--quiet", "--no-trunc", "--filter", "reference=" + name],
                        stage="image lookup").strip()
     if not exists:
+        require(local.commit() == commit,
+                "Previously prepared local image is missing. Omit --reuse-worker-commit to build a new image.")
         print("Building CPU worker and precomputing the complete 20-second demo locally...", flush=True)
         src = base.ROOT / "strokesense"
         local.run(["docker", "build", "--platform", "linux/amd64", "--provenance=false",
@@ -171,7 +203,8 @@ def prepare_worker(local, commit):
             and "Qwen coaching verified." in output
             and elapsed and strokes and int(strokes.group(1)) > 0,
             "The local sample did not verify the full 20-second prepared demo and real Qwen coaching. No image was published.")
-    require(local.commit() == commit and local.inspect_image(name, commit) == image,
+    require(verify_worker_source(local, commit) == commit
+            and local.inspect_image(name, commit) == image,
             "The image or source changed after verification.")
     return preview.Prepared(commit, tag, image, Path("."), "",
                             {"elapsed_seconds": float(elapsed.group(1).replace(",", ".")),
@@ -189,10 +222,12 @@ def main(argv=None):
     parser.add_argument("--mode", choices=("Check", "Prepare", "Deploy"), default="Check")
     parser.add_argument("--profile", default="strokesense-admin")
     parser.add_argument("--powershell-command", default="powershell.exe")
+    parser.add_argument("--reuse-worker-commit",
+                        help="Reuse a locally prepared ancestor image after helper-only edits; requires the full original commit")
     args = parser.parse_args(argv)
     try:
         local = preview.LocalBuild(args.powershell_command)
-        commit = local.commit()
+        commit = verify_worker_source(local, args.reuse_worker_commit)
         if args.mode == "Prepare":
             prepared = prepare_worker(local, commit)
             print(json.dumps({"status": "SAMPLE_WORKER_PREPARED", "source_commit": commit,

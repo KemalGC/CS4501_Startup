@@ -467,3 +467,8 @@ html[data-theme="dark"] .aws-allowed-size { color: #b7e2ff; }
 .aws-result-part-body.aws-annotated-video-panel { margin: 0; border: 0; }
 .aws-result .aws-result-part.aws-report-preview { margin: 12px 0 0; }
 .aws-result-part:not([open]) > .aws-result-part-body { display: none; }
+
+.aws-guest-workspace { background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); }
+.aws-guest-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+.aws-guest-heading h3 { margin: 6px 0 0; font-size: clamp(23px, 3vw, 30px); }
+.aws-guest-description { margin: 8px 0; max-width: 65ch; }

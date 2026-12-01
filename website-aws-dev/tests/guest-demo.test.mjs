@@ -64,7 +64,8 @@ test('guest sample posts only to the fixed public endpoint without credentials a
   assert.equal(ids.get('guest-demo-video').src, video);
   assert.equal(ids.get('guest-demo-output').hidden, false);
   assert.equal(window.StrokeSenseGuestDemo.busy(), false);
-  assert.equal(storage.size, 0);
+  assert.equal(storage.get('strokesense.guest-demo.completed.v1'), firstToken);
+  assert.equal(storage.has('strokesense.guest-demo.pending.v1'), false);
   await ids.get('run-free-demo').listeners.click();
   assert.equal(calls.length, 6);
   assert.notEqual(calls[3].options.headers['X-StrokeSense-Demo-Token'], firstToken);
@@ -149,5 +150,68 @@ test('a completed guest job with invalid report data never exposes JSON and retr
   assert.equal(ids.get('guest-demo-download').href, 'blob:verified-html');
   assert.equal(ids.get('guest-demo-download').hidden, false);
   assert.equal(ids.get('run-free-demo').textContent, 'Try the demo video');
-  assert.equal(storage.size, 0);
+  assert.equal(storage.get('strokesense.guest-demo.completed.v1'), token);
+  assert.equal(storage.has('strokesense.guest-demo.pending.v1'), false);
+});
+
+test('refresh restores a completed guest report using GET only and a new deliberate run remains independent', async () => {
+  const saved = 'd'.repeat(64);
+  const storage = new Map([['strokesense.guest-demo.completed.v1', saved]]);
+  const job = 'a'.repeat(32);
+  const signed = 'https://sample.s3.us-east-1.amazonaws.com/report.json?test=1';
+  const calls = [];
+  const ids = new Map();
+  const document = {getElementById(id) {
+    if (!ids.has(id)) ids.set(id, {hidden: true, textContent: '', addEventListener() {},
+      pause() {}, load() {}, removeAttribute(key) { delete this[key]; }});
+    return ids.get(id);
+  }, dispatchEvent() {}};
+  const window = {STROKESENSE_AWS_CONFIG: {apiBaseUrl: apiBase, cpuAnalysisEnabled: true}, addEventListener() {},
+    crypto: webcrypto, sessionStorage: {getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k)}};
+  let stale = false;
+  const fetch = async (url, options) => {
+    calls.push({url, options});
+    const token = options.headers?.['X-StrokeSense-Demo-Token'];
+    const data = url === signed ? {job_id:job, schema_version:'strokesense-free-report-v1', report_html:'<html>Saved report</html>'}
+      : {sample:'rowing-20s-v1', mode:'per-visitor-v1', job_id:job,
+          status:token===saved ? (stale ? 'expired' : 'succeeded') : options.method==='POST' ? 'succeeded' : 'ready', report_url:signed};
+    return {ok:true, headers:{get:()=>null}, json:async()=>data};
+  };
+  class LocalURL extends URL {
+    static createObjectURL() { return 'blob:saved'; }
+    static revokeObjectURL() {}
+  }
+  vm.runInNewContext(source, {window, document, fetch, URL:LocalURL, Blob, AbortController, Event, setTimeout, clearTimeout});
+  await window.StrokeSenseGuestDemo.restore();
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(c=>c.options.method !== 'POST'));
+  assert.equal(calls[0].options.headers['X-StrokeSense-Demo-Token'],saved);
+  assert.equal(ids.get('guest-demo-download').href,'blob:saved');
+  assert.equal(ids.get('guest-demo-output').hidden,false);
+  await window.StrokeSenseGuestDemo.start();
+  const post = calls.filter(c=>c.options.method==='POST');
+  assert.equal(post.length,1);
+  assert.notEqual(post[0].options.headers['X-StrokeSense-Demo-Token'],saved);
+  assert.equal(storage.get('strokesense.guest-demo.completed.v1'),post[0].options.headers['X-StrokeSense-Demo-Token']);
+});
+
+test('refresh cannot submit an unfinished or missing job', async () => {
+  for (const state of ['ready', 'uploaded', 'expired']) {
+    const token = 'e'.repeat(64);
+    const storage = new Map([['strokesense.guest-demo.pending.v1', token]]);
+    const ids = new Map();
+    const document = {getElementById(id) {
+      if (!ids.has(id)) ids.set(id, {hidden:true,textContent:'',addEventListener(){},pause(){},load(){},removeAttribute(k){delete this[k];}});
+      return ids.get(id);
+    }, dispatchEvent(){}};
+    const window = {STROKESENSE_AWS_CONFIG:{apiBaseUrl:apiBase,cpuAnalysisEnabled:true},addEventListener(){},crypto:webcrypto,
+      sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}};
+    let calls=0;
+    const fetch=async (url,options)=>{calls++;assert.equal(options.method,'GET');return {ok:true,json:async()=>({sample:'rowing-20s-v1',mode:'per-visitor-v1',job_id:'b'.repeat(32),status:state})};};
+    vm.runInNewContext(source,{window,document,fetch,URL,Blob,AbortController,Event,setTimeout,clearTimeout});
+    await window.StrokeSenseGuestDemo.restore();
+    assert.equal(calls,1);
+    assert.equal(ids.get('guest-demo-download').hidden,true);
+    assert.equal(storage.has('strokesense.guest-demo.pending.v1'),state!=='expired');
+  }
 });

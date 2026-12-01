@@ -323,3 +323,7 @@ source-verified Lambda ZIP to deploy allowance/admission changes independently
 of the worker-image push. The sample optimization requires the updated worker.
 Additional infrastructure, paid billing, GPU work, or capacity changes require
 their own authorization. Preserve the active weekly Free policy during updates.
+
+### Browser profile and free demo recovery
+
+Click the signed-in name in the shared header to edit the display name, or reset it to the Google name. The preference is account-scoped and stored on this browser; it never changes Google/Cognito identity or report ownership. The latest guest demo has a dedicated workspace. On refresh, a tab-scoped opaque job token retrieves the same report and renewed media links using GET only. No report HTML or signed links are persisted, and refresh never submits a new analysis. A deliberate new demo run uses an independent job. The existing report retention still applies.

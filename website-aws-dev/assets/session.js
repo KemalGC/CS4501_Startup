@@ -54,13 +54,41 @@
       return value && typeof value === 'object' ? value : {};
     } catch (_) { return {}; }
   }
+  // A display preference is not an identity claim or permission. Key it
+  // to the stable Cognito subject and client, never email or access token.
+  function profileKey() {
+    const auth = get();
+    const value = claims(auth);
+    return auth && typeof value.sub === 'string' && value.sub
+      ? 'strokesense.display-name.v1.' + encodeURIComponent(audience + '/' + (value.iss || domain) + '/' + value.sub) : '';
+  }
+  function validDisplayName(value) {
+    if (typeof value !== 'string' || /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(value)) return '';
+    const name = value.trim().replace(/\s+/gu, ' ');
+    return name && [...name].length <= 60 ? name : '';
+  }
+  function storedDisplayName() {
+    const key = profileKey();
+    try { return key ? validDisplayName(window.localStorage.getItem(key)) : ''; } catch (_) { return ''; }
+  }
+  function setDisplayName(value) {
+    const key = profileKey();
+    if (!key) throw Error('Sign in again to edit your display name.');
+    const name = value === null ? null : validDisplayName(value);
+    if (name === '') throw Error('Enter a display name of 1–60 visible characters.');
+    try {
+      if (name === null) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, name);
+    } catch (_) { throw Error('Your browser blocked saving the display name.'); }
+    window.dispatchEvent(new CustomEvent('strokesense:profile-changed'));
+  }
   function user() {
     const value = claims();
     const email = typeof value.email === 'string' ? value.email.slice(0, 254) : '';
     const fullName = typeof value.name === 'string' ? value.name :
       [value.given_name, value.family_name].filter(part => typeof part === 'string').join(' ');
     const name = (fullName.trim() || email.split('@')[0] || 'StrokeSense member').slice(0, 100);
-    return { name, email, sub: typeof value.sub === 'string' ? value.sub : '' };
+    return { name: storedDisplayName() || name, email, sub: typeof value.sub === 'string' ? value.sub : '' };
   }
   function identity(auth = memory) {
     const value = claims(auth);
@@ -166,6 +194,10 @@
     return refreshing;
   }
   window.addEventListener('storage', event => {
+    if (event.key && event.key === profileKey()) {
+      window.dispatchEvent(new CustomEvent('strokesense:profile-changed'));
+      return;
+    }
     if (event.key !== AUTH_KEY && event.key !== null) return;
     generation += 1;
     memory = event.key === AUTH_KEY ? parse(event.newValue) : null;
@@ -182,5 +214,5 @@
   window.addEventListener('focus', () => { void ensure(); });
   window.addEventListener('pageshow', () => { void ensure(); });
   const ready = Promise.resolve().then(ensure);
-  window.StrokeSenseSession = Object.freeze({ get, ensure, saveTokens, clear, invalidate, user, identity, ready });
+  window.StrokeSenseSession = Object.freeze({ get, ensure, saveTokens, clear, invalidate, user, identity, setDisplayName, ready });
 })();

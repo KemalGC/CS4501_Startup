@@ -57,24 +57,19 @@ The poster is a frame from the same clip. Both are static files under
 
 `rowing-20s.mp4` is **7,773,815 bytes**, with SHA-256
 `05f0e673576a0ceb1f37eb83ca4a31ab9a0645f3535dc8432f0b56cb4a74186b`.
-Selecting **Use this sample** fetches and verifies this one fixed file before
-putting it in the normal upload selection. The user signs in and clicks
-**Start analysis** to run the same multipart upload, quota reservation, Batch
-submission, polling, report, and annotated-playback flow as a personal video.
-There is no canned success report and selecting or previewing the clip does
-not submit a job. A verified OAuth return can restore this fixed public sample;
-private files must still be selected again after login.
+Select **Try the demo video** to run a separate guest analysis of the
+fixed public sample without signing in. A pending session reconnects rather
+than submitting a duplicate; a later deliberate run uses a new job.
+Personal uploads still require Google sign-in.
 
-The compatible worker can reuse verified pose detections for this exact public
-sample's first 16 seconds (80%). The last four seconds always run fresh inference;
-tracking, measurements, annotated playback, and the report are computed across
-the full 20-second clip. Source/model/runtime mismatches use normal inference.
-Personal videos do not share reports or bypass their own analysis. The page
-shows real upload progress and indeterminate processing, without a simulated
-percentage or a claim that all twenty seconds were newly inferred.
-The prepared detections are part of the worker image; publishing the website or
-Lambda package alone does not activate this optimization. Rebuild and deploy a
-compatible worker image to use the updated 16-second prefix.
+The worker built from this source generates verified pose detections for the
+first 19 seconds (95%) of this exact sample. The final second always runs
+fresh inference; tracking, measurements, annotated playback and the report
+cover the full 20-second clip. Source/model/runtime mismatches use normal
+inference. The multi-stage Docker build verifies the expanded cache locally,
+and the deployment helper validates the complete report before publishing
+the new worker. See [sample worker rollout](../infra/aws/SAMPLE_WORKER.md).
+Publishing website files alone does not activate the new boundary.
 
 The authenticated `GET /account` response supplies the primary **Daily analyses**
 panel: remaining submissions, the actual daily limit, and a timezone-labeled

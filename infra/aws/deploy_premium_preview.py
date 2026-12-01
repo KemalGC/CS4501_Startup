@@ -365,6 +365,7 @@ class LocalBuild:
             self.announce("Building the reviewed CPU image for Linux amd64...")
             source = weekly.ROOT / "strokesense"
             self.run(["docker", "build", "--platform", "linux/amd64", "--provenance=false",
+                      "--build-context", "sample_media=" + str(SAMPLE.parent),
                       "--label", "org.opencontainers.image.revision=" + commit,
                       "-f", str(source / "Dockerfile.aws-cpu"), "-t", local, str(source)],
                      stage="CPU image build", timeout=3600)

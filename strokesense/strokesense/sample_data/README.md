@@ -1,11 +1,12 @@
 # Prepared sample pose data
 
-The checked-in files contain genuine detector outputs originally verified for
-the first 16 seconds of the fixed 20-second public rowing sample. The current
-runtime validates the whole artifact and exposes only the first 15 seconds
-(75%). The ten cached extraction entries at source frames 450 through 477 are
-discarded. They contain no finished report, rower
-identity assignments, technique scores, invented observations, or user data.
+The checked-in files contain the historical genuine 16-second pose-detection
+fixture for the fixed 20-second rowing sample. It is kept for integrity tests;
+the 19-second runtime rejects it as incomplete. The multi-stage CPU worker
+build generates and verifies the new 19-second (95%) artifact locally, then
+copies only the new manifest and arrays into its final image. These caches
+contain no finished report, rower identity assignments, technique scores,
+invented observations, or user data.
 
 The AWS worker enables `--prepared-sample-cache`. The CLI verifies the complete
 source video and pinned model bytes before considering the artifact. Detector
@@ -16,45 +17,50 @@ verified runtime during Docker builds. An incompatible or missing cache falls
 back to real inference.
 
 Each entry identifies a decoded source frame and its exact tile plan. An
-explicit source-frame index is required for reuse. Every frame from index 450
-onward (the last five seconds at 30 fps) invokes the model, even if its pixels
+explicit source-frame index is required for reuse. Every frame from index 570
+onward (the last second at 30 fps) invokes the model, even if its pixels
 repeat a prefix frame. Calls without a frame index also invoke the model. The
 preparation tool additionally excludes any prefix pixel hash repeated in the
 tail. No runtime cache is accepted from the browser or the upload request.
 
 At 10 analysis frames per second the complete sample has 200 observations.
-The filtered artifact supplies 150 prefix extraction calls and four prefix pilot
-calls. A compatible run performs 50 new tail extraction calls and one new tail pilot call.
+The newly generated artifact supplies 190 prefix extraction calls and four
+prefix pilot calls. A compatible run performs 10 new tail extraction calls
+and one new tail pilot call.
 All 200 observations then pass through the normal, single full-clip crew
 tracking, stroke measurement, annotation, snapshot and report pipeline. This
-preserves stroke windows and model identities across the 15-second boundary.
+preserves stroke windows and model identities across the 19-second boundary.
 
 The report's `sync.sample_processing` records eligibility separately from the
 observed reuse/fresh-call counts. It may claim a complete 20-second report only
-after receiving all 200 observations and all 50 fresh tail sample indices. It
+after receiving all 200 observations and all 10 fresh tail sample indices. It
 does not describe elapsed processing time as clip duration. Actual worker
 timing remains separately measured. A prior whole-video cache is ignored when
 the prepared-sample option is enabled, so a later run still computes the tail.
 
 Each new public guest demo run uses its own job and report, with atomic shared guest budgets. Private uploads continue through the usual
 account and quota rules. A new worker image is required to activate the
-15-second boundary. Existing results retain their original provenance.
+19-second boundary. Existing results retain their original provenance.
 
 ## Reproduce the artifact
 
-Use the pinned packages in `constraints-aws-cpu.txt` with Python 3.12 and a CPU
-runtime. From the repository root:
+The supported preparation path is the Docker build documented in
+[the worker rollout](../../../infra/aws/SAMPLE_WORKER.md). It uses the exact
+pinned CPU runtime and disables networking during inference. For independent
+reproduction with the pinned packages in `constraints-aws-cpu.txt` and Python
+3.12, run from the repository root (choose a scratch output directory rather
+than overwriting the historical checked-in fixture):
 
 ```sh
 ORT_DISABLE_TELEMETRY=1 PYTHONPATH=strokesense python -m strokesense.prepare_sample_cache \
-  website-aws-dev/sample-media/rowing-20s.mp4
+  website-aws-dev/sample-media/rowing-20s.mp4 --out /tmp/strokesense-verified-prefix
 ```
 
 The utility performs baseline inference on the complete real clip, saves only
 the prefix detector outputs, then runs again with a freshly computed tail.
 It requires exact equality of all 200 final detection arrays, extraction
-metadata and crew-selection audit. It also checks the expected 154 reused and
-51 fresh calls. Regenerate after changing the detector, model, relevant runtime
+metadata and crew-selection audit. It also checks the expected 194 reused and
+11 fresh calls. Regenerate after changing the detector, model, relevant runtime
 versions or the sample itself. A changed sample additionally requires updating
 the explicit source identity and the frontend's sample identity.
 
@@ -63,7 +69,7 @@ complete pose extraction and 19.83 seconds for extraction with prefix reuse. Bot
 inference threads and produced identical complete detection arrays. These
 measurements exclude rendering, report creation, upload and queue time; they
 are not a promised end-to-end speedup or an accuracy claim. They are not
-measurements of the new 15-second boundary.
+measurements of the new 19-second boundary.
 
 ## Telemetry
 

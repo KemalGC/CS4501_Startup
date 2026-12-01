@@ -1,8 +1,9 @@
 # Independent anonymous demo analyses
 
 Each visitor can start an individual analysis of the fixed 20-second public
-sample. The first 15 seconds use verified prepared pose detections; the last
-five seconds are freshly detected by the current CPU worker. All tracking,
+sample. Once the nineteen-second worker rollout in SAMPLE_WORKER.md is
+complete, the first 19 seconds use verified prepared pose detections and the
+last second is freshly detected by that worker. All tracking,
 stroke measurements, annotation and the full report are generated together.
 
 A random 256-bit browser token is retained in sessionStorage while a run is
@@ -16,7 +17,8 @@ Atomic DynamoDB transactions reserve one unique guest job and both independent
 guest budgets before any S3 or Batch write. Default guest budgets are 50 new
 attempts per UTC day and 250 per UTC month across all visitors, including failed
 attempts. Personal 15/day and 50/month account limits stay unchanged. No new
-AWS compute environment, table or worker image is required.
+AWS compute environment or table is required. The separate sample worker
+rollout requires a verified new CPU image.
 
 ## Rollout
 

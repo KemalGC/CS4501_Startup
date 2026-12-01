@@ -1,6 +1,7 @@
-# Build with: docker build -f Dockerfile.aws-cpu -t strokesense-aws-cpu:dev .
-# from the strokesense/ directory. The image runs one Batch job and exits.
-FROM python:3.12-slim-bookworm
+# From the repository root (Docker BuildKit / Docker Desktop):
+# docker build --build-context sample_media=website-aws-dev/sample-media -f strokesense/Dockerfile.aws-cpu -t strokesense-aws-cpu:dev strokesense
+# The final image runs one Batch job and exits; the source sample is not copied into it.
+FROM python:3.12-slim-bookworm AS cpu-runtime
 ENV ORT_DISABLE_TELEMETRY=1
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -36,5 +37,19 @@ RUN python -c "from strokesense.pose import ensure_model; ensure_model()" \
 # the image. The file stays root-owned and read-only during inference.
 USER 10001:10001
 RUN python -c "from strokesense.pose import ensure_model; print('ONNX model readable by worker:', ensure_model())"
+
+# Generate genuine detections in the same pinned runtime as the final worker.
+# Only the fixed public sample is supplied via the separate named context.
+# No inference, source video or generated report is sent to a network service.
+FROM cpu-runtime AS prepare-sample
+COPY --from=sample_media /rowing-20s.mp4 /tmp/rowing-20s.mp4
+RUN --network=none python -m strokesense.prepare_sample_cache /tmp/rowing-20s.mp4 --out /tmp/verified-prefix --threads 2
+
+# Keep the verified outputs only. The sample video, preparation stage and
+# baseline artifacts are not copied into the published worker image.
+FROM cpu-runtime AS worker
+COPY --from=prepare-sample /tmp/verified-prefix/rowing-20s-prefix.json /app/strokesense/sample_data/rowing-20s-prefix.json
+COPY --from=prepare-sample /tmp/verified-prefix/rowing-20s-prefix.npz /app/strokesense/sample_data/rowing-20s-prefix.npz
+RUN --network=none python -c "from strokesense import sample_cache as c; entries=c._read_bundle(c.CACHE_DIRECTORY); assert c.PREFIX_SECONDS == 19 and len(entries) == 194 and set(range(0,570,3)) <= {e[0] for e in entries.values()} and all(e[0] < 570 for e in entries.values()); print('Verified 19-second sample artifact in final image')"
 
 CMD ["python", "-m", "aws_app.worker"]

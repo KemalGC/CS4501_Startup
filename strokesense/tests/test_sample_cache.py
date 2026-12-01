@@ -34,12 +34,19 @@ class CheckedInSampleCacheTests(unittest.TestCase):
         video = Path(__file__).resolve().parents[2] / "website-aws-dev/sample-media/rowing-20s.mp4"
         self.assertEqual(video.stat().st_size, cache.SAMPLE_BYTES)
         self.assertEqual(cache.file_sha256(video), cache.SAMPLE_SHA256)
-        entries = cache._read_bundle(cache.CACHE_DIRECTORY)
-        self.assertEqual(cache.PREFIX_SECONDS, 15)
-        self.assertEqual(len(entries), 154)
+        self.assertEqual(cache.PREFIX_SECONDS, 19)
+        # The historical 16-second fixture is integrity-checked with its own
+        # cutoff, but must never be accepted as the expanded 19-second cache.
+        manifest = json.loads((cache.CACHE_DIRECTORY / "rowing-20s-prefix.json").read_text())
+        self.assertEqual(manifest["prefix_seconds"], 16)
+        with patch.object(cache, "PREFIX_SECONDS", 16):
+            entries = cache._read_bundle(cache.CACHE_DIRECTORY)
+        self.assertEqual(len(entries), 164)
         source_frames = {entry[0] for entry in entries.values()}
-        self.assertTrue(all(0 <= frame < 450 for frame in source_frames))
-        self.assertTrue(set(range(0, 450, 3)) <= source_frames)
+        self.assertTrue(all(0 <= frame < 480 for frame in source_frames))
+        self.assertTrue(set(range(0, 480, 3)) <= source_frames)
+        with self.assertRaisesRegex(ValueError, "incompatible_sample_cache_prefix"):
+            cache._read_bundle(cache.CACHE_DIRECTORY)
 
 
 class SampleCacheTests(unittest.TestCase):
@@ -86,27 +93,27 @@ class SampleCacheTests(unittest.TestCase):
         np.testing.assert_array_equal(original[0], self.values[0][0])
         original[0][0, 0] = 999  # A consumer cannot corrupt future cache reads.
         np.testing.assert_array_equal(wrapped.detect_at_frame(self.prefix, source_frame=0)[0], self.values[0][0])
-        wrapped.detect_at_frame(self.tail, source_frame=450)
+        wrapped.detect_at_frame(self.tail, source_frame=570)
         wrapped.detect_at_frame(self.prefix, source_frame=0, tiles=[(0, 0, 3, 2)])
         self.assertEqual(len(self.detector.calls), 2)
         metadata = wrapped.reuse_statistics()
         self.assertEqual(metadata["reused_prefix_detector_calls"], 2)
         self.assertEqual(metadata["fresh_detector_calls"], 2)
-        self.assertEqual(metadata["reuse_eligible_prefix_seconds"], 15)
-        self.assertEqual(metadata["always_fresh_tail_seconds"], 5)
+        self.assertEqual(metadata["reuse_eligible_prefix_seconds"], 19)
+        self.assertEqual(metadata["always_fresh_tail_seconds"], 1)
         self.assertNotIn("full_clip_measurements_recomputed", metadata)
 
     def test_full_clip_provenance_requires_complete_extraction_and_fresh_tail(self):
         wrapped = self.wrap()
         with self.assertRaises(ValueError):
             wrapped.processing_metadata(sampled_frames=200, analysis_fps=10)
-        for source_frame in range(450, 600, 3):
+        for source_frame in range(570, 600, 3):
             wrapped.detect_at_frame(self.prefix, source_frame=source_frame)
         for count, fps in ((199, 10), (200, 15)):
             with self.subTest(count=count, fps=fps), self.assertRaises(ValueError):
                 wrapped.processing_metadata(sampled_frames=count, analysis_fps=fps)
         metadata = wrapped.processing_metadata(sampled_frames=200, analysis_fps=10)
-        self.assertEqual(metadata["observed_fresh_tail_sampled_frames"], 50)
+        self.assertEqual(metadata["observed_fresh_tail_sampled_frames"], 10)
         self.assertEqual(metadata["report_scope_seconds"], 20)
         self.assertEqual(metadata["reused_prefix_detector_calls"], 0)
         self.assertTrue(metadata["full_clip_measurements_recomputed"])
@@ -117,7 +124,7 @@ class SampleCacheTests(unittest.TestCase):
 
     def test_identical_tail_pixels_and_unindexed_calls_still_invoke_model(self):
         wrapped = self.wrap()
-        for source_frame in (449, 450, 599, None, -1, True):
+        for source_frame in (569, 570, 599, None, -1, True):
             wrapped.detect_at_frame(self.prefix, source_frame=source_frame)
         wrapped(self.prefix)
         self.assertEqual(len(self.detector.calls), 7)
@@ -153,33 +160,37 @@ class SampleCacheTests(unittest.TestCase):
         self.assertIs(self.wrap(), self.detector)
 
     def test_manifest_must_not_contain_any_tail_frame(self):
-        self.change_manifest(lambda manifest: manifest["entries"][0].update(source_frame=450))
+        self.change_manifest(lambda manifest: manifest["entries"][0].update(source_frame=570))
         self.assertIs(self.wrap(), self.detector)
 
     def test_last_prefix_frame_can_reuse_but_first_tail_frame_always_runs_model(self):
-        self.change_manifest(lambda manifest: manifest["entries"][0].update(source_frame=449))
+        self.change_manifest(lambda manifest: manifest["entries"][0].update(source_frame=569))
         wrapped = self.wrap()
         self.assertIsInstance(wrapped, cache.PreparedSampleDetector)
         np.testing.assert_array_equal(
-            wrapped.detect_at_frame(self.prefix, source_frame=449)[0], self.values[0][0])
-        wrapped.detect_at_frame(self.prefix, source_frame=450)
-        self.assertEqual(wrapped.reused_frames, {449})
-        self.assertEqual(wrapped.fresh_frames, {450})
+            wrapped.detect_at_frame(self.prefix, source_frame=569)[0], self.values[0][0])
+        wrapped.detect_at_frame(self.prefix, source_frame=570)
+        self.assertEqual(wrapped.reused_frames, {569})
+        self.assertEqual(wrapped.fresh_frames, {570})
         self.assertEqual(len(self.detector.calls), 1)
 
     def test_unrecognized_bundle_prefix_is_rejected(self):
         self.change_manifest(lambda manifest: manifest.update(prefix_seconds=17))
         self.assertIs(self.wrap(), self.detector)
 
-    def test_valid_legacy_bundle_entries_after_cutoff_are_discarded(self):
+    def test_legacy_bundle_cannot_claim_nineteen_seconds(self):
         self.change_manifest(lambda manifest: manifest.update(prefix_seconds=16))
-        self.change_manifest(lambda manifest: manifest["entries"][0].update(source_frame=450))
-        wrapped = self.wrap()
-        self.assertIsInstance(wrapped, cache.PreparedSampleDetector)
-        self.assertEqual(wrapped.entries, {})
-        wrapped.detect_at_frame(self.prefix, source_frame=450)
+        self.assertIs(self.wrap(), self.detector)
+
+    def test_no_live_tail_cache_even_with_direct_detector_wrapper(self):
+        # Even if a caller creates a wrapper directly with a forged tail entry,
+        # the frame-index guard must invoke the underlying detector.
+        digest = cache.frame_sha256(self.prefix)
+        key = cache.call_key(digest, None)
+        wrapped = cache.PreparedSampleDetector(self.detector, {key: (570, *self.values[0])})
+        wrapped.detect_at_frame(self.prefix, source_frame=570)
         self.assertEqual(wrapped.reused_calls, 0)
-        self.assertEqual(wrapped.fresh_frames, {450})
+        self.assertEqual(wrapped.fresh_frames, {570})
         self.assertEqual(len(self.detector.calls), 1)
 
     def test_manifest_key_must_match_actual_frame_and_tiles(self):

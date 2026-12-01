@@ -1,6 +1,6 @@
-"""Verified pose reuse for the first 15 seconds of one public sample.
+"""Verified pose reuse for the first 19 seconds of one public sample.
 
-Only detector outputs are reused. The last five seconds still invoke the model,
+Only detector outputs are reused. The last second still invokes the model,
 and tracking, stroke measurements, annotation and the report run over all twenty
 seconds together. Personal uploads cannot select a cache by a name or API field.
 """
@@ -19,11 +19,9 @@ import numpy as np
 SAMPLE_SHA256 = "05f0e673576a0ceb1f37eb83ca4a31ab9a0645f3535dc8432f0b56cb4a74186b"
 SAMPLE_BYTES = 7_773_815
 SAMPLE_SECONDS = 20
-PREFIX_SECONDS = 15
-# The checked-in artifact was verified at a 16-second boundary. It is safe
-# to reuse a strict subset of those immutable detector outputs. New bundles
-# may be prepared at the current boundary; neither can supply tail frames.
-LEGACY_BUNDLE_PREFIX_SECONDS = 16
+PREFIX_SECONDS = 19
+# An older checked-in artifact is a historical test fixture, not a complete
+# 19-second cache. CPU worker builds generate the new bundle offline.
 SOURCE_FPS = 30
 SOURCE_FRAMES = 600
 WIDTH, HEIGHT = 1920, 1080
@@ -93,7 +91,7 @@ def _read_bundle(directory):
     if not isinstance(manifest, dict) or any(manifest.get(k) != v for k, v in expected.items()):
         raise ValueError("incompatible_sample_cache")
     bundle_prefix = manifest.get("prefix_seconds")
-    if type(bundle_prefix) is not int or bundle_prefix not in (PREFIX_SECONDS, LEGACY_BUNDLE_PREFIX_SECONDS):
+    if type(bundle_prefix) is not int or bundle_prefix != PREFIX_SECONDS:
         raise ValueError("incompatible_sample_cache_prefix")
     if manifest.get("arrays_sha256") != file_sha256(array_path):
         raise ValueError("sample_cache_integrity_failed")
@@ -162,11 +160,9 @@ def _read_bundle(directory):
                 or np.any(keypoints[..., 2] < 0) or np.any(keypoints[..., 2] > 1)):
             raise ValueError("invalid_sample_cache_confidence")
         offsets = np.r_[0, np.cumsum(counts)]
-        # Validate the entire original bundle before filtering it. Never make
-        # source frame 450 or later available to the live detector wrapper.
+        # Never expose a source frame at or beyond the final-second boundary.
         return {entry["key"]: (entry["source_frame"], boxes[a:b].copy(), scores[a:b].copy(), keypoints[a:b].copy())
-                for entry, a, b in zip(entries, offsets[:-1], offsets[1:])
-                if entry["source_frame"] < PREFIX_SECONDS * SOURCE_FPS}
+                for entry, a, b in zip(entries, offsets[:-1], offsets[1:])}
 
 
 class PreparedSampleDetector:

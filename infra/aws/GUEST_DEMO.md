@@ -31,3 +31,16 @@ it may submit a real Batch job. The printed Terraform import IDs should be
 imported into aws_apigatewayv2_route.public_sample["GET /public/sample"] and
 aws_apigatewayv2_route.public_sample["POST /public/sample"] if not already
 tracked, before a future Terraform apply.
+
+The Vercel site uses a single exact same-origin rewrite at /guest-sample/ to
+GET/POST /public/sample on the AWS development API. This avoids browser
+cross-origin request failures for guest status and submission. The trailing
+slash is intentional to avoid a redirect. No private routes are proxied.
+The browser still downloads signed report/media URLs under the existing
+S3 CORS policy. The public GET through Vercel is a read-only smoke check;
+POST can start the shared job and should be tested explicitly by a visitor.
+
+The rollout now requires a successful live, unauthenticated GET response before
+printing GUEST_DEMO_DEPLOYED. If AWS returns HTTP 404, the operator must inspect
+the guest route deployment; a configured route is not proof of availability.
+This smoke check never starts a Batch job and never prints signed media URLs.

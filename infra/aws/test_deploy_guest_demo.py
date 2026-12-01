@@ -19,10 +19,10 @@ def response(payload):
 
 class GuestEndpointTests(unittest.TestCase):
     def test_read_only_get_and_no_signed_url_output(self):
-        data = {"sample": "rowing-20s-v1", "status": "succeeded",
-                "report_url": "https://signed.example/temporary"}
+        data = {"sample": "rowing-20s-v1", "mode": "per-visitor-v1", "status": "ready",
+                "daily_limit": 50, "monthly_limit": 250}
         with patch.object(guest, "urlopen", return_value=response(data)) as mock:
-            self.assertEqual(guest.read_public_sample_status(), "succeeded")
+            self.assertEqual(guest.read_public_sample_status(), "ready")
         req = mock.call_args.args[0]
         self.assertEqual(req.get_method(), "GET")
         self.assertEqual(req.full_url, base.API_BASE + "/public/sample")

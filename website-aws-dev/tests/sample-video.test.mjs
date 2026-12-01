@@ -109,7 +109,7 @@ function harness({ fetchResult, hash = SAMPLE_HASH, busy = false } = {}) {
 test('one public demo action previews without preloading or asking for an account', () => {
   assert.doesNotMatch(page, /id="use-sample-video"|id="cancel-sample-video"|Use this sample/);
   assert.match(page, /id="sample-video-player"[^>]*controls[^>]*playsinline[^>]*preload="none"/);
-  assert.match(page, /Try the free shared demo without signing in/);
+  assert.match(page, /Try your own free demo analysis without signing in/);
   assert.equal((page.match(/id="run-free-demo"/g) || []).length, 1);
   assert.match(page, /id="run-free-demo"[^>]*>Try the demo video<\/button>/);
   assert.doesNotMatch(page, /300 MB/);

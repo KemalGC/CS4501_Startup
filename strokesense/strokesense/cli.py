@@ -155,7 +155,7 @@ def _write_mistake_gallery(out, rowers, snaps, written):
 
 def analyse_video(video, out_dir="results", start=0.0, duration=None, tiles="auto", fps=15.0,
                   model=None, single=False, reuse=True, log=print, selection=None, dominant=False, threads=None, crew_size=None,
-                  prepared_sample_cache=False):
+                  prepared_sample_cache=False, record_presentation=None):
     if dominant and (selection is not None or single):
         raise ValueError('dominant mode cannot be combined with explicit selection or single')
     if selection is not None:
@@ -277,12 +277,46 @@ def analyse_video(video, out_dir="results", start=0.0, duration=None, tiles="aut
             sy = f"  catch {r.sync_ms:+.0f} ms" if r.sync_ms is not None else ""
             log(f"      {r.seat:>6}: score {s['score']:>3}  raw {s['rate']:.0f} spm ({cadence.qualification(sync['cadence'], r.seat)})  {s['n_strokes']} strokes{sy}  — {iss}")
 
+    # Presentation reuse is independent of the live inference/measurement
+    # pipeline. Only a matching, fully recomputed fixed-sample state qualifies.
+    presentation = recorder = None
+    if sample_processing is not None:
+        from . import sample_presentation as prepared_media
+        if prepared_media.eligible(sample_processing):
+            try:
+                state = prepared_media.fingerprint(pose, rowers, sync)
+                if record_presentation is not None:
+                    recorder = prepared_media.Recorder(record_presentation, state)
+                else:
+                    presentation = prepared_media.load(state)
+            except (OSError, ValueError, TypeError):
+                if record_presentation is not None:
+                    raise
+        sample_processing.update(presentation_video_reused=False,
+                                 presentation_snapshots_reused=False,
+                                 presentation_charts_reused=0)
+    if record_presentation is not None and recorder is None:
+        raise ValueError("sample_reference_requires_verified_live_tail")
+
     log("[3/4] Rendering annotated video ...")
-    try:
-        vid = render.render_video(video, pose, rowers, out / f"{video.stem}_annotated.mp4", sync)
-    except render.RenderingUnavailable:
-        vid = None
-        log("      Annotated video unavailable; continuing with report and measurements.")
+    video_target = out / f"{video.stem}_annotated.mp4"
+    vid = None
+    if presentation is not None:
+        try:
+            vid = presentation.copy_video(video_target)
+            sample_processing["presentation_video_reused"] = True
+            log("      Reused verified presentation video for identical live measurements.")
+        except OSError:
+            presentation = None
+            video_target.unlink(missing_ok=True)
+    if vid is None:
+        try:
+            vid = render.render_video(video, pose, rowers, video_target, sync)
+        except render.RenderingUnavailable:
+            vid = None
+            log("      Annotated video unavailable; continuing with report and measurements.")
+    if recorder is not None:
+        recorder.record_video(vid)
     sync['media'] = {'state': 'available' if vid is not None else 'unavailable',
                      'reason': None if vid is not None else 'browser_video_unavailable'}
 
@@ -304,13 +338,25 @@ def analyse_video(video, out_dir="results", start=0.0, duration=None, tiles="aut
     ref = max(rowers, key=lambda r: len(r.strokes))
     if ref.strokes:
         reqs.append((ref.strokes[len(ref.strokes) // 2].catch, None, out / "crew_catch.jpg"))
-    written = render.snapshots(video, pose, rowers, reqs)
+    written = presentation.copy_snapshots(reqs) if presentation is not None else None
+    if written is None:
+        written = render.snapshots(video, pose, rowers, reqs)
+    else:
+        sample_processing["presentation_snapshots_reused"] = True
+    if recorder is not None:
+        recorder.record_snapshots(reqs, written)
     # Never embed a stale photo left by a prior CLI run after decode/write failure.
     for sn in snaps.values():
         sn['faults'] = {code: shot for code, shot in sn.get('faults', {}).items()
                         if written is not None and shot['path'] in written}
     _write_mistake_gallery(out, rowers, snaps, written)
-    html_path = report.build_html(video.name, pose, rowers, sync, snaps, out / "report.html")
+    provider = recorder or presentation
+    if provider is not None:
+        html_path = report.build_html(video.name, pose, rowers, sync, snaps, out / "report.html", chart_provider=provider.chart)
+    else:
+        html_path = report.build_html(video.name, pose, rowers, sync, snaps, out / "report.html")
+    if presentation is not None:
+        sample_processing["presentation_charts_reused"] = presentation.charts_reused
     report.build_json(
         rowers, sync, out / "metrics.json",
         analysis_key=identity + f"|single={single}|crew_size={crew_size}|app={PACKAGE_VERSION}",
@@ -322,6 +368,10 @@ def analyse_video(video, out_dir="results", start=0.0, duration=None, tiles="aut
         validation = validate_metrics(metrics, n_frames=pose.n_frames)
         (out / 'validation.json').write_text(json.dumps(validation, indent=2))
         decorate_report(html_path, metrics, validation)
+    if recorder is not None:
+        if not any(r.strokes for r in rowers):
+            raise ValueError("sample_reference_no_usable_strokes")
+        recorder.finish()
     log(f"Done in {time.time() - t0:.0f}s → {out}")
     return {"dir": out, "video": vid, "report": html_path, "rowers": rowers, "sync": sync, "pose": pose}
 

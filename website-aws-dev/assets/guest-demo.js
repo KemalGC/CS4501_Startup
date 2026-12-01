@@ -88,10 +88,12 @@
     if (!url) throw Error('The sample report link is unavailable.');
     download.href = url;
     const annotated = mediaUrl(data.video_url);
+    const videoNote = $('guest-demo-video-note');
     if (annotated) {
       video.src = annotated;
       video.hidden = false;
     }
+    if (videoNote) videoNote.textContent = annotated ? '' : 'No annotated video is available for this run.';
     output.hidden = false;
     try {
       const response = await fetch(url, { credentials: 'omit', cache: 'no-store', redirect: 'error', signal });
@@ -99,6 +101,7 @@
       const report = await response.json();
       if (report?.job_id !== data.job_id || report.schema_version !== 'strokesense-free-report-v1' ||
           typeof report.report_html !== 'string' || report.report_html.length > 24 * 1024 * 1024) throw Error('invalid_report');
+      window.StrokeSenseGuestFrames?.render(report);
       window.StrokeSenseAutoReportFrame?.attach(frame);
       frame.srcdoc = report.report_html;
       preview.hidden = false;
@@ -123,6 +126,7 @@
     progress.hidden = false;
     output.hidden = true;
     preview.hidden = true;
+    window.StrokeSenseGuestFrames?.clear();
     frame.removeAttribute('srcdoc');
     video.pause();
     video.removeAttribute('src');
@@ -157,7 +161,9 @@
         status.textContent = ['running', 'starting'].includes(data.status)
           ? 'Analyzing the public rowing sample…'
           : 'Preparing or waiting for your sample analysis…';
-        await sleep(8000 + Math.floor(Math.random() * 4000), signal);
+        // Keep queue checks moderate; detect real completion promptly once running.
+        const active = data.status === 'running' || data.status === 'starting';
+        await sleep((active ? 2500 : 5000) + Math.floor(Math.random() * 1500), signal);
         try {
           data = await request('GET', signal, token);
           if (data.status === 'uploaded') data = await request('POST', signal, token);

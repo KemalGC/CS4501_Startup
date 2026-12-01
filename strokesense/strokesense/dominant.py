@@ -114,7 +114,11 @@ def run_video(video, detector, *, target_fps=10., start=0., duration=None, progr
     left=max(0,min(g['box'][0] for g in related)-2*height)
     right=min(W,max(g['box'][2] for g in related)+2*height)
     tiles=[t for t in tiles if t[2]>=left and t[0]<=right]
-    dets,meta=extract(video,detector,tiles=tiles,start=start,duration=duration,target_fps=target_fps,progress=progress)
+    from .sample_cache import PreparedSampleDetector
+    prepared = (detector.extract_fixed_video(video, tiles=tiles, start=start, duration=duration,
+                                             target_fps=target_fps, progress=progress)
+                if isinstance(detector, PreparedSampleDetector) else None)
+    dets,meta = prepared if prepared is not None else extract(video,detector,tiles=tiles,start=start,duration=duration,target_fps=target_fps,progress=progress)
     reference=min(len(dets)-1,max(0,round((when-start)*meta['fps'])))
     eligible=[i for i in range(max(0,reference-round(meta['fps'])),min(len(dets),reference+round(meta['fps'])+1)) if groups(*dets[i])]
     if not eligible:raise ValueError('dominant_crew_unavailable')

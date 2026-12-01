@@ -670,10 +670,10 @@
           : 'Sign in to see your daily analysis count. Each video can be up to 100 MB.';
     }
     const tooLarge = file && file.size > limit();
-    const guestMode = !auth && (!file || selectedPublicSample) && window.StrokeSenseGuestDemo?.available();
+    const guestMode = Boolean(!auth && !lastFileError && (!file || selectedPublicSample) && window.StrokeSenseGuestDemo?.available());
     const guestBusy = guestMode && window.StrokeSenseGuestDemo.busy();
-    const ready = guestMode ? !busy && !pausedJobId && !guestBusy
-      : Boolean(backendReady && auth && file && !tooLarge && !nameIssue && !busy && !pausedJobId && cpuAnalysisEnabled && !block);
+    const guestReady = guestMode && !busy && !pausedJobId && !guestBusy;
+    const ready = Boolean(backendReady && auth && file && !tooLarge && !nameIssue && !busy && !pausedJobId && cpuAnalysisEnabled && !block);
     ui.input.disabled = busy || Boolean(pausedJobId);
     ui.clear.disabled = busy || Boolean(pausedJobId);
     if (ui.chooseVideo) ui.chooseVideo.disabled = busy || Boolean(pausedJobId);
@@ -687,7 +687,7 @@
       : file && !selectedPublicSample ? 'Your rowing footage' : 'Prepared rowing clip';
     ui.dropzone.setAttribute?.('aria-disabled', String(busy || Boolean(pausedJobId)));
     ui.dropzone.tabIndex = busy || pausedJobId ? -1 : 0;
-    ui.run.disabled = !ready;
+    ui.run.disabled = !(guestMode ? guestReady : ready);
     ui.run.textContent = guestMode ? (guestBusy ? 'Demo in progress…' : 'Run free demo')
       : busy ? 'Analysis in progress…' : block?.label || 'Start analysis';
     if (ui.resume) {
@@ -1173,7 +1173,7 @@
 
   async function startAnalysis() {
     if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
-    if (!readAuth() && (!file || selectedPublicSample) && !busy && !pausedJobId && window.StrokeSenseGuestDemo?.available()) {
+    if (!readAuth() && !lastFileError && (!file || selectedPublicSample) && !busy && !pausedJobId && window.StrokeSenseGuestDemo?.available()) {
       await window.StrokeSenseGuestDemo.start();
       return;
     }

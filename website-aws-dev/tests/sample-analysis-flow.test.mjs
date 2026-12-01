@@ -50,7 +50,7 @@ async function eventually(check, message = 'Expected browser state did not arriv
 }
 
 function page({ signedIn = true, storage = new Map(), search = '', preview = false,
-  allowance = initialAllowance(), admission = initialAdmission(), intercept = () => undefined, states = ['runnable', 'running', 'succeeded'], now } = {}) {
+  allowance = initialAllowance(), admission = initialAdmission(), intercept = () => undefined, states = ['runnable', 'running', 'succeeded'], now, guestDemo = null } = {}) {
   if (signedIn && !storage.has(authKey)) storage.set(authKey, auth(now));
   const PageDate = now === undefined ? Date : class extends Date {
     constructor(...args) { super(...(args.length ? args : [now])); }
@@ -101,6 +101,7 @@ function page({ signedIn = true, storage = new Map(), search = '', preview = fal
       assign: value => navigation.push(value), replace: value => navigation.push(value) },
     crypto: webcrypto, addEventListener(name, callback) { events.set(name, callback); },
     StrokeSenseAllowance: { isWeekly: true },
+    ...(guestDemo ? { StrokeSenseGuestDemo: guestDemo } : {}),
     StrokeSenseMediaViewer: { clear() {}, render: (...args) => mediaRenders.push(args) },
     StrokeSenseRecentAnalyses: {
       refresh() {}, signedOut() {},
@@ -211,7 +212,7 @@ test('the verified 20-second sample goes through real multipart upload, submissi
   assert.equal(app.element('account-allowance').textContent, '300 MB left of 300 MB');
   await app.sample();
   assert.equal(app.element('local-preview').hidden, false);
-  assert.equal(app.element('sample-preview').hidden, true);
+  assert.equal(app.element('sample-preview').hidden, false, 'the fixed demo remains visible after choosing the sample');
   assert.equal(app.posts().length, 0, 'sample selection must not reserve allowance or start a job');
   assert.equal(app.element('run-analysis').disabled, false);
   assert.equal(app.element('run-analysis').focused, true);
@@ -1224,4 +1225,34 @@ test('a private-storage network failure preserves the name and local file withou
   assert.equal(app.element('analysis-name-feedback').hidden, true);
   assert.ok(app.requests.some(item => item.url === apiBase + '/uploads/abort'));
   assert.ok(!app.requests.some(item => item.url === apiBase + '/analysis/jobs' && item.options.method === 'POST'));
+});
+
+
+test('signed-out visitors can run only the fixed sample without a private upload', async () => {
+  let starts = 0;
+  const app = page({ signedIn: false, guestDemo: { available: () => true, busy: () => false,
+    start: async () => { starts += 1; } } });
+  await eventually(() => app.element('run-analysis').textContent === 'Run free demo');
+  assert.equal(app.element('run-analysis').disabled, false);
+  await app.click('run-analysis');
+  assert.equal(starts, 1);
+  await app.sample();
+  assert.equal(app.element('run-analysis').disabled, false);
+  await app.click('run-analysis');
+  assert.equal(starts, 2);
+  app.choose(new File(['private video'], 'private.mp4', {type: 'video/mp4'}));
+  assert.equal(app.element('run-analysis').disabled, true);
+  await app.click('run-analysis');
+  assert.equal(starts, 2, 'even a programmatic click cannot send personal footage through the guest path');
+  assert.equal(app.posts().length, 0, 'guest clicks must not call authenticated upload or submission endpoints');
+});
+
+test('the CPU feature switch also gates the anonymous main action', async () => {
+  let starts = 0;
+  const app = page({ signedIn: false, guestDemo: { available: () => false, busy: () => false,
+    start: async () => { starts += 1; } } });
+  await eventually(() => app.element('run-analysis').disabled);
+  await app.click('run-analysis');
+  assert.equal(starts, 0);
+  assert.equal(app.posts().length, 0);
 });

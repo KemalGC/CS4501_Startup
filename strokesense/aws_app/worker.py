@@ -156,7 +156,7 @@ def _bounded_file(path: Path, root: Path, max_bytes: int) -> bytes:
     return contents
 
 
-def _enrich_coaching(results: Path, timeout: int) -> dict[str, Any]:
+def _enrich_coaching(results: Path, timeout: int, *, prepared_sample: bool = False) -> dict[str, Any]:
     """Run pinned local Qwen in isolation; publish only verified enrichment.
 
     Work on a temporary copy so timeouts, OOMs, incomplete writes, invalid
@@ -181,8 +181,15 @@ def _enrich_coaching(results: Path, timeout: int) -> dict[str, Any]:
             child_env["OMP_NUM_THREADS"] = "2"
             child_env["OPENBLAS_NUM_THREADS"] = "2"
             child_env["MKL_NUM_THREADS"] = "2"
+            command = [sys.executable, "-u", "-m", "strokesense.llm_feedback"]
+            cache = None
+            if prepared_sample:
+                cache = llm_feedback.load_prepared_demo_coaching(prepared_demo.COACHING_BUNDLE,
+                                                                 json.loads(metrics))
+                command += ["--prepared-demo-coaching", str(prepared_demo.COACHING_BUNDLE)]
+            command.append(str(candidate))
             completed = subprocess.run(
-                [sys.executable, "-u", "-m", "strokesense.llm_feedback", str(candidate)],
+                command,
                 timeout=min(timeout, MAX_COACHING_SECONDS), check=False,
                 cwd=str(Path(__file__).resolve().parents[1]), env=child_env,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -200,6 +207,17 @@ def _enrich_coaching(results: Path, timeout: int) -> dict[str, Any]:
                     or candidate.with_name("metrics.json").read_bytes() != metrics
                     or b'data-strokesense-llm="summary"' not in enriched):
                 return {"state": "unavailable", "reason": "validation_failed"}
+            prepared_meta = {}
+            if cache is not None:
+                expected = llm_feedback.prepared_coaching_metadata(
+                    cache, sidecar["usage"]["model_calls"])
+                if (sidecar.get("prepared_coaching") != expected
+                        or any(sidecar["feedback"]["rowers"].get(seat) != row
+                               for seat, row in cache["rowers"].items())):
+                    return {"state": "unavailable", "reason": "validation_failed"}
+                prepared_meta = {"prepared_coaching": expected}
+            elif sidecar.get("prepared_coaching") is not None:
+                return {"state": "unavailable", "reason": "validation_failed"}
             # Same filesystem, atomic replacement; metrics remain untouched.
             os.replace(candidate, report)
             return {"state": "generated", "model": local_llm.MODEL_NAME,
@@ -207,7 +225,7 @@ def _enrich_coaching(results: Path, timeout: int) -> dict[str, Any]:
                     "model_sha256": local_llm.MODEL_SHA256,
                     "generated_at": status["generated_at"],
                     "input_sha256": status["input_sha256"],
-                    "report_sha256": status["report_sha256"]}
+                    "report_sha256": status["report_sha256"], **prepared_meta}
     except subprocess.TimeoutExpired:
         return {"state": "unavailable", "reason": "time_budget"}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, WorkerError, ImportError):
@@ -436,7 +454,7 @@ def run_job(
         coaching_start = time.perf_counter()
         if config.get("STROKESENSE_LLM_FEEDBACK") == "1":
             remaining = timeout - int(math.ceil(coaching_start - pipeline_start))
-            coaching = _enrich_coaching(results, remaining)
+            coaching = _enrich_coaching(results, remaining, prepared_sample=prepared_sample)
             LOGGER.info("Qwen coaching state: %s", coaching["state"])
         coaching_wall_ms = int(round((time.perf_counter() - coaching_start) * 1000))
         analysis_wall_ms = int(round((time.perf_counter() - pipeline_start) * 1000))

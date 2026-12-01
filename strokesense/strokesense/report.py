@@ -281,7 +281,6 @@ def build_html(video_name, pose, rowers, sync, snaps, out_path, *, start_seconds
   <header><h2>{html.escape(r.seat)}</h2>
     <div class="score" style="border-color:{_score_color(s['score'])};color:{_score_color(s['score'])}">{s['score']}</div></header>
   <p role="status"><strong>{readiness}</strong> · Five usable strokes suffice for a short assessment, not coach validation.</p>
-  <p>Technique score is a provisional heuristic, not measured accuracy.</p>
   <div class="metrics">
     <div class="m"><span>Strokes analysed</span><b>{s['n_strokes']}</b></div>
     <div class="m"><span>{rate_label}</span><b>{rate}</b></div>

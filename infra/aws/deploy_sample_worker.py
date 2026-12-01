@@ -209,6 +209,7 @@ def prepare_worker(local, commit):
     require("CPU container benchmark PASSED." in output
             and "Full 20-second prepared demo verified; zero live pose frames." in output
             and "Qwen coaching verified." in output
+            and "Prepared Qwen coaching verified: six cached rowers, two live rowers and live crew summary." in output
             and elapsed and strokes and int(strokes.group(1)) > 0,
             "The local sample did not verify the full 20-second prepared demo and real Qwen coaching. No image was published.")
     require(verify_worker_source(local, commit) == commit
@@ -220,6 +221,8 @@ def prepare_worker(local, commit):
                              "prepared_sampled_frames": 200, "live_pose_frames": 0,
                              "verified_presentation_assets_reused": True,
                              "verified_qwen_coaching": True,
+                             "prepared_coaching_rowers": 6, "live_coaching_rowers": 2,
+                             "live_crew_summary": True,
                              "local_processing_target_seconds": 25,
                              "local_target_met": float(elapsed.group(1).replace(",", ".")) <= 25,
                              "verified_full_clip_report": True})

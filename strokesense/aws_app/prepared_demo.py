@@ -21,6 +21,7 @@ SAMPLED_FRAMES = 200
 ANALYSIS_FPS = 10
 SCHEMA = "strokesense-prepared-demo-v1"
 BUNDLE = Path("/app/prepared-demo")
+COACHING_BUNDLE = Path("/app/prepared-demo-coaching.json")
 REQUIRED = frozenset(("report.html", "metrics.json", "mistake_frames.json", "original_annotated.mp4"))
 LIMITS = {"report.html": 24 * 1024 * 1024, "metrics.json": 16 * 1024 * 1024,
           "mistake_frames.json": 64 * 1024, "original_annotated.mp4": 120 * 1024 * 1024}
@@ -158,8 +159,8 @@ def prepare(video, out):
             raise PreparedDemoError("invalid_demo_report")
         html = html.replace("<main>", '<main><section class="card wide"><h2>Prepared demo measurements</h2>'
                             '<p>Pose tracking, technique metrics and annotated footage were computed '
-                            'in advance for this fixed public sample. Coaching feedback is generated '
-                            'when you run the demo.</p></section>', 1)
+                            'in advance for this fixed public sample. Some Qwen coaching is also prepared '
+                            'in advance; the remaining feedback is generated when you run the demo.</p></section>', 1)
         report.write_text(html, encoding="utf-8")
         manifest = {**_identity(), "files": {
             path.name: _file_info(path, LIMITS.get(path.name, PHOTO_LIMIT))

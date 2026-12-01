@@ -130,5 +130,13 @@
     element.textContent = message;
     element.hidden = !message;
   }
-  window.StrokeSenseAutoReportFrame = { attach, setCoachingAttribution };
+  // Export/display copies of older reports with the current caption wording.
+  // Stored S3 artifacts, measured findings and Qwen provenance remain untouched.
+  function presentationHtml(html) {
+    return typeof html === 'string' ? html.replaceAll(
+      'Flagged-stroke context frame; candidate finding, not coach-verified. Motion faults require the surrounding video.</figcaption>',
+      'Flagged-stroke context frame.</figcaption>'
+    ) : html;
+  }
+  window.StrokeSenseAutoReportFrame = { attach, setCoachingAttribution, presentationHtml };
 })();

@@ -249,8 +249,7 @@ def build_html(video_name, pose, rowers, sync, snaps, out_path, *, start_seconds
             fault_photos.append(
                 '<figure class="fault-photo"><img src="' + src + '" alt="'
                 + html.escape(caption, quote=True) + '"><figcaption>'
-                + html.escape(caption) + '<br>Flagged-stroke context frame; candidate finding, '
-                'not coach-verified. Motion faults require the surrounding video.</figcaption></figure>')
+                + html.escape(caption) + '<br>Flagged-stroke context frame.</figcaption></figure>')
         unavailable = ''.join('<p>Image unavailable for ' + html.escape(issue['title']) + '</p>'
                               for issue in s['issues'][:3]
                               if issue['code'] not in sn.get('faults', {})

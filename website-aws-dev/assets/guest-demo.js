@@ -144,6 +144,7 @@
       if (report?.job_id !== data.job_id || report.schema_version !== 'strokesense-free-report-v1' ||
           typeof report.report_html !== 'string' || report.report_html.length > 24 * 1024 * 1024) throw Error('invalid_report');
       if (signal.aborted) throw Error('Demo check stopped.');
+      report.report_html = window.StrokeSenseAutoReportFrame?.presentationHtml?.(report.report_html) ?? report.report_html;
       // The signed JSON is only the transport envelope. Download the visual,
       // self-contained HTML report, including its embedded charts and photos.
       downloadedReportUrl = URL.createObjectURL(new Blob([report.report_html], {

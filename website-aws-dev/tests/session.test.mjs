@@ -249,6 +249,10 @@ test('display name survives reload, is scoped to stable account identity, and ca
   assert.equal(first.session.user().name,'New display name');
   assert.equal(first.session.identity(),owner);
   assert.equal(first.session.user().email,'owner@example.com');
+  assert.equal(first.session.displayNameCooldownMs(),600000);
+  assert.equal(first.session.setDisplayName('New display name'),false,'unchanged save is not a new change');
+  assert.throws(()=>first.session.setDisplayName('Too soon'),/600 seconds/);
+  assert.throws(()=>first.session.setDisplayName(null),/600 seconds/);
   assert.throws(()=>first.session.setDisplayName('  '),/1–60/);
   assert.throws(()=>first.session.setDisplayName('a'.repeat(61)),/1–60/);
   assert.throws(()=>first.session.setDisplayName('bad\nname'),/1–60/);
@@ -259,8 +263,97 @@ test('display name survives reload, is scoped to stable account identity, and ca
   assert.equal(second.session.user().name,'Other account');
   second.session.saveTokens({access_token:'three',id_token:idToken,expires_in:3600});
   assert.equal(second.session.user().name,'New display name');
-  second.session.setDisplayName(null);
+  assert.equal(second.session.displayNameCooldownMs(),600000);
+  second.advance(599999);
+  assert.equal(second.session.displayNameCooldownMs(),1);
+  assert.throws(()=>second.session.setDisplayName(null),/1 seconds/);
+  second.advance(1);
+  assert.equal(second.session.displayNameCooldownMs(),0);
+  assert.equal(second.session.setDisplayName(null),true);
   assert.equal(second.session.user().name,'Kemal Çortuk');
+  assert.equal(second.session.displayNameCooldownMs(),600000);
+  assert.throws(()=>second.session.setDisplayName('Too soon after reset'),/600 seconds/);
+  second.advance(600000);
+  assert.equal(second.session.setDisplayName('Third name'),true);
+  assert.equal(second.session.user().name,'Third name');
   second.session.clear();
   assert.throws(()=>second.session.setDisplayName('No account'),/Sign in again/);
+});
+
+
+test('legacy display names are preserved and the first new change starts a browser/account-scoped cooldown', async () => {
+  const page = browser();
+  await page.session.ready;
+  page.session.saveTokens({access_token:'one',id_token:idToken,expires_in:3600});
+  const identity = page.session.identity();
+  const key = 'strokesense.display-name.v1.' + encodeURIComponent(domain + '/public-client/' + identity);
+  page.local.set(key,'Previously saved name');
+  assert.equal(page.session.user().name,'Previously saved name');
+  assert.equal(page.session.displayNameCooldownMs(),0);
+  assert.equal(page.session.setDisplayName('Next name'),true);
+  page.session.clear();
+  page.session.saveTokens({access_token:'again',id_token:idToken,expires_in:3600});
+  assert.equal(page.session.displayNameCooldownMs(),600000);
+  assert.throws(()=>page.session.setDisplayName('No bypass'),/600 seconds/);
+});
+
+test('the profile dialog reopens, shows a countdown, unlocks, and can save repeatedly', async () => {
+  const page = browser();
+  await page.session.ready;
+  page.session.saveTokens({access_token:'one',id_token:idToken,expires_in:3600});
+  const elements = new Map();
+  class Element {
+    constructor() { this.handlers=new Map(); this.attributes=new Map(); this.textContent=''; this.hidden=false; this.open=false; }
+    addEventListener(type, fn) { this.handlers.set(type,fn); }
+    setAttribute(key,value) { this.attributes.set(key,value); }
+    removeAttribute(key) { this.attributes.delete(key); }
+    showModal() { assert.equal(this.open,false); this.open=true; }
+    close() { this.open=false; this.handlers.get('close')?.(); }
+    focus() {}
+    select() {}
+  }
+  const el = id => {
+    if (!elements.has(id)) elements.set(id,new Element());
+    return elements.get(id);
+  };
+  let timer = null;
+  page.context.document = { getElementById: el };
+  page.context.setTimeout = fn => { timer=fn; return 1; };
+  page.context.clearTimeout = () => { timer=null; };
+  runInNewContext(headerSource,page.context);
+  const name=el('site-account-name'), dialog=el('site-profile-dialog'), input=el('site-profile-name'),
+    submit=el('site-profile-form').handlers.get('submit'), save=el('site-profile-save'), reset=el('site-profile-reset'),
+    notice=el('site-profile-cooldown');
+  // The display name is not coupled to analysis activity.
+  page.window.StrokeSenseHeader.setBusy(true);
+  assert.equal(name.disabled,false);
+  name.handlers.get('click')();
+  assert.equal(dialog.open,true);
+  input.value='First new name';
+  submit({preventDefault(){}});
+  assert.equal(dialog.open,false);
+  assert.equal(name.textContent,'First new name');
+  name.handlers.get('click')();
+  assert.equal(dialog.open,true);
+  assert.equal(save.disabled,true);
+  assert.equal(reset.disabled,true);
+  assert.equal(input.disabled,true);
+  assert.match(notice.textContent,/10:00/);
+  page.advance(599000);
+  timer();
+  assert.match(notice.textContent,/0:01/);
+  page.advance(1000);
+  timer();
+  assert.equal(save.disabled,false);
+  assert.equal(reset.disabled,false);
+  assert.equal(input.disabled,false);
+  assert.match(notice.textContent,/now/);
+  input.value='Second new name';
+  submit({preventDefault(){}});
+  assert.equal(name.textContent,'Second new name');
+  assert.equal(dialog.open,false);
+  name.handlers.get('click')();
+  assert.match(notice.textContent,/10:00/);
+  dialog.close();
+  assert.equal(timer,null);
 });

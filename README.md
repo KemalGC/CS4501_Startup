@@ -23,7 +23,7 @@ The latest worker implementation prepares verified pose detections for the first
 
 The analyzer presents annotated playback, rower-by-rower frames and the technique report as three independently collapsible sections, with the video expanded initially.
 
-Free demo results have their own analyzer workspace and the latest run can be restored on refresh in the same tab without starting another job. The download action saves the self-contained HTML technique report, not raw JSON. Signed-in visitors can edit their display name by clicking it in the header; the account-scoped preference is saved in their browser and does not alter Google/Cognito identity or report ownership.
+Free demo results have their own analyzer workspace and the latest run can be restored on refresh in the same tab without starting another job. The download action saves the self-contained HTML technique report, not raw JSON. Signed-in visitors can edit their display name by clicking it in the header, with a ten-minute cooldown after each successful change and a live countdown. The account-scoped preference and cooldown are saved in their browser and do not alter Google/Cognito identity or report ownership.
 
 ## Architecture
 

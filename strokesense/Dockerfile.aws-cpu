@@ -47,9 +47,20 @@ RUN --network=none python -m strokesense.prepare_sample_cache /tmp/rowing-20s.mp
 
 # Keep the verified outputs only. The sample video, preparation stage and
 # baseline artifacts are not copied into the published worker image.
-FROM cpu-runtime AS worker
+FROM cpu-runtime AS worker-pose
 COPY --from=prepare-sample /tmp/verified-prefix/rowing-20s-prefix.json /app/strokesense/sample_data/rowing-20s-prefix.json
 COPY --from=prepare-sample /tmp/verified-prefix/rowing-20s-prefix.npz /app/strokesense/sample_data/rowing-20s-prefix.npz
 RUN --network=none python -c "from strokesense import sample_cache as c; entries=c._read_bundle(c.CACHE_DIRECTORY); assert c.PREFIX_SECONDS == 19 and len(entries) == 194 and set(range(0,570,3)) <= {e[0] for e in entries.values()} and all(e[0] < 570 for e in entries.values()); print('Verified 19-second sample artifact in final image')"
+
+# Recompute the whole clip offline, including the final fresh second, and
+# retain presentation assets only. The runtime must match freshly computed
+# measurements before using any of them. No completed report is copied.
+FROM worker-pose AS prepare-presentation
+COPY --from=sample_media /rowing-20s.mp4 /tmp/original.mp4
+RUN --network=none python -m strokesense.prepare_sample_presentation /tmp/original.mp4 --out /tmp/verified-presentation
+
+FROM worker-pose AS worker
+COPY --from=prepare-presentation /tmp/verified-presentation/ /app/strokesense/sample_data/presentation/
+RUN --network=none python -c "import matplotlib.font_manager; print('Prepared report font cache')"
 
 CMD ["python", "-m", "aws_app.worker"]

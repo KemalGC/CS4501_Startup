@@ -75,6 +75,17 @@ def _hex_digest(value):
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
+def _tiles_key(tiles):
+    return None if tiles is None else tuple(tuple(int(v) for v in tile) for tile in tiles)
+
+
+class PreparedEntries(dict):
+    """Validated entries also indexed by source frame and exact crop plan."""
+    def __init__(self, entries, by_frame_tiles):
+        super().__init__(entries)
+        self.by_frame_tiles = by_frame_tiles
+
+
 def _read_bundle(directory):
     directory = Path(directory)
     manifest_path, array_path = directory / "rowing-20s-prefix.json", directory / "rowing-20s-prefix.npz"
@@ -161,15 +172,22 @@ def _read_bundle(directory):
             raise ValueError("invalid_sample_cache_confidence")
         offsets = np.r_[0, np.cumsum(counts)]
         # Never expose a source frame at or beyond the final-second boundary.
-        return {entry["key"]: (entry["source_frame"], boxes[a:b].copy(), scores[a:b].copy(), keypoints[a:b].copy())
+        data = {entry["key"]: (entry["source_frame"], boxes[a:b].copy(), scores[a:b].copy(), keypoints[a:b].copy())
                 for entry, a, b in zip(entries, offsets[:-1], offsets[1:])}
+        indexed = {(entry["source_frame"], _tiles_key(entry["tiles"])): data[entry["key"]]
+                   for entry in entries}
+        if len(indexed) != len(entries):
+            raise ValueError("ambiguous_sample_frame_tile_plan")
+        return PreparedEntries(data, indexed)
 
 
 class PreparedSampleDetector:
     """Return immutable prepared prefix detections, forwarding every cache miss."""
-    def __init__(self, detector, entries):
+    def __init__(self, detector, entries, *, verified_video=None):
         self.detector = detector
         self.entries = entries
+        self.verified_video = verified_video
+        self.indexed_prefix_frames = 0
         self.reused_calls = self.fresh_calls = 0
         self.reused_frames = set()
         self.fresh_frames = set()
@@ -193,6 +211,65 @@ class PreparedSampleDetector:
         # Downstream code may mutate detections. Each call owns its arrays.
         return tuple(array.copy() for array in arrays)
 
+    def extract_fixed_video(self, video, *, tiles, target_fps, start, duration, progress=None):
+        """Skip decoding verified prefix frames; seek and infer the actual tail.
+
+        The exact source hash and pinned decoder/model are verified before
+        constructing the wrapper. Recheck the source here, require the entire
+        indexed prefix for the *live pilot's* tile plan, and verify frame
+        positions after seeking. Any incompatibility uses normal extraction.
+        """
+        if (self.verified_video is None or not isinstance(self.entries, PreparedEntries)
+                or target_fps != 10 or start != 0 or duration is not None
+                or Path(video).resolve() != self.verified_video):
+            return None
+        video = Path(video)
+        try:
+            if video.is_symlink() or video.stat().st_size != SAMPLE_BYTES or file_sha256(video) != SAMPLE_SHA256:
+                return None
+        except OSError:
+            return None
+        boundary = PREFIX_SECONDS * SOURCE_FPS
+        indices = range(0, boundary, 3)
+        tile_key = _tiles_key(tiles)
+        prefix = [self.entries.by_frame_tiles.get((i, tile_key)) for i in indices]
+        if any(entry is None or entry[0] != i for i, entry in zip(indices, prefix)):
+            return None
+        import cv2
+        cap = cv2.VideoCapture(str(video))
+        tail = []
+        try:
+            if (not cap.isOpened() or cap.get(cv2.CAP_PROP_FPS) != SOURCE_FPS
+                    or cap.get(cv2.CAP_PROP_FRAME_COUNT) != SOURCE_FRAMES
+                    or not cap.set(cv2.CAP_PROP_POS_FRAMES, boundary)):
+                return None
+            for i in range(boundary, SOURCE_FRAMES):
+                if int(round(cap.get(cv2.CAP_PROP_POS_FRAMES))) != i:
+                    return None
+                ok, frame = cap.read()
+                if not ok or frame is None or frame.shape != (HEIGHT, WIDTH, 3):
+                    return None
+                if i % 3 == 0:
+                    tail.append((i, frame))
+            if len(tail) != (SOURCE_FRAMES - boundary) // 3:
+                return None
+        except (cv2.error, OSError, ValueError):
+            return None
+        finally:
+            cap.release()
+        # Only commit counters after successful validation of the seek.
+        detections = [(entry[1].copy(), entry[3].copy()) for entry in prefix]
+        self.reused_calls += len(prefix)
+        self.indexed_prefix_frames += len(prefix)
+        self.reused_frames.update(indices)
+        for i, frame in tail:
+            boxes, _, points = self.detect_at_frame(frame, tiles=tiles, source_frame=i)
+            detections.append((boxes, points))
+            if progress and len(detections) % 10 == 0:
+                progress(len(detections), SOURCE_FRAMES // 3)
+        return detections, {"fps": SOURCE_FPS / 3, "width": WIDTH, "height": HEIGHT,
+                            "start": start, "stride": 3}
+
     def reuse_statistics(self):
         return {
             "version": FORMAT_VERSION, "sample": "rowing-20s",
@@ -202,6 +279,7 @@ class PreparedSampleDetector:
             "reused_prefix_detector_calls": self.reused_calls,
             "reused_prefix_source_frames": len(self.reused_frames),
             "fresh_detector_calls": self.fresh_calls,
+            "indexed_prefix_frames": self.indexed_prefix_frames,
         }
 
     def processing_metadata(self, *, sampled_frames, analysis_fps):
@@ -225,7 +303,7 @@ def prepared_sample_detector(video, detector, *, model_path=None, directory=CACH
                 or detector.conf != .25 or detector.iou != .5 or detector.size != 640
                 or detector.sess.get_providers() != ["CPUExecutionProvider"]):
             return detector
-        return PreparedSampleDetector(detector, _read_bundle(directory))
+        return PreparedSampleDetector(detector, _read_bundle(directory), verified_video=video.resolve())
     except (OSError, ValueError, KeyError, TypeError, AttributeError, EOFError, BadZipFile,
             PackageNotFoundError, zlib.error):
         # An absent/outdated/invalid optimization never replaces a real analysis.

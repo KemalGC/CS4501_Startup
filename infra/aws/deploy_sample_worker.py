@@ -151,7 +151,7 @@ def prepare_worker(local, commit):
     exists = local.run(["docker", "image", "ls", "--quiet", "--no-trunc", "--filter", "reference=" + name],
                        stage="image lookup").strip()
     if not exists:
-        print("Building CPU worker and generating verified 19-second pose cache locally...", flush=True)
+        print("Building CPU worker and verifying 19-second poses and sample presentation assets locally...", flush=True)
         src = base.ROOT / "strokesense"
         local.run(["docker", "build", "--platform", "linux/amd64", "--provenance=false",
                    "--build-context", "sample_media=" + str(preview.SAMPLE.parent),
@@ -168,6 +168,7 @@ def prepare_worker(local, commit):
     strokes = re.search(r"^Usable strokes: ([0-9]+)\s*$", output, re.MULTILINE)
     require("CPU container benchmark PASSED." in output
             and "Prepared sample 19-second prefix reuse and fresh final one second verified." in output
+            and "Fast sample indexed prefix and verified presentation assets confirmed." in output
             and elapsed and strokes and int(strokes.group(1)) > 0,
             "The local sample did not verify 190 cached extraction frames and 10 live tail frames. No image was published.")
     require(local.commit() == commit and local.inspect_image(name, commit) == image,
@@ -176,6 +177,9 @@ def prepare_worker(local, commit):
                             {"elapsed_seconds": float(elapsed.group(1).replace(",", ".")),
                              "usable_strokes": int(strokes.group(1)),
                              "cached_sampled_frames": 190, "fresh_tail_sampled_frames": 10,
+                             "verified_presentation_assets_reused": True,
+                             "local_processing_target_seconds": 25,
+                             "local_target_met": float(elapsed.group(1).replace(",", ".")) <= 25,
                              "verified_full_clip_report": True})
 
 

@@ -185,7 +185,10 @@ def _boat_cadence_html(result, rowers, start_seconds):
     return block
 
 
-def build_html(video_name, pose, rowers, sync, snaps, out_path, *, start_seconds=None):
+def build_html(video_name, pose, rowers, sync, snaps, out_path, *, start_seconds=None, chart_provider=None):
+    def chart(name, generate):
+        return chart_provider(name, generate) if chart_provider is not None else generate()
+
     if start_seconds is None:
         start_seconds = getattr(pose, "start", 0.0)
     crew = len(rowers) > 1
@@ -292,12 +295,12 @@ def build_html(video_name, pose, rowers, sync, snaps, out_path, *, start_seconds
   <div class="shots">{shots}</div>
   {fault_gallery}
   {stroke_table}
-  <div class="charts"><img src="{chart_sequencing(r)}"><img src="{chart_trunk(r, start_seconds)}"></div>
+  <div class="charts"><img src="{chart(f'chart_sequence_{r.tid}.png', lambda: chart_sequencing(r))}"><img src="{chart(f'chart_trunk_{r.tid}.png', lambda: chart_trunk(r, start_seconds))}"></div>
 </section>""")
 
     sync_block = ""
     if crew:
-        img = chart_sync(sync, rowers)
+        img = chart("chart_sync.png", lambda: chart_sync(sync, rowers))
         if img:
             spread = sync.get("crew_spread_ms")
             sync_block = f"""<section class="card wide"><header><h2>Crew timing at the catch</h2></header>

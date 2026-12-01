@@ -131,16 +131,30 @@
           <progress id="guest-demo-progress" aria-label="Sample analysis in progress" hidden></progress>
           <div id="guest-demo-output" hidden>
             <p>Your report is generated from our public 20-second clip. No account or personal upload is required.</p>
-            <div class="aws-annotated-video-panel">
-              <h4>Annotated video playback</h4>
-              <video id="guest-demo-video" controls playsinline preload="metadata" aria-label="Public sample annotated rowing video" hidden></video>
-            </div>
             <div class="aws-history-actions"><a id="guest-demo-download" class="aws-button aws-button-outline" rel="noopener noreferrer" target="_blank">Download sample report data</a></div>
-            <div class="aws-report-preview" id="guest-demo-preview" hidden>
-              <h4>Technique report</h4>
-              <p>Automated coaching cues are preliminary. Review them with your coach.</p>
-              <iframe id="guest-demo-frame" title="StrokeSense public sample technique report" sandbox="allow-same-origin" scrolling="no" referrerpolicy="no-referrer"></iframe>
-            </div>
+            <details class="aws-result-part" id="guest-video-part" open>
+              <summary><span>01 · Annotated video playback</span></summary>
+              <div class="aws-result-part-body aws-annotated-video-panel">
+                <video id="guest-demo-video" controls playsinline preload="metadata" aria-label="Public sample annotated rowing video" hidden></video>
+                <p id="guest-demo-video-note" role="status">Annotated video availability is being checked.</p>
+              </div>
+            </details>
+            <details class="aws-result-part" id="guest-frames-part">
+              <summary><span>02 · Rower-by-rower frames</span></summary>
+              <div class="aws-result-part-body">
+                <p id="guest-rower-media-source">Frames from your sample report appear here.</p>
+                <div id="guest-rower-media-tabs" class="aws-rower-tabs" role="group" aria-label="Choose a sample rower track"></div>
+                <div class="aws-media-rower-heading"><h5 id="guest-rower-media-current">Selected rower</h5><span>Scroll horizontally to explore frames</span></div>
+                <div id="guest-rower-media-scroll" class="aws-rower-frame-scroll" role="region" aria-label="Sample rower image gallery" tabindex="0"></div>
+              </div>
+            </details>
+            <details class="aws-result-part aws-report-preview" id="guest-demo-preview" hidden>
+              <summary><span>03 · Technique report</span></summary>
+              <div class="aws-result-part-body">
+                <p>Automated coaching cues are preliminary. Review them with your coach.</p>
+                <iframe id="guest-demo-frame" title="StrokeSense public sample technique report" sandbox="allow-same-origin" scrolling="no" referrerpolicy="no-referrer"></iframe>
+              </div>
+            </details>
           </div>
         </section>
         <p class="aws-privacy-note studio-retention-note">Your video is uploaded only when you choose Start analysis. Reports and annotated playback are private to your account and available for 3 days. Download a copy to keep it. <a href="/#privacy-and-limits">Privacy and limits</a> · <a href="/library/">My Analyses</a></p>
@@ -148,23 +162,32 @@
             <h3>Analysis complete</h3>
             <p>Your private report is available for a limited time. Download a copy before it expires.</p>
             <a id="download-report" class="aws-button aws-button-primary" href="#" rel="noopener noreferrer" target="_blank">Download report data (JSON)</a>
-            <section id="report-media" class="aws-report-media" aria-labelledby="annotated-video-heading" hidden>
-              <div class="aws-annotated-video-panel">
-                <h4 id="annotated-video-heading">Annotated video playback</h4>
+            <section id="report-media" class="aws-report-media aws-result-parts" aria-label="Analysis media" hidden>
+              <details class="aws-result-part" id="private-video-part" open>
+                <summary><span id="annotated-video-heading">01 · Annotated video playback</span></summary>
+                <div class="aws-result-part-body aws-annotated-video-panel">
                 <video id="annotated-video" controls playsinline preload="metadata" aria-label="Your private annotated rowing video" hidden></video>
                 <p id="annotated-video-note" role="status">Annotated video availability is being checked.</p>
                 <div class="aws-history-actions"><button id="annotated-video-refresh" class="aws-button aws-button-outline" type="button" hidden>Refresh video access</button><a id="annotated-video-link" class="aws-button aws-button-outline" href="#" rel="noopener noreferrer" referrerpolicy="no-referrer" target="_blank" hidden>Open / download annotated video</a></div>
-              </div>
-              <div class="aws-report-media-title"><div><span class="studio-label">Catch to finish</span><h4 id="report-media-heading">Your rowers, frame by frame</h4></div><p id="rower-media-source">Choose a rower to browse its analyzed frames.</p></div>
+                </div>
+              </details>
+              <details class="aws-result-part" id="private-frames-part">
+                <summary><span id="report-media-heading">02 · Rower-by-rower frames</span></summary>
+                <div class="aws-result-part-body">
+              <p id="rower-media-source">Choose a rower to browse its analyzed frames.</p>
               <div id="rower-media-tabs" class="aws-rower-tabs" role="group" aria-label="Choose a model-tracked rower"></div>
               <div class="aws-media-rower-heading"><h5 id="rower-media-current">Selected rower</h5><span>Scroll horizontally to explore frames</span></div>
               <div id="rower-media-scroll" class="aws-rower-frame-scroll" role="region" aria-label="Selected rower image gallery" tabindex="0"></div>
+                </div>
+              </details>
             </section>
-            <div id="report-preview" class="aws-report-preview" hidden>
-              <h4>Technique report</h4>
-              <p>Automated coaching cues are preliminary and have not been verified by a rowing coach. Use them alongside your footage and a coach’s feedback.</p>
-              <iframe id="report-frame" title="StrokeSense private technique report" sandbox="allow-same-origin" scrolling="no" referrerpolicy="no-referrer" loading="lazy"></iframe>
-            </div>
+            <details id="report-preview" class="aws-result-part aws-report-preview" hidden>
+              <summary><span>03 · Technique report</span></summary>
+              <div class="aws-result-part-body">
+                <p>Automated coaching cues are preliminary and have not been verified by a rowing coach. Use them alongside your footage and a coach’s feedback.</p>
+                <iframe id="report-frame" title="StrokeSense private technique report" sandbox="allow-same-origin" scrolling="no" referrerpolicy="no-referrer" loading="lazy"></iframe>
+              </div>
+            </details>
 
           </div>
         <section class="aws-history-panel" aria-labelledby="recent-analyses-heading">

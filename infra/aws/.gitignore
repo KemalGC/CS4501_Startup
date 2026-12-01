@@ -1,0 +1,13 @@
+.terraform/
+# Account-specific backend settings (including possible secret backend options)
+# stay local. The reviewed template is backend.s3.tf.example.
+backend.tf
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+crash.log
+crash.*.log
+dist/
+!terraform.tfvars.example

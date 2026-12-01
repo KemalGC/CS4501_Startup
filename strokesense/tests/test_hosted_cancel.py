@@ -204,7 +204,7 @@ class HostedVisitorCancelTests(unittest.TestCase):
             async with httpx.AsyncClient(
                     transport=httpx.ASGITransport(app=self.app), base_url=self.origin) as client:
                 with patch("strokesense.web_demo_hosted.CONTROL_BODY_DEADLINE_SECONDS", .02):
-                    response = await client.post("/api/demo/analyze", content=slow_json(), headers={
+                    response = await client.post("/api/demo/sessions/" + "a" * 32 + "/analyze", content=slow_json(), headers={
                         "origin": self.origin, "x-demo-csrf": self.csrf,
                         "content-type": "application/json"})
                 self.assertEqual(response.status_code, 400, response.text)

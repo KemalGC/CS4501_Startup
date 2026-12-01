@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#001e4a">
+  <meta name="description" content="Rate how easy StrokeSense is to use and share optional website feedback.">
+  <title>Website Feedback — StrokeSense</title>
+  <script src="/assets/site.js"></script>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/assets/site.css">
+  <link rel="stylesheet" href="/assets/account-header.css">
+  <script src="/assets/aws-config.js" defer></script>
+  <script src="/assets/session.js" defer></script>
+  <script src="/assets/account-header.js" defer></script>
+  <script src="/assets/feedback.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header solid">
+    <div class="container header-inner">
+      <a class="brand" href="/" aria-label="StrokeSense home"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M2 10c5-6 10-6 15 0s10 6 16 0M2 18c5-6 10-6 15 0s10 6 16 0M2 26c5-6 10-6 15 0s10 6 16 0" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg><span>Stroke<span>Sense</span></span></a>
+      <nav class="main-nav" aria-label="Primary navigation"><a href="/">Home</a><a href="/#how-it-works">How it works</a><a href="/demos/">Analyzer</a><a href="/library/">My Analyses</a><a href="/feedback/" aria-current="page">Feedback</a></nav>
+      <div class="header-actions"><button class="theme-toggle" data-theme-toggle type="button" aria-label="Switch to light mode" aria-pressed="true"><span class="theme-icon" aria-hidden="true">☀</span><span class="theme-label">Light mode</span></button><div class="site-account" id="site-account" aria-label="Your account"><a class="site-sign-in" id="site-sign-in" href="/demos/?login=analyzer"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.8"/><path d="M5 21v-2a7 7 0 0 1 14 0v2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Sign in</a><div class="site-signed-in" id="site-signed-in" hidden><span class="site-account-avatar" id="site-account-avatar" aria-hidden="true"></span><span class="site-account-identity"><span class="site-account-name" id="site-account-name"></span><span class="site-account-status" id="site-account-status" role="img" aria-label="Signed in" title="Signed in" hidden><svg width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden="true"><g transform="rotate(-42 16 16)" opacity=".78"><path d="M12.5 3.5Q16 2.4 19.5 3.5V10.5L17.2 13H14.8L12.5 10.5V3.5Z" fill="currentColor"/><path d="M16 12.5V28" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M16 24.5V28" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></g><g transform="rotate(42 16 16)"><path d="M12.5 3.5Q16 2.4 19.5 3.5V10.5L17.2 13H14.8L12.5 10.5V3.5Z" fill="currentColor"/><path d="M16 12.5V28" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M16 24.5V28" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></g></svg></span></span><button class="site-sign-out" id="site-sign-out" type="button">Sign out</button></div></div><button class="menu-toggle" data-menu-toggle type="button" aria-label="Toggle navigation" aria-controls="mobile-nav" aria-expanded="false">☰</button></div>
+    </div>
+    <nav id="mobile-nav" class="mobile-nav" aria-label="Mobile navigation"><a href="/">Home</a><a href="/#how-it-works">How it works</a><a href="/demos/">Analyzer</a><a href="/library/">My Analyses</a><a href="/feedback/" aria-current="page">Feedback</a></nav>
+  </header>
+
+  <main id="main">
+    <section class="interior-hero" aria-labelledby="feedback-heading"><div class="container"><span class="eyebrow">Help us improve</span><h1 id="feedback-heading">How was your <span class="accent">StrokeSense experience?</span></h1><p>Tell us how easy the website was to use. Your response helps us make the experience clearer and more useful for rowers.</p></div></section>
+    <section class="page-section" aria-labelledby="feedback-form-heading">
+      <div class="container">
+        <div class="feedback-layout">
+          <section class="feedback-panel">
+            <span class="eyebrow">Website feedback</span>
+            <h2 id="feedback-form-heading">Help us find <span class="accent">our rhythm.</span></h2>
+            <p class="feedback-intro">This takes less than a minute, and the comment is optional. Each account can send one review every 7 days.</p>
+            <p id="feedback-availability" class="feedback-field-hint" role="status" aria-live="polite">Checking when you can submit feedback…</p>
+            <div class="feedback-form-actions"><a class="pill pill-outline" id="feedback-sign-in" href="/demos/?login=feedback" hidden>Sign in to review</a><button class="pill pill-outline" id="feedback-refresh" type="button" hidden>Check availability</button></div>
+            <form id="feedback-form">
+              <fieldset class="feedback-rating-group">
+                <legend>How easy was StrokeSense to use? <span class="feedback-required">Required</span></legend>
+                <p class="feedback-rating-help">Choose one number from 1 (very difficult) to 5 (very easy).</p>
+                <div class="feedback-rating-options">
+                  <label class="feedback-rating-choice"><input type="radio" name="rating" value="1" required><span class="feedback-rating-number">1</span><span class="feedback-rating-caption">Very difficult</span></label>
+                  <label class="feedback-rating-choice"><input type="radio" name="rating" value="2" required><span class="feedback-rating-number">2</span><span class="feedback-rating-caption">Difficult</span></label>
+                  <label class="feedback-rating-choice"><input type="radio" name="rating" value="3" required><span class="feedback-rating-number">3</span><span class="feedback-rating-caption">Okay</span></label>
+                  <label class="feedback-rating-choice"><input type="radio" name="rating" value="4" required><span class="feedback-rating-number">4</span><span class="feedback-rating-caption">Easy</span></label>
+                  <label class="feedback-rating-choice"><input type="radio" name="rating" value="5" required><span class="feedback-rating-number">5</span><span class="feedback-rating-caption">Very easy</span></label>
+                </div>
+              </fieldset>
+              <div class="feedback-comment-group">
+                <label for="feedback-comment">Anything we could improve? <span class="feedback-optional">Optional</span></label>
+                <textarea id="feedback-comment" name="comment" rows="5" maxlength="1000" placeholder="Tell us what worked, what was confusing, or what you'd change..."></textarea>
+                <p class="feedback-field-hint">Up to 1,000 characters. Please don't include personal or sensitive information. Submissions are kept for about 90 days. A separate account cooldown controls when you can send another review.</p>
+              </div>
+              <div class="feedback-form-actions"><button class="pill pill-coral feedback-submit" id="feedback-submit" type="submit" disabled>Submit feedback</button><p id="feedback-status" class="feedback-form-status" role="status" aria-live="polite"></p></div>
+            </form>
+          </section>
+          <aside class="feedback-aside" aria-label="StrokeSense rowing photography and feedback note">
+            <div class="feedback-photo"><img src="https://images.unsplash.com/photo-1674479036051-dd1b23312eeb?auto=format&fit=crop&w=1150&q=84" alt="Close-up of oars gliding through the water during rowing"></div>
+            <div class="feedback-aside-note"><span class="eyebrow">Keep improving</span><p>Clear uploads, straightforward reports, and a smooth experience are what we're working toward.</p></div>
+          </aside>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer"><div class="container"><div class="footer-inner"><div><a class="brand" href="/" aria-label="StrokeSense home"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M2 10c5-6 10-6 15 0s10 6 16 0M2 18c5-6 10-6 15 0s10 6 16 0M2 26c5-6 10-6 15 0s10 6 16 0" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg><span>Stroke<span>Sense</span></span></a><p>Rowing video analysis, annotated playback, and coaching reports.</p></div><nav class="footer-nav" aria-label="Footer navigation"><a href="/">Home</a><a href="/demos/">Analyzer</a><a href="/library/">My Analyses</a><a href="/feedback/">Feedback</a></nav></div><div class="footer-bottom"><span>© 2026 StrokeSense · Experimental analysis, not coach-validated measurement</span><span>Thanks for helping us improve.</span></div></div></footer>
+</body>
+</html>

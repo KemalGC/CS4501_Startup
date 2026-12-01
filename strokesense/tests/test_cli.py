@@ -30,6 +30,14 @@ class CliOptionsTests(unittest.TestCase):
             self.assertEqual(cli.main(["footage.mp4", "--tiles", "none"]), 0)
         self.assertIsNone(run.call_args.args[4])
 
+    def test_prepared_sample_option_is_explicit_and_keeps_real_analysis(self):
+        with patch.object(cli, "analyse_video", return_value=object()) as run:
+            self.assertEqual(cli.main(["footage.mp4", "--prepared-sample-cache", "--fresh",
+                                       "--dominant-crew", "--fps", "10"]), 0)
+        self.assertTrue(run.call_args.kwargs["prepared_sample_cache"])
+        self.assertFalse(run.call_args.kwargs["reuse"])
+        self.assertTrue(run.call_args.kwargs["dominant"])
+
     def test_misspelled_tiling_mode_fails_before_analysis(self):
         with patch.object(cli, "analyse_video") as run, \
                 contextlib.redirect_stderr(io.StringIO()):

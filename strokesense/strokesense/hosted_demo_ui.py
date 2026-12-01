@@ -145,8 +145,18 @@ function ssBridgeClip(id){
   if(typeof id==='string'&&/^[a-f0-9]{48}$/.test(id))return '/videos/'+id;
   throw Error('invalid_video_id');
 }
+function ssBridgeSession(id){
+  if(typeof id==='string'&&/^[a-f0-9]{32}$/.test(id))return '/sessions/'+id;
+  throw Error('invalid_session_id');
+}
 async function ssBridgeRequest(action,payload){
-  const suffix=ssBridgeClip(payload.clipId===undefined?null:payload.clipId);
+  if(!['status','dashboard','analyze','upload','cancel','delete'].includes(action))
+    throw Error('unsupported_action');
+  const clipId=payload.clipId===undefined?null:payload.clipId;
+  if(clipId===null&&action==='cancel')throw Error('cannot_cancel_prepared_video');
+  if(clipId===null&&action==='delete')throw Error('cannot_delete_prepared_video');
+  const suffix=clipId===null&&action!=='upload'
+    ?ssBridgeSession(payload.sessionId):ssBridgeClip(clipId);
   if(action==='status'){
     const path=suffix?'/api/demo'+suffix+'/status':'/api/demo/status';
     const response=await fetch(path,{cache:'no-store',credentials:'same-origin'});
@@ -162,7 +172,7 @@ async function ssBridgeRequest(action,payload){
     return result;
   }
   if(action==='cancel'){
-    if(!suffix)throw Error('cannot_cancel_prepared_video');
+    if(clipId===null)throw Error('cannot_cancel_prepared_video');
     const deleteToken=payload.deleteToken;
     if(typeof deleteToken!=='string'||!/^[a-zA-Z0-9_-]{32,128}$/.test(deleteToken))
       throw Error('invalid_delete_token');
@@ -175,12 +185,15 @@ async function ssBridgeRequest(action,payload){
   }
   if(action==='analyze'){
     const path=suffix?'/api/demo'+suffix+'/analyze':'/api/demo/analyze';
-    const deleteToken=suffix?payload.deleteToken:null;
-    if(suffix&&(typeof deleteToken!=='string'||!/^[a-zA-Z0-9_-]{32,128}$/.test(deleteToken)))
+    // A prepared session has a URL suffix too, but only uploaded clips have
+    // deletion tokens. Never require an upload capability for prepared footage.
+    const uploadedClip=clipId!==null;
+    const deleteToken=uploadedClip?payload.deleteToken:null;
+    if(uploadedClip&&(typeof deleteToken!=='string'||!/^[a-zA-Z0-9_-]{32,128}$/.test(deleteToken)))
       throw Error('invalid_delete_token');
     const response=await fetch(path,{method:'POST',credentials:'same-origin',
       headers:{'content-type':'application/json','x-demo-csrf':token,
-        ...(suffix?{'x-demo-delete-token':deleteToken}:{})},body:'{}'});
+        ...(uploadedClip?{'x-demo-delete-token':deleteToken}:{})},body:'{}'});
     const result=await response.json();
     if(!response.ok)throw Error(result.error||'analysis_failed');
     return result;
@@ -207,7 +220,7 @@ async function ssBridgeRequest(action,payload){
     return result;
   }
   if(action==='delete'){
-    if(!suffix)throw Error('cannot_delete_prepared_video');
+    if(clipId===null)throw Error('cannot_delete_prepared_video');
     const deleteToken=payload.deleteToken;
     if(typeof deleteToken!=='string'||!/^[a-zA-Z0-9_-]{32,128}$/.test(deleteToken))
       throw Error('invalid_delete_token');

@@ -56,7 +56,7 @@ class HostedHardeningTests(unittest.TestCase):
         upload = self.upload()
         bad = "éÿ".encode("latin-1")
         base = {"origin": ORIGIN, "content-type": "application/json"}
-        for url in ("/api/demo/analyze", f"/api/demo/videos/{upload['id']}/analyze",
+        for url in ("/api/demo/sessions/" + "a" * 32 + "/analyze", f"/api/demo/videos/{upload['id']}/analyze",
                     f"/api/demo/videos/{upload['id']}/cancel"):
             response = self.client.post(url, content=b"{}", headers={**base, "x-demo-csrf": bad})
             self.assertEqual(response.status_code, 403, url)

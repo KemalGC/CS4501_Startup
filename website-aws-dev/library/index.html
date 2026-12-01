@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#001e4a">
+  <meta name="description" content="View your private StrokeSense rowing analyses, check processing status, and reopen reports while they are available.">
+  <title>My Analyses — StrokeSense</title>
+  <script src="/assets/site.js"></script>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/assets/site.css">
+  <link rel="stylesheet" href="/assets/aws-dev.css">
+  <link rel="stylesheet" href="/assets/account-header.css">
+  <script src="/assets/aws-config.js" defer></script>
+  <script src="/assets/session.js" defer></script>
+  <script src="/assets/account-header.js" defer></script>
+  <script src="/assets/library.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header solid">
+    <div class="container header-inner">
+      <a class="brand" href="/" aria-label="StrokeSense home"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M2 10c5-6 10-6 15 0s10 6 16 0M2 18c5-6 10-6 15 0s10 6 16 0M2 26c5-6 10-6 15 0s10 6 16 0" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg><span>Stroke<span>Sense</span></span></a>
+      <nav class="main-nav" aria-label="Primary navigation"><a href="/">Home</a><a href="/#how-it-works">How it works</a><a href="/demos/">Analyzer</a><a href="/library/" aria-current="page">My Analyses</a><a href="/feedback/">Feedback</a></nav>
+      <div class="header-actions"><button class="theme-toggle" data-theme-toggle type="button" aria-label="Switch to light mode" aria-pressed="true"><span class="theme-icon" aria-hidden="true">☀</span><span class="theme-label">Light mode</span></button><div class="site-account" id="site-account" aria-label="Your account"><a class="site-sign-in" id="site-sign-in" href="/demos/?login=analyzer"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.8"/><path d="M5 21v-2a7 7 0 0 1 14 0v2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Sign in</a><div class="site-signed-in" id="site-signed-in" hidden><span class="site-account-avatar" id="site-account-avatar" aria-hidden="true"></span><span class="site-account-identity"><span class="site-account-name" id="site-account-name"></span><span class="site-account-status" id="site-account-status" role="img" aria-label="Signed in" title="Signed in" hidden><svg width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden="true"><g transform="rotate(-42 16 16)" opacity=".78"><path d="M12.5 3.5Q16 2.4 19.5 3.5V10.5L17.2 13H14.8L12.5 10.5V3.5Z" fill="currentColor"/><path d="M16 12.5V28" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M16 24.5V28" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></g><g transform="rotate(42 16 16)"><path d="M12.5 3.5Q16 2.4 19.5 3.5V10.5L17.2 13H14.8L12.5 10.5V3.5Z" fill="currentColor"/><path d="M16 12.5V28" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M16 24.5V28" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></g></svg></span></span><button class="site-sign-out" id="site-sign-out" type="button">Sign out</button></div></div><button class="menu-toggle" data-menu-toggle type="button" aria-label="Toggle navigation" aria-controls="mobile-nav" aria-expanded="false">☰</button></div>
+    </div>
+    <nav id="mobile-nav" class="mobile-nav" aria-label="Mobile navigation"><a href="/">Home</a><a href="/#how-it-works">How it works</a><a href="/demos/">Analyzer</a><a href="/library/" aria-current="page">My Analyses</a><a href="/feedback/">Feedback</a></nav>
+  </header>
+
+  <main id="main">
+    <section class="interior-hero library-hero" aria-labelledby="library-heading">
+      <div class="container"><span class="eyebrow">Your rowing logbook</span><h1 id="library-heading">My <span class="accent">Analyses.</span></h1><p>Check on your rowing videos and return to completed reports. Only analyses belonging to your signed-in Google account appear here.</p></div>
+    </section>
+    <section class="page-section" aria-labelledby="library-list-heading">
+      <div class="container library-layout">
+        <div class="library-topline">
+          <div><span class="eyebrow">Private analysis history</span><h2 id="library-list-heading">Your rowing <span class="accent">sessions.</span></h2></div>
+          <a class="pill pill-navy" href="/demos/">Analyze another video</a>
+        </div>
+
+        <div class="library-account-bar">
+          <div class="library-account-text"><span class="library-lock" aria-hidden="true">●</span><div><strong id="library-account">Checking your sign-in…</strong><p>Analysis history is account-specific and requires Google sign-in.</p></div></div>
+          <div class="library-account-actions"><a class="pill pill-coral" id="library-sign-in" href="/demos/?login=library" hidden>Sign in with Google</a><button class="library-refresh" id="library-refresh" type="button" hidden>Refresh history</button></div>
+        </div>
+
+        <p class="library-notice" id="library-notice" role="status" aria-live="polite">Preparing your private history…</p>
+        <div class="library-list" id="library-list" aria-label="Your analyses" hidden></div>
+        <div class="library-pagination"><button class="pill pill-navy" id="library-more" type="button" hidden>Load more analyses</button></div>
+
+        <section id="library-video-panel" class="admin-video-panel" aria-labelledby="library-video-title" hidden>
+          <div class="admin-video-heading"><div><span class="eyebrow">Your annotated footage</span><h3 id="library-video-title">Watch analysis video</h3></div><button id="library-close-video" class="library-refresh" type="button">Close playback</button></div>
+          <p class="library-notice" id="library-video-notice" role="status" aria-live="polite">The annotated video is available only until report expiry.</p>
+          <video id="library-video-player" class="aws-video-preview" controls playsinline preload="metadata" referrerpolicy="no-referrer" aria-label="Your private annotated rowing video"></video>
+          <a id="library-video-link" class="pill pill-coral" href="#" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>Open / download annotated video</a>
+          <button id="library-refresh-video" class="library-refresh" type="button">Refresh temporary video access</button>
+        </section>
+
+        <aside class="library-retention-note">
+          <span class="eyebrow">Keep a copy</span>
+          <p>Reports are available for 3 days. Download a copy before the expiration shown on your analysis. Original video uploads are temporary, and a history entry can remain after its files are removed.</p>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer"><div class="container"><div class="footer-inner"><div><a class="brand" href="/" aria-label="StrokeSense home"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M2 10c5-6 10-6 15 0s10 6 16 0M2 18c5-6 10-6 15 0s10 6 16 0M2 26c5-6 10-6 15 0s10 6 16 0" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg><span>Stroke<span>Sense</span></span></a><p>Private rowing analysis history and temporary coaching reports.</p></div><nav class="footer-nav" aria-label="Footer navigation"><a href="/">Home</a><a href="/demos/">Analyzer</a><a href="/library/">My Analyses</a><a href="/feedback/">Feedback</a></nav></div><div class="footer-bottom"><span>© 2026 StrokeSense · Experimental coaching feedback</span><span>Your analysis history stays private.</span></div></div></footer>
+</body>
+</html>

@@ -1,0 +1,74 @@
+# Public configuration only. NEVER place the Google client secret in this file.
+# If copied to terraform.tfvars, that file is excluded by .gitignore.
+
+aws_region  = "us-east-1"
+environment = "aws-dev"
+
+allowed_origins = [
+  "https://strokesense-aws-dev.vercel.app",
+  "http://localhost:8000",
+  "http://localhost:3000",
+  "http://localhost:5173",
+]
+
+cognito_callback_urls = [
+  "https://strokesense-aws-dev.vercel.app/demos/",
+  "http://localhost:8000/demos/",
+  "http://localhost:3000/demos/",
+  "http://localhost:5173/demos/",
+]
+
+cognito_logout_urls = [
+  "https://strokesense-aws-dev.vercel.app/",
+  "http://localhost:8000/",
+  "http://localhost:3000/",
+  "http://localhost:5173/",
+]
+
+# Must not contain aws, amazon or cognito (Cognito reserved words).
+cognito_domain_prefix = "strokesense-dev"
+
+# -1 = unreserved. Restore 10 / 1 after the account Lambda concurrency quota is raised.
+api_reserved_concurrency       = -1
+reconcile_reserved_concurrency = -1
+
+# First migrate both Lambda packages with deploy-free-upload-policy.ps1.
+# Changing this value with Terraform alone cannot drain older reconciler work.
+free_allowance_mode      = "per_video"
+free_weekly_bytes        = 300000000 # Retained only to settle older weekly jobs.
+free_lifetime_bytes      = 300000000 # Retained only to settle older lifetime jobs.
+free_max_video_bytes     = 100000000
+paid_max_video_bytes     = 750000000
+cpu_max_vcpus            = 10 # Shared capacity: free 2 vCPU/job, planned paid 4 vCPU/job
+# Legacy setting names; these limits are now independent for each signed-in account.
+cpu_global_daily_limit   = 15
+cpu_global_monthly_limit = 50
+enable_cpu_analysis      = false # Public analysis stays off until reviewed guardrails + AWS apply
+enable_paid_cpu_analysis = false # Separate from billing; keep off until the new worker and paid entitlement are reviewed
+# Private preview keeps the Free quota and does not enable paid billing.
+# See PREMIUM_PREVIEW.md before enabling; never put an email in the allowlist.
+enable_premium_cpu_preview = false
+premium_cpu_preview_subs   = []
+# After the scoped preview rollout, preserve its verified digest in local vars:
+# worker_image_digest = "sha256:<64 lowercase hex characters from the verified output>"
+# One-job operator smoke test only; restore max 10 for approved public beta:
+# cpu_max_vcpus        = 2
+# worker_image_tag     = "smoke-20261119023607" # Smoke-tested tag; ECR tags can be overwritten, review digest too
+# enable_cpu_smoke_queue = true  # API submissions stay disabled
+monthly_budget_usd       = 30
+daily_budget_usd         = 3
+
+# Sensitive: enable admin ONLY after verifying the Google-linked Cognito sub
+# and manually adding that user to the strokesense-admin user pool group.
+# admin_cognito_subs = ["actual-cognito-sub-not-email"]
+admin_audit_retention_days   = 90
+terminal_job_record_grace_days = 7
+
+# REQUIRED: configure a real inbox before `terraform plan` / `terraform apply`.
+# Prefer `TF_VAR_alert_email` in your shell rather than committing an address:
+# export TF_VAR_alert_email='you@example.com'
+# AWS Budgets sends direct email; SNS operational alerts separately require
+# the recipient to confirm an email subscription.
+# google_oauth_client_id is safe to expose in a web client, but Terraform treats
+# it as sensitive along with the private google_oauth_client_secret. Supply both
+# through environment variables, not committed .tfvars files.

@@ -1,6 +1,6 @@
 # Fifteen-second prepared sample worker
 
-The public analyzer now has one **Try the demo video** action. It does not need
+The public analyzer has one **Try the demo video** action. It does not need
 an account, upload a visitor's file, or add a private history entry. Personal
 uploads still use the existing authenticated flow.
 
@@ -30,10 +30,9 @@ IAM grants, protected routes and API code remain unchanged. There is no new
 compute environment or Batch test submission. ECR storage and future analyses
 use the existing metered services.
 
-Already submitted jobs and the current day's shared guest result keep their
-original worker. The next new daily guest job uses the updated worker. The
-shared guest limit remains one new job per UTC day; do not delete guest job
-records to force a new analysis.
+Already submitted jobs retain their original worker. New guest jobs use the
+updated worker. The independent guest admission policy is described in
+GUEST_DEMO.md; do not delete job records to force retries.
 
 After deployment, preserve the returned image digest in the existing local
 Terraform variables before any future Terraform apply. Review the CPU worker

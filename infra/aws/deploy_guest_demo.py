@@ -48,11 +48,10 @@ def read_public_sample_status():
         raise base.DeploymentError("Public sample endpoint could not be reached.") from None
     except (ValueError, TypeError):
         raise base.DeploymentError("Public sample endpoint returned invalid JSON.") from None
-    statuses = {"ready", "uploading", "uploaded", "submitting", "submitted",
-                "pending", "runnable", "starting", "running", "succeeded",
-                "failed", "aborted", "cancelled"}
     require(isinstance(payload, dict) and payload.get("sample") == "rowing-20s-v1"
-            and isinstance(payload.get("status"), str) and payload["status"] in statuses,
+            and payload.get("mode") == "per-visitor-v1" and payload.get("status") == "ready"
+            and payload.get("daily_limit") == 50 and payload.get("monthly_limit") == 250
+            and not any(key in payload for key in ("job_id", "report_url", "video_url")),
             "Public sample endpoint did not return the expected guest response.")
     return payload["status"]
 
@@ -144,7 +143,8 @@ class GuestRollout(base.Rollout):
         live_status = self.verify_public_route()
         return {"status": "GUEST_DEMO_DEPLOYED", "routes": list(ROUTES),
                 "public_endpoint_verified": True, "sample_status": live_status,
-                "max_guest_jobs_per_utc_day": 1, "batch_jobs_submitted": 0,
+                "guest_mode": "per-visitor-v1", "max_guest_jobs_per_utc_day": 50,
+                "max_guest_jobs_per_utc_month": 250, "batch_jobs_submitted": 0,
                 "personal_account_limits_changed": False, "worker_changed": False,
                 "terraform_import_ids": {k: base.API_ID + "/" + new_routes[k]["RouteId"] for k in ROUTES}}
 

@@ -36,8 +36,7 @@ does not describe elapsed processing time as clip duration. Actual worker
 timing remains separately measured. A prior whole-video cache is ignored when
 the prepared-sample option is enabled, so a later run still computes the tail.
 
-The fixed public guest demo shares one analysis per UTC day; subsequent guests
-reuse the completed shared report. Private uploads continue through the usual
+Each new public guest demo run uses its own job and report, with atomic shared guest budgets. Private uploads continue through the usual
 account and quota rules. A new worker image is required to activate the
 15-second boundary. Existing results retain their original provenance.
 

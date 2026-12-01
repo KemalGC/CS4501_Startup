@@ -80,3 +80,19 @@ is part of the presentation fingerprint, so the next CPU image build
 regenerates the verified sample video rather than reusing the old overlay.
 Previously saved videos are not rewritten; deploy the new worker revision
 before checking a new analysis.
+
+
+## Qwen coaching integration
+
+The updated CPU image adds the existing pinned Qwen2.5-1.5B-Instruct-Q4_K_M
+model after pose measurement. It generates validated crew and rower coaching
+from bounded measured evidence, not from raw videos. The model is bundled at
+build time and verified offline. The worker attempts generation within the
+remaining analysis timeout (at most 600 seconds); failure leaves the measured
+report usable with a clear fallback notice. No new cloud service is created.
+The local rollout requires successful real Qwen feedback on the sample, in
+addition to the existing verified cache/fresh-tail checks. The reported local
+elapsed time now includes Qwen and report validation; the prior 25-second
+processing target is not guaranteed. The model increases image size and can
+increase existing metered compute and storage costs. Review the offline
+benchmark before authorizing an ECR push or Batch definition change.

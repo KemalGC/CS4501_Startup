@@ -63,8 +63,8 @@ docker run --rm --platform linux/amd64 "--cpus=$allocatedCpus" "--memory=$($memo
     --entrypoint python $ImageTag -m strokesense.cli "/input/$($sample.Name)" `
     --out /output --fps 10 --dominant-crew --threads $allocatedCpus --fresh --bounded-media --prepared-sample-cache
 $runExit = $LASTEXITCODE
-$watch.Stop()
 if ($runExit -ne 0) {
+    $watch.Stop()
     throw "The container exited $runExit after $([int]$watch.Elapsed.TotalSeconds) seconds. Do not publish it. Diagnostic output is in $reportDir."
 }
 
@@ -82,7 +82,7 @@ if (-not (Test-Path -LiteralPath $metricsPath -PathType Leaf)) {
 $validateCode = @"
 from pathlib import Path
 import json
-from aws_app.worker import _require_config, _report_payload
+from aws_app.worker import _require_config, _report_payload, _enrich_coaching, MAX_COACHING_SECONDS
 job = '0' * 32
 owner = '0' * 24
 environment = {
@@ -99,15 +99,20 @@ environment = {
 }
 profile = _require_config(environment)[4]
 assert (profile.vcpus, profile.memory_mib, profile.threads, profile.max_video_bytes) == ($allocatedCpus, $($memoryGiB * 1024), $allocatedCpus, $maxVideoBytes)
-payload = _report_payload(Path('/output'), job, tier='$reportTier', compute_mode='$computeMode')
+coaching = _enrich_coaching(Path('/output'), MAX_COACHING_SECONDS)
+assert coaching['state'] == 'generated', 'Real Qwen coaching did not pass validation'
+payload = _report_payload(Path('/output'), job, tier='$reportTier', compute_mode='$computeMode', coaching=coaching)
+print('Qwen coaching verified.')
 report = json.loads(payload)
 assert report['tier'] == '$reportTier' and report['compute_mode'] == '$computeMode'
 print('Validated worker JSON bytes:', len(payload))
 "@
-docker run --rm --platform linux/amd64 "--cpus=$allocatedCpus" "--memory=$($memoryGiB)g" `
+docker run --rm --network none --platform linux/amd64 "--cpus=$allocatedCpus" "--memory=$($memoryGiB)g" `
     --mount $outputMount --entrypoint python $ImageTag -c $validateCode
-if ($LASTEXITCODE -ne 0) {
-    throw 'The real AWS worker rejected the generated report. Do not publish the image.'
+$validationExit = $LASTEXITCODE
+$watch.Stop()
+if ($validationExit -ne 0) {
+    throw 'Real Qwen coaching or report validation failed. Do not publish the image.'
 }
 
 $metrics = Get-Content -LiteralPath $metricsPath -Raw | ConvertFrom-Json

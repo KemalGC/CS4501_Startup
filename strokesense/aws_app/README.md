@@ -259,8 +259,19 @@ docker build -f Dockerfile.aws-cpu -t strokesense-aws-cpu:dev .
 
 The CPU image installs the existing inference requirements and FFmpeg, bundles
 the pinned 11.85 MB ONNX model after validating its SHA256, and runs an
-unprivileged container. The 1.1 GB local LLM and GPU libraries are intentionally
-excluded from the free tier until separately benchmarked and approved.
+unprivileged container. The updated image also bundles the pinned 1.1 GB
+Qwen2.5-1.5B-Instruct-Q4_K_M model and CPU llama.cpp runtime. No GPU
+libraries or external inference API are required. Pose estimation and
+deterministic measurements run first; a separate, time-bounded Qwen process
+then interprets the measured candidate flags and generates crew and per-rower
+coaching text. Only verified, measurement-grounded output replaces the rule
+cues. Failed, invalid or timed-out enrichment preserves the measured report
+and explicitly identifies it as a rule-based fallback. The report records
+coaching state and successful generation provenance. The offline local
+benchmark must verify real Qwen generation before publishing a new image.
+The existing 2-vCPU/4-GiB free and gated 4-vCPU/8-GiB CPU profiles are unchanged;
+model size and extra processing time can increase ECR and Batch charges.
+Previously deployed images and saved reports are not changed automatically.
 
 Required Batch variables are `STROKESENSE_JOB_ID`,
 `STROKESENSE_USER_HASH`, `STROKESENSE_S3_BUCKET`,

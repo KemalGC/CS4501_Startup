@@ -78,8 +78,14 @@ def _download_lock(directory):
 def ensure_model(model_dir=None):
     """Install exactly the pinned official artifact, using bounded streaming I/O."""
     directory = _directory(model_dir)
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = directory / MODEL_FILENAME
+    # Bundled AWS workers must never fetch weights at runtime or write to the
+    # immutable model directory, even if the packaged artifact is damaged.
+    if os.environ.get("STROKESENSE_LLM_OFFLINE") == "1":
+        if not _verified(path):
+            raise LocalLLMError("llm_bundled_model_integrity")
+        return path
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     with _download_lock(directory):
         if _verified(path):
             return path

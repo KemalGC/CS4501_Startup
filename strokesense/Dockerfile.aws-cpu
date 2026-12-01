@@ -63,4 +63,20 @@ FROM worker-pose AS worker
 COPY --from=prepare-presentation /tmp/verified-presentation/ /app/strokesense/sample_data/presentation/
 RUN --network=none python -c "import matplotlib.font_manager; print('Prepared report font cache')"
 
+# Install the same pinned CPU runtime used by the hosted prototype. Keep the
+# large weights in a separate final layer, after pose/presentation preparation.
+USER root
+RUN pip install --no-cache-dir --no-index --no-deps --only-binary=:all: \
+    --find-links https://abetlen.github.io/llama-cpp-python/whl/cpu/llama-cpp-python/ \
+    llama-cpp-python==0.3.36
+RUN python -m strokesense.local_llm --prepare --model-dir /app/qwen-models \
+    && chmod 0755 /app/qwen-models \
+    && chmod 0444 /app/qwen-models/qwen2.5-1.5b-instruct-q4_k_m.gguf \
+    && rm -f /app/qwen-models/.qwen-download.lock
+ENV STROKESENSE_LLM_MODEL_DIR=/app/qwen-models \
+    STROKESENSE_LLM_OFFLINE=1 \
+    STROKESENSE_LLM_FEEDBACK=1
+USER 10001:10001
+RUN --network=none python -c "from strokesense.local_llm import ensure_model; import llama_cpp; print('Offline Qwen model readable:', ensure_model())"
+
 CMD ["python", "-m", "aws_app.worker"]

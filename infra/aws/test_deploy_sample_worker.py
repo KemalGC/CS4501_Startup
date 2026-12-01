@@ -46,6 +46,7 @@ class SampleWorkerRolloutTests(unittest.TestCase):
                 return ("CPU container benchmark PASSED.\n"
                         "Prepared sample 19-second prefix reuse and fresh final one second verified.\n"
                         "Fast sample indexed prefix and verified presentation assets confirmed.\n"
+                        "Qwen coaching verified.\n"
                         "Elapsed seconds: 23.0\nUsable strokes: 45\n")
             self.fail("Unexpected command")
         local.run.side_effect = run
@@ -55,6 +56,7 @@ class SampleWorkerRolloutTests(unittest.TestCase):
         self.assertEqual(result.benchmarks["cached_sampled_frames"], 190)
         self.assertEqual(result.benchmarks["fresh_tail_sampled_frames"], 10)
         self.assertTrue(result.benchmarks["verified_presentation_assets_reused"])
+        self.assertTrue(result.benchmarks["verified_qwen_coaching"])
         self.assertTrue(result.benchmarks["local_target_met"])
 
     def test_old_image_verification_is_not_accepted(self):
@@ -67,6 +69,19 @@ class SampleWorkerRolloutTests(unittest.TestCase):
                                   "Elapsed seconds: 70.0\nUsable strokes: 45\n"]
         with patch.object(preview, "sha256", return_value=preview.SAMPLE_SHA256):
             with self.assertRaisesRegex(base.DeploymentError, "190 cached extraction frames"):
+                worker.prepare_worker(local, "a" * 40)
+
+    def test_pose_only_success_is_not_accepted_without_real_qwen(self):
+        local = MagicMock()
+        local.commit.return_value = "a" * 40
+        local.inspect_image.return_value = "sha256:" + "b" * 64
+        local.powershell = "powershell.exe"
+        local.run.side_effect = ["linux", "existing", "CPU container benchmark PASSED.\n"
+                                 "Prepared sample 19-second prefix reuse and fresh final one second verified.\n"
+                                 "Fast sample indexed prefix and verified presentation assets confirmed.\n"
+                                 "Elapsed seconds: 24.0\nUsable strokes: 45\n"]
+        with patch.object(preview, "sha256", return_value=preview.SAMPLE_SHA256):
+            with self.assertRaisesRegex(base.DeploymentError, "real Qwen coaching"):
                 worker.prepare_worker(local, "a" * 40)
 
     def test_prepare_mode_does_not_create_an_aws_client(self):

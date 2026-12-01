@@ -69,3 +69,14 @@ processing time and whether it meets the 25-second target. It does not assert
 that Fargate queue, container startup, uploads, or browser turnaround will
 meet that target; those remain variable. No warm fleet or paid capacity is
 added. Existing quota and per-visitor admission rules are unchanged.
+
+## Video overlay update
+
+The annotated video no longer draws the extra methodology caption at the
+bottom of the frame. Crew coverage, rower identifiers, joint overlays, stroke
+rate and catch timing remain visible. The written report retains the
+measurement limitations and validation qualifications. The renderer source
+is part of the presentation fingerprint, so the next CPU image build
+regenerates the verified sample video rather than reusing the old overlay.
+Previously saved videos are not rewritten; deploy the new worker revision
+before checking a new analysis.

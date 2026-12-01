@@ -249,8 +249,8 @@ def render_video(video_path, pose, rowers, out_path, sync=None, max_width=1920):
                     cv2.rectangle(fr, (x0-8, y0-8), (x1+8, y1+8), (110, 230, 180), 2)
                 _txt(fr, f'ANALYZED CREW | {len(actual)}/{len(rowers)} observed | source {pose.start + fi/pose.fps:.2f}s',
                      (int(14*hs), fr.shape[0]-int(48*hs)), .55*hs, (110,230,180))
-                _txt(fr, 'Pose-model estimates | body-motion phases, not verified blade entries | other crews excluded',
-                     (int(14*hs), fr.shape[0]-int(18*hs)), .42*hs)
+                # Keep methodology and measurement qualifications in the
+                # written report rather than adding a second video footer.
                 # Labels are tied to the tracked boxes, not a pose shoulder
                 # that may be missing or outside the image on this frame.
                 for identity, box, color in badges:

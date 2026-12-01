@@ -51,6 +51,7 @@ jobs:
         run: |
           python3 -m unittest discover -s strokesense/tests -p 'test_sample_cache.py' -q
           python3 -m unittest discover -s strokesense/tests -p 'test_sample_presentation.py' -q
+          python3 -m unittest discover -s strokesense/tests -p 'test_video_overlay.py' -q
 
   terraform-checks:
     runs-on: ubuntu-latest

@@ -45,7 +45,8 @@ if ($LASTEXITCODE -ne 0 -or $dockerOs.Trim() -ne 'linux') {
 
 if (-not $SkipBuild) {
     Write-Host 'Building the CPU image for AWS Fargate linux/amd64...'
-    docker build --platform linux/amd64 -f (Join-Path $strokesenseDir 'Dockerfile.aws-cpu') -t $ImageTag $strokesenseDir
+    $sampleMedia = (Resolve-Path (Join-Path $PSScriptRoot '..\..\website-aws-dev\sample-media')).Path
+    docker build --platform linux/amd64 --build-context "sample_media=$sampleMedia" -f (Join-Path $strokesenseDir 'Dockerfile.aws-cpu') -t $ImageTag $strokesenseDir
     if ($LASTEXITCODE -ne 0) {
         throw 'Docker image build failed. Do not push an unverified image to ECR.'
     }
@@ -116,15 +117,15 @@ if ($sample.Length -eq 7773815 -and (Get-FileHash -LiteralPath $sample.FullName 
     if ($null -eq $processing -or $processing.version -ne 1 -or
         $processing.source_sha256 -ne $preparedSampleHash -or
         $processing.report_scope_seconds -ne 20 -or
-        $processing.reuse_eligible_prefix_seconds -ne 15 -or
-        $processing.always_fresh_tail_seconds -ne 5 -or
-        $processing.reused_prefix_detector_calls -ne 154 -or
-        $processing.fresh_detector_calls -ne 51 -or
-        $processing.observed_fresh_tail_sampled_frames -ne 50 -or
+        $processing.reuse_eligible_prefix_seconds -ne 19 -or
+        $processing.always_fresh_tail_seconds -ne 1 -or
+        $processing.reused_prefix_detector_calls -ne 194 -or
+        $processing.fresh_detector_calls -ne 11 -or
+        $processing.observed_fresh_tail_sampled_frames -ne 10 -or
         $processing.full_clip_measurements_recomputed -ne $true) {
-        throw 'The prepared-sample benchmark did not verify a 15-second prefix and a fresh final five seconds. Do not publish this image.'
+        throw 'The prepared-sample benchmark did not verify a 19-second prefix and a fresh final one second. Do not publish this image.'
     }
-    Write-Host 'Prepared sample 15-second prefix reuse and fresh final five seconds verified.'
+    Write-Host 'Prepared sample 19-second prefix reuse and fresh final one second verified.'
 }
 $usableStrokeCount = 0
 foreach ($rower in $metrics.rowers) {

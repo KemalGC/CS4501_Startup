@@ -1,6 +1,6 @@
 """Build, verify and activate the current CPU worker without changing API code.
 
-The existing public demo keeps its shared one-job-per-UTC-day policy. This
+The existing public demo retains independent jobs and bounded guest budgets. This
 operator helper only upgrades the worker used by future jobs. It never submits
 Batch work, changes account limits, or activates billing/preview/GPU features.
 """
@@ -132,10 +132,10 @@ class WorkerRollout(guest.GuestRollout):
         return {"status": "SAMPLE_WORKER_DEPLOYED", "source_commit": prepared.commit,
                 "worker_image": image, "job_definition": new_arn,
                 "local_verification": prepared.benchmarks,
-                "reused_prefix_seconds": 15, "live_tail_seconds": 5,
+                "reused_prefix_seconds": 19, "live_tail_seconds": 1,
                 "guest_status": self.verify_public_route(),
                 "batch_jobs_submitted": 0, "account_limits_changed": False,
-                "existing_shared_results_unchanged": True,
+                "existing_results_unchanged": True,
                 "api_code_changed": False, "worker_submit_policy": POLICY_NAME}
 
 
@@ -151,9 +151,10 @@ def prepare_worker(local, commit):
     exists = local.run(["docker", "image", "ls", "--quiet", "--no-trunc", "--filter", "reference=" + name],
                        stage="image lookup").strip()
     if not exists:
-        print("Building the current CPU worker image...", flush=True)
+        print("Building CPU worker and generating verified 19-second pose cache locally...", flush=True)
         src = base.ROOT / "strokesense"
         local.run(["docker", "build", "--platform", "linux/amd64", "--provenance=false",
+                   "--build-context", "sample_media=" + str(preview.SAMPLE.parent),
                    "--label", "org.opencontainers.image.revision=" + commit,
                    "-f", str(src / "Dockerfile.aws-cpu"), "-t", name, str(src)],
                   stage="CPU image build", timeout=3600)
@@ -166,29 +167,36 @@ def prepare_worker(local, commit):
     elapsed = re.search(r"^Elapsed seconds: ([0-9]+(?:[.,][0-9]+)?)\s*$", output, re.MULTILINE)
     strokes = re.search(r"^Usable strokes: ([0-9]+)\s*$", output, re.MULTILINE)
     require("CPU container benchmark PASSED." in output
-            and "Prepared sample 15-second prefix reuse and fresh final five seconds verified." in output
+            and "Prepared sample 19-second prefix reuse and fresh final one second verified." in output
             and elapsed and strokes and int(strokes.group(1)) > 0,
-            "The local sample did not verify 150 cached extraction frames and 50 live tail frames. No image was published.")
+            "The local sample did not verify 190 cached extraction frames and 10 live tail frames. No image was published.")
     require(local.commit() == commit and local.inspect_image(name, commit) == image,
             "The image or source changed after verification.")
     return preview.Prepared(commit, tag, image, Path("."), "",
                             {"elapsed_seconds": float(elapsed.group(1).replace(",", ".")),
                              "usable_strokes": int(strokes.group(1)),
-                             "cached_sampled_frames": 150, "fresh_tail_sampled_frames": 50,
+                             "cached_sampled_frames": 190, "fresh_tail_sampled_frames": 10,
                              "verified_full_clip_report": True})
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("Check", "Deploy"), default="Check")
+    parser.add_argument("--mode", choices=("Check", "Prepare", "Deploy"), default="Check")
     parser.add_argument("--profile", default="strokesense-admin")
     parser.add_argument("--powershell-command", default="powershell.exe")
     args = parser.parse_args(argv)
     try:
-        rollout = WorkerRollout(preview.PreviewAwsCli(args.profile), guest.ACCOUNT)
-        before = rollout.snapshot()
         local = preview.LocalBuild(args.powershell_command)
         commit = local.commit()
+        if args.mode == "Prepare":
+            prepared = prepare_worker(local, commit)
+            print(json.dumps({"status": "SAMPLE_WORKER_PREPARED", "source_commit": commit,
+                              "local_image": prepared.image_id, "local_verification": prepared.benchmarks,
+                              "reused_prefix_seconds": 19, "live_tail_seconds": 1,
+                              "aws_changes_made": False, "batch_jobs_submitted": 0}, indent=2))
+            return 0
+        rollout = WorkerRollout(preview.PreviewAwsCli(args.profile), guest.ACCOUNT)
+        before = rollout.snapshot()
         if args.mode == "Check":
             result = {"status": "READY_TO_DEPLOY_SAMPLE_WORKER", "source_commit": commit,
                       "current_job_definition": before["definition"]["jobDefinitionArn"],

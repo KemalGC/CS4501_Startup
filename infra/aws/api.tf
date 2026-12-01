@@ -128,6 +128,15 @@ resource "aws_apigatewayv2_route" "authenticated" {
   authorizer_id      = aws_apigatewayv2_authorizer.cognito.id
 }
 
+# Anonymous access is restricted by the handler to one fixed shared sample.
+resource "aws_apigatewayv2_route" "public_sample" {
+  for_each           = toset(["GET /public/sample", "POST /public/sample"])
+  api_id             = aws_apigatewayv2_api.public.id
+  route_key          = each.value
+  target             = "integrations/${aws_apigatewayv2_integration.lambda.id}"
+  authorization_type = "NONE"
+}
+
 resource "aws_apigatewayv2_route" "health" {
   api_id    = aws_apigatewayv2_api.public.id
   route_key = "GET /health"
@@ -152,6 +161,15 @@ resource "aws_apigatewayv2_stage" "default" {
   default_route_settings {
     throttling_burst_limit = 40
     throttling_rate_limit  = 20
+  }
+
+  dynamic "route_settings" {
+    for_each = aws_apigatewayv2_route.public_sample
+    content {
+      route_key              = route_settings.value.route_key
+      throttling_burst_limit = 4
+      throttling_rate_limit  = 2
+    }
   }
 
   route_settings {

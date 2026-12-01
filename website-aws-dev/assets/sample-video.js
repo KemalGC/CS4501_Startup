@@ -20,7 +20,7 @@
     controls?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
     const login = document.getElementById('google-login');
     const run = document.getElementById('run-analysis');
-    const target = login && !login.hidden && !login.disabled ? login : run && !run.disabled ? run : controls;
+    const target = window.StrokeSenseGuestDemo?.available() && run && !run.disabled ? run : login && !login.hidden && !login.disabled ? login : run && !run.disabled ? run : controls;
     target?.focus?.({ preventScroll: true });
   }
 
@@ -134,7 +134,7 @@
         return;
       }
       if (preview && typeof preview.pause === 'function') preview.pause();
-      notice('20-second sample selected. Sign in if needed, then choose Start analysis to create your own report.', 'success');
+      notice(window.StrokeSenseGuestDemo?.available() ? '20-second sample selected. Run the free demo or sign in to save your own report.' : '20-second sample selected. Sign in if needed, then choose Start analysis to create your own report.', 'success');
       focusControls();
     } catch (error) {
       if (active !== request) return;

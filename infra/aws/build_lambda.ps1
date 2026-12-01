@@ -25,6 +25,8 @@ try {
         Where-Object { $_.Name -notlike "test_*" } |
         ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $stage "aws_app") }
 
+    Copy-Item -LiteralPath (Join-Path $repoRoot "website-aws-dev/sample-media/rowing-20s.mp4") -Destination (Join-Path $stage "aws_app/public_sample.mp4")
+
     New-Item -ItemType Directory -Path $distDir -Force | Out-Null
     Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $archive -Force
     Write-Output "Built AWS API Lambda ZIP: $archive"

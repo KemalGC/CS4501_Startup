@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const source = fs.readFileSync(new URL('../assets/guest-demo.js', import.meta.url), 'utf8');
+test('guest sample posts only to the fixed public endpoint without credentials and renders its verified report', async () => {
+  const ids = new Map();
+  const element = () => ({hidden: false, disabled: false, textContent: '', listeners: {},
+    addEventListener(name, callback) { this.listeners[name] = callback; },
+    pause() {}, load() {}, removeAttribute(key) { delete this[key]; }, scrollIntoView() {}});
+  const document = {getElementById(id) { if (!ids.has(id)) ids.set(id, element()); return ids.get(id); }, dispatchEvent() {}};
+  const window = {STROKESENSE_AWS_CONFIG: {apiBaseUrl: 'https://api.example.com', cpuAnalysisEnabled: true}, addEventListener() {}};
+  const calls = [];
+  const job = 'a'.repeat(32);
+  const signed = 'https://sample.s3.us-east-1.amazonaws.com/report.json?test=1';
+  const video = 'https://sample.s3.us-east-1.amazonaws.com/annotated.mp4?test=1';
+  const fetch = async (url, options) => {
+    calls.push({url, options});
+    const data = url === signed ? {job_id: job, schema_version: 'strokesense-free-report-v1', report_html: '<p>Sample report</p>'}
+      : {sample: 'rowing-20s-v1', job_id: job, status: 'succeeded', report_url: signed, video_url: video};
+    return {ok:true, headers:{get:()=>null}, json:async()=>data};
+  };
+  vm.runInNewContext(source, {window, document, fetch, URL, AbortController, Event, setTimeout, clearTimeout});
+  assert.equal(window.StrokeSenseGuestDemo.available(), true);
+  await window.StrokeSenseGuestDemo.start();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, 'https://api.example.com/public/sample');
+  assert.equal(calls[0].options.method, 'POST');
+  assert.equal(calls[0].options.credentials, 'omit');
+  assert.equal(calls[0].options.headers, undefined);
+  assert.equal(calls[0].options.body, undefined);
+  assert.equal(ids.get('guest-demo-frame').srcdoc, '<p>Sample report</p>');
+  assert.equal(ids.get('guest-demo-video').src, video);
+  assert.equal(ids.get('guest-demo-output').hidden, false);
+  assert.equal(window.StrokeSenseGuestDemo.busy(), false);
+});

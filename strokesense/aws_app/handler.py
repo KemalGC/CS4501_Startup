@@ -1,6 +1,6 @@
 """AWS HTTP API v2 Lambda handler for StrokeSense.
 
-Only GET /health is public. Feedback, upload, analysis, job and report routes
+GET /health and the fixed public sample are public. Feedback, personal upload, analysis, job and report routes
 require a Cognito JWT verified by API Gateway; this code trusts
 only claims in requestContext. Never expose a public Lambda Function URL.
 """
@@ -18,6 +18,7 @@ from .core import ApiError, AwsBackend, Settings
 from .feedback import (FEEDBACK_COOLDOWN_SECONDS, FEEDBACK_POLICY_VERSION, FeedbackCooldownError,
                        MAX_FEEDBACK_BODY_BYTES, feedback_status, save_feedback, validate_feedback)
 from .deletion import delete_owned_analysis
+from .guest_demo import OWNER as PUBLIC_SAMPLE_OWNER, sample_demo
 from .library import admin_video_url, change_review_consent, list_owner_jobs, list_review_jobs, require_admin
 
 
@@ -44,7 +45,7 @@ def _user_id(event: dict[str, Any]) -> str:
     auth = event.get("requestContext", {}).get("authorizer", {})
     claims = auth.get("jwt", {}).get("claims", {}) if isinstance(auth, dict) else {}
     user_id = claims.get("sub") if isinstance(claims, dict) else None
-    if not isinstance(user_id, str) or not user_id.strip() or len(user_id) > 256:
+    if not isinstance(user_id, str) or not user_id.strip() or len(user_id) > 256 or user_id == PUBLIC_SAMPLE_OWNER:
         raise ApiError(401, "unauthorized", "Valid Cognito sign-in is required")
     return user_id
 
@@ -133,6 +134,11 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
                 "feedback": {"policy_version": FEEDBACK_POLICY_VERSION,
                              "cooldown_seconds": FEEDBACK_COOLDOWN_SECONDS, "sign_in_required": True},
             })
+
+        if path == "/public/sample" and method in ("GET", "POST"):
+            if event.get("body") not in (None, "") or event.get("queryStringParameters") or event.get("rawQueryString"):
+                raise ApiError(400, "invalid_request", "The public sample accepts no parameters")
+            return _response(200, sample_demo(_build_service(), start=method == "POST"))
 
         user_id = _user_id(event)
         if method == "POST" and path == "/feedback":

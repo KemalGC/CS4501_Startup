@@ -175,7 +175,7 @@ test('queued and running jobs restore their authorized filename without restorin
   assert.equal(page.elements.get('current-analysis-name').textContent, 'Evening eight.mp4');
   assert.equal(page.elements.get('current-analysis-meta').textContent, '23.7 MB');
   assert.equal(page.elements.get('current-analysis-status').textContent, 'Queued');
-  assert.equal(page.elements.get('sample-preview').hidden, true);
+  assert.equal(page.elements.get('sample-preview').hidden, false, 'the fixed demo preview remains available alongside restored private jobs');
   assert.equal(page.elements.get('upload-heading').textContent, 'Your current video');
   assert.equal(page.elements.get('local-preview').src, undefined, 'a reloaded browser cannot recreate private local video bytes');
   status = 'running';
@@ -197,7 +197,7 @@ test('an unfinished multipart upload restores as interrupted and only an explici
   assert.equal(page.elements.get('current-analysis-continue').hidden, true);
   assert.equal(page.elements.get('current-analysis-discard').hidden, false);
   assert.equal(page.elements.get('current-analysis-discard').disabled, false);
-  assert.equal(page.elements.get('sample-preview').hidden, true);
+  assert.equal(page.elements.get('sample-preview').hidden, false, 'the fixed demo preview remains available alongside restored private jobs');
   assert.ok(page.requests.every(request => request.method === 'GET'));
   await page.handlers.get('current-analysis-discard:click')();
   assert.equal(storage.has(jobKey), false);

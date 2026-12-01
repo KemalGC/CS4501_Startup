@@ -14,6 +14,7 @@ python3 -m pip install --disable-pip-version-check \
   -r "${project_dir}/strokesense/aws_app/requirements.txt" \
   -t "${build_dir}"
 cp -R "${project_dir}/strokesense/aws_app/." "${build_dir}/aws_app/"
+cp "${project_dir}/website-aws-dev/sample-media/rowing-20s.mp4" "${build_dir}/aws_app/public_sample.mp4"
 
 (
   cd "${build_dir}"

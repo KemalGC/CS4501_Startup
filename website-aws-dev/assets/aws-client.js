@@ -651,7 +651,7 @@
     ui.logout.disabled = busy;
     ui.adminConsent.disabled = busy;
     ui.account.textContent = auth ? userLabel(auth) :
-      loginReady ? 'Sign in with Google to analyze this clip and keep your reports private to your account.' :
+      loginReady ? 'Try the free sample, or sign in with Google to analyze your own videos and keep your reports private.' :
         'Sign-in is temporarily unavailable. Please try again later.';
     if (!backendReady) {
       ui.backendStatus.textContent = 'Analysis is temporarily unavailable';
@@ -670,6 +670,9 @@
           : 'Sign in to see your daily analysis count. Each video can be up to 100 MB.';
     }
     const tooLarge = file && file.size > limit();
+    const guestMode = Boolean(!auth && !lastFileError && (!file || selectedPublicSample) && window.StrokeSenseGuestDemo?.available());
+    const guestBusy = guestMode && window.StrokeSenseGuestDemo.busy();
+    const guestReady = guestMode && !busy && !pausedJobId && !guestBusy;
     const ready = Boolean(backendReady && auth && file && !tooLarge && !nameIssue && !busy && !pausedJobId && cpuAnalysisEnabled && !block);
     ui.input.disabled = busy || Boolean(pausedJobId);
     ui.clear.disabled = busy || Boolean(pausedJobId);
@@ -684,8 +687,9 @@
       : file && !selectedPublicSample ? 'Your rowing footage' : 'Prepared rowing clip';
     ui.dropzone.setAttribute?.('aria-disabled', String(busy || Boolean(pausedJobId)));
     ui.dropzone.tabIndex = busy || pausedJobId ? -1 : 0;
-    ui.run.disabled = !ready;
-    ui.run.textContent = busy ? 'Analysis in progress…' : block?.label || 'Start analysis';
+    ui.run.disabled = !(guestMode ? guestReady : ready);
+    ui.run.textContent = guestMode ? (guestBusy ? 'Demo in progress…' : 'Run free demo')
+      : busy ? 'Analysis in progress…' : block?.label || 'Start analysis';
     if (ui.resume) {
       ui.resume.hidden = !pausedJobId || busy;
       ui.resume.disabled = !auth || !backendReady;
@@ -698,6 +702,8 @@
           : currentJob?.status === 'uploaded' ? 'Your video is uploaded. Select Start uploaded analysis in Your current video to continue.'
           : 'Your analysis may still be running. Check its status below; you do not need to upload the video again.'
         : 'Sign in again to check your existing analysis. You do not need to upload the video again.';
+    } else if (guestMode && !lastFileError) {
+      ui.helper.textContent = 'Try the shared 20-second demo free. No Google sign-in or personal upload required.';
     } else if (lastFileError) {
       ui.helper.textContent = lastFileError;
     } else if (nameIssue) {
@@ -1167,6 +1173,10 @@
 
   async function startAnalysis() {
     if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
+    if (!readAuth() && !lastFileError && (!file || selectedPublicSample) && !busy && !pausedJobId && window.StrokeSenseGuestDemo?.available()) {
+      await window.StrokeSenseGuestDemo.start();
+      return;
+    }
     if (busy || pausedJobId || !backendReady || !readAuth() || !file || file.size > limit()) { render(); return; }
     if (!cpuAnalysisEnabled) return;
     if (analysisBlock()) { render(); return; }
@@ -1436,6 +1446,7 @@
   });
   ui.cancel.addEventListener('click', () => abortController?.abort());
   ui.run.addEventListener('click', startAnalysis);
+  document.addEventListener?.('strokesense:guest-demo-state', render);
   ui.resume?.addEventListener('click', () => resumeAnalysis());
   ui.currentContinue?.addEventListener('click', () => resumeAnalysis({ submitUploaded: true }));
   ui.currentDiscard?.addEventListener('click', discardCurrentUpload);

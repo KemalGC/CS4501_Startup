@@ -56,31 +56,71 @@
   }
   // A display preference is not an identity claim or permission. Key it
   // to the stable Cognito subject and client, never email or access token.
+  const DISPLAY_NAME_COOLDOWN_MS = 10 * 60 * 1000;
   function profileKey() {
     const auth = get();
     const value = claims(auth);
     return auth && typeof value.sub === 'string' && value.sub
-      ? 'strokesense.display-name.v1.' + encodeURIComponent(audience + '/' + (value.iss || domain) + '/' + value.sub) : '';
+      ? 'strokesense.display-name.v2.' + encodeURIComponent(audience + '/' + (value.iss || domain) + '/' + value.sub) : '';
   }
   function validDisplayName(value) {
     if (typeof value !== 'string' || /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(value)) return '';
     const name = value.trim().replace(/\s+/gu, ' ');
     return name && [...name].length <= 60 ? name : '';
   }
+  function legacyProfileKey(key) {
+    return key.replace('strokesense.display-name.v2.', 'strokesense.display-name.v1.');
+  }
+  function profileRecord(key) {
+    if (!key) return { name: null, changedAt: null };
+    const raw = window.localStorage.getItem(key);
+    if (raw !== null) {
+      try {
+        const entry = JSON.parse(raw);
+        if (entry && (entry.name === null || (validDisplayName(entry.name) && entry.name === validDisplayName(entry.name))) &&
+            Number.isSafeInteger(entry.changedAt) && entry.changedAt >= 0) {
+          return { name: entry.name, changedAt: entry.changedAt };
+        }
+      } catch (_) {}
+    }
+    // Keep an existing v1 name, but don't invent a past change timestamp.
+    return { name: validDisplayName(window.localStorage.getItem(legacyProfileKey(key))) || null, changedAt: null };
+  }
+  function remainingCooldown(record, now = Date.now()) {
+    return record.changedAt === null ? 0 :
+      Math.max(0, record.changedAt + DISPLAY_NAME_COOLDOWN_MS - now);
+  }
+  function displayNameCooldownMs() {
+    try { return remainingCooldown(profileRecord(profileKey())); } catch (_) { return 0; }
+  }
   function storedDisplayName() {
-    const key = profileKey();
-    try { return key ? validDisplayName(window.localStorage.getItem(key)) : ''; } catch (_) { return ''; }
+    try { return profileRecord(profileKey()).name || ''; } catch (_) { return ''; }
   }
   function setDisplayName(value) {
     const key = profileKey();
     if (!key) throw Error('Sign in again to edit your display name.');
     const name = value === null ? null : validDisplayName(value);
     if (name === '') throw Error('Enter a display name of 1–60 visible characters.');
-    try {
-      if (name === null) window.localStorage.removeItem(key);
-      else window.localStorage.setItem(key, name);
-    } catch (_) { throw Error('Your browser blocked saving the display name.'); }
+    let record;
+    try { record = profileRecord(key); }
+    catch (_) { throw Error('Your browser blocked saving the display name.'); }
+    // Saving an unchanged value or resetting an already-default name does
+    // not restart the cooldown. Resetting a custom name is a real change.
+    if (name === record.name || (name !== null && name === user().name)) return false;
+    const now = Date.now();
+    const remaining = remainingCooldown(record, now);
+    if (remaining > 0) {
+      const error = Error('You can change your display name again in ' + Math.ceil(remaining / 1000) + ' seconds.');
+      error.code = 'display_name_cooldown';
+      throw error;
+    }
+    // Persist the name and its timestamp together. A reset uses a null name
+    // rather than deleting the timestamp, so the cooldown cannot be skipped
+    // through the ordinary reset, refresh or sign-out flows.
+    try { window.localStorage.setItem(key, JSON.stringify({ name, changedAt: now })); }
+    catch (_) { throw Error('Your browser blocked saving the display name.'); }
     window.dispatchEvent(new CustomEvent('strokesense:profile-changed'));
+    return true;
   }
   function user() {
     const value = claims();
@@ -194,7 +234,8 @@
     return refreshing;
   }
   window.addEventListener('storage', event => {
-    if (event.key && event.key === profileKey()) {
+    const key = profileKey();
+    if (key && (event.key === key || event.key === legacyProfileKey(key))) {
       window.dispatchEvent(new CustomEvent('strokesense:profile-changed'));
       return;
     }
@@ -214,5 +255,5 @@
   window.addEventListener('focus', () => { void ensure(); });
   window.addEventListener('pageshow', () => { void ensure(); });
   const ready = Promise.resolve().then(ensure);
-  window.StrokeSenseSession = Object.freeze({ get, ensure, saveTokens, clear, invalidate, user, identity, setDisplayName, ready });
+  window.StrokeSenseSession = Object.freeze({ get, ensure, saveTokens, clear, invalidate, user, identity, setDisplayName, displayNameCooldownMs, ready });
 })();

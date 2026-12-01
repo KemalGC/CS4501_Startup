@@ -15,22 +15,46 @@
   const profileInput = document.getElementById('site-profile-name');
   const profileNotice = document.getElementById('site-profile-notice');
   const resetName = document.getElementById('site-profile-reset');
+  const saveButton = document.getElementById('site-profile-save');
+  const cooldown = document.getElementById('site-profile-cooldown');
   const cancelEdit = document.getElementById('site-profile-cancel');
   let profileOwner = '';
+  let cooldownTimer = null;
   let busy = false;
   const destinations = { '/': 'home', '/library/': 'library', '/feedback/': 'feedback', '/admin/': 'admin' };
   signIn.href = '/demos/?login=' + (destinations[window.location.pathname] || 'analyzer');
   // Wait for the shared session before showing any Google sign-in affordance.
   // The same token is used on the analyzer, library, and feedback pages.
   signIn.hidden = true;
+  function clearCooldownTimer() {
+    if (cooldownTimer !== null) clearTimeout(cooldownTimer);
+    cooldownTimer = null;
+  }
+  function updateCooldown() {
+    clearCooldownTimer();
+    if (!dialog?.open) return;
+    const remaining = session.displayNameCooldownMs();
+    const seconds = Math.ceil(remaining / 1000);
+    const blocked = seconds > 0;
+    if (cooldown) cooldown.textContent = blocked
+      ? 'You can change your name again in ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + '.'
+      : 'You can change your display name now.';
+    if (profileInput) profileInput.disabled = blocked;
+    if (saveButton) saveButton.disabled = blocked;
+    if (resetName) resetName.disabled = blocked;
+    if (blocked) cooldownTimer = setTimeout(updateCooldown, Math.min(1000, remaining));
+  }
   function render() {
     const auth = session.get();
     signIn.hidden = Boolean(auth);
     signedIn.hidden = !auth;
     if (status) status.hidden = !auth;
     signOut.disabled = busy;
-    name.disabled = busy || !auth;
+    // Display-name changes are local preferences and need not wait for an
+    // in-flight video upload or analysis.
+    name.disabled = !auth;
     if (dialog?.open && (!auth || profileOwner !== session.identity())) dialog.close();
+    updateCooldown();
     signIn.setAttribute('aria-disabled', String(busy));
     if (auth) {
       const account = session.user();
@@ -58,13 +82,16 @@
     else session.clear();
   });
   name.addEventListener('click', () => {
-    if (busy || !session.get() || !dialog?.showModal || !profileInput || !profileNotice) return;
+    if (!session.get() || !dialog?.showModal || dialog.open || !profileInput || !profileNotice) return;
     profileOwner = session.identity();
     profileInput.value = session.user().name;
     profileNotice.textContent = '';
     dialog.showModal();
-    profileInput.focus();
-    profileInput.select();
+    updateCooldown();
+    if (!profileInput.disabled) {
+      profileInput.focus();
+      profileInput.select();
+    } else cancelEdit?.focus?.();
   });
   function saveName(value) {
     if (!session.get() || profileOwner !== session.identity()) {
@@ -72,7 +99,11 @@
       return;
     }
     try { session.setDisplayName(value); dialog?.close(); }
-    catch (error) { if (profileNotice) profileNotice.textContent = error.message || 'Could not save the display name.'; }
+    catch (error) {
+      if (profileNotice) profileNotice.textContent = error.code === 'display_name_cooldown'
+        ? 'Please wait for the cooldown to finish.' : error.message || 'Could not save the display name.';
+      updateCooldown();
+    }
   }
   profileForm?.addEventListener('submit', event => {
     event.preventDefault();
@@ -80,6 +111,8 @@
   });
   resetName?.addEventListener('click', () => saveName(null));
   cancelEdit?.addEventListener('click', () => dialog?.close());
+  dialog?.addEventListener('close', clearCooldownTimer);
+  window.addEventListener('focus', updateCooldown);
   window.addEventListener('strokesense:auth-changed', render);
   window.addEventListener('strokesense:profile-changed', render);
   window.StrokeSenseHeader = Object.freeze({ setBusy(value) { busy = Boolean(value); render(); }, render });

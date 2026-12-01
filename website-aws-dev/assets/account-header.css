@@ -60,3 +60,6 @@ button.site-account-name:hover { text-decoration-style: solid; }
 .site-profile-buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
 .site-profile-buttons button { border: 1px solid var(--line); border-radius: 9px; background: var(--soft); color: var(--ink); font: inherit; font-size: 14px; font-weight: 700; padding: 10px 14px; cursor: pointer; }
 .site-profile-buttons button[type="submit"] { background: #b93d3a; color: #fff; border-color: #ff8c84; }
+
+.site-profile-cooldown { font-variant-numeric: tabular-nums; font-weight: 700; }
+.site-profile-dialog input:disabled, .site-profile-buttons button:disabled { opacity: .6; cursor: not-allowed; }

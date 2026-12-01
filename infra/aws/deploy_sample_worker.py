@@ -171,7 +171,7 @@ def prepare_worker(local, commit):
             and "Fast sample indexed prefix and verified presentation assets confirmed." in output
             and "Qwen coaching verified." in output
             and elapsed and strokes and int(strokes.group(1)) > 0,
-            "The local sample did not verify fresh tail inference and real Qwen coaching. No image was published.")
+            "The local sample did not verify 190 cached extraction frames, 10 live tail frames and real Qwen coaching. No image was published.")
     require(local.commit() == commit and local.inspect_image(name, commit) == image,
             "The image or source changed after verification.")
     return preview.Prepared(commit, tag, image, Path("."), "",

@@ -71,6 +71,19 @@ class SampleWorkerRolloutTests(unittest.TestCase):
             with self.assertRaisesRegex(base.DeploymentError, "190 cached extraction frames"):
                 worker.prepare_worker(local, "a" * 40)
 
+    def test_pose_only_success_is_not_accepted_without_real_qwen(self):
+        local = MagicMock()
+        local.commit.return_value = "a" * 40
+        local.inspect_image.return_value = "sha256:" + "b" * 64
+        local.powershell = "powershell.exe"
+        local.run.side_effect = ["linux", "existing", "CPU container benchmark PASSED.\n"
+                                 "Prepared sample 19-second prefix reuse and fresh final one second verified.\n"
+                                 "Fast sample indexed prefix and verified presentation assets confirmed.\n"
+                                 "Elapsed seconds: 24.0\nUsable strokes: 45\n"]
+        with patch.object(preview, "sha256", return_value=preview.SAMPLE_SHA256):
+            with self.assertRaisesRegex(base.DeploymentError, "real Qwen coaching"):
+                worker.prepare_worker(local, "a" * 40)
+
     def test_prepare_mode_does_not_create_an_aws_client(self):
         local = MagicMock()
         local.commit.return_value = "a" * 40

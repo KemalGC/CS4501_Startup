@@ -149,7 +149,7 @@ test('a completed guest job with invalid report data never exposes JSON and retr
   assert.ok(calls.filter(c => c.url === '/guest-sample/').every(c => c.options.headers['X-StrokeSense-Demo-Token'] === token));
   assert.equal(ids.get('guest-demo-download').href, 'blob:verified-html');
   assert.equal(ids.get('guest-demo-download').hidden, false);
-  assert.equal(ids.get('run-free-demo').textContent, 'Try the demo video');
+  assert.equal(ids.get('run-free-demo').textContent, 'Run a new demo');
   assert.equal(storage.get('strokesense.guest-demo.completed.v1'), token);
   assert.equal(storage.has('strokesense.guest-demo.pending.v1'), false);
 });

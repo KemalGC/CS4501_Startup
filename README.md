@@ -23,7 +23,7 @@ The deployed AWS CPU worker (Batch revision 7, December 1, 2026; source `987bf2d
 
 The analyzer presents annotated playback, rower-by-rower frames and the technique report as three independently collapsible sections, with the video expanded initially.
 
-Free demo results have their own analyzer workspace and the latest run can be restored on refresh in the same tab without starting another job. The download action saves the self-contained HTML technique report, not raw JSON. Signed-in visitors can edit their display name by clicking it in the header, with a ten-minute cooldown after each successful change and a live countdown. The account-scoped preference and cooldown are saved in their browser and do not alter Google/Cognito identity or report ownership.
+Free demo results have their own analyzer workspace. The latest public demo report and annotated MP4 are retained in browser storage, and can be reopened without another Batch job, until deleted or replaced. Browser storage can be cleared or evicted; temporary server links are still subject to the existing retention period. Personal analysis retention and access controls are unchanged. The download action saves the self-contained HTML technique report, not raw JSON. Signed-in visitors can edit their display name by clicking it in the header, with a ten-minute cooldown after each successful change and a live countdown. The account-scoped preference and cooldown are saved in their browser and do not alter Google/Cognito identity or report ownership.
 
 The next prepared worker revision caches Qwen feedback for six of the eight
 demo rowers and generates the remaining two and the crew summary live. It

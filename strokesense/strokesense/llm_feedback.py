@@ -167,13 +167,24 @@ def build_feedback_request(metrics: Mapping[str, Any]) -> dict[str, Any]:
     for row in evidence["rowers"]:
         for flag in row["candidate_flags"][:1]:
             priorities[flag["finding"]] = priorities.get(flag["finding"], 0) + 1
-    crew_evidence = {"candidate_priorities": priorities, "short_video_sample": True,
-                     "has_preliminary_rower": any(row["assessment"] == "preliminary" for row in evidence["rowers"])}
+    # Counts are useful in the measured report, but the small model tended
+    # to copy numeric values into the prose (even after a corrective retry).
+    # Preserve frequency ordering internally while passing only distinct
+    # qualitative findings, never counts, ranks, seat IDs, or numeric values.
+    findings = sorted(priorities, key=lambda finding: (-priorities[finding], finding))
+    crew_evidence = {"candidate_findings": findings, "sample": "short video sample"}
+    instruction = (
+        "Write a natural, brief rowing coaching summary in JSON with only crew_summary. "
+        "Begin the sentence with 'In this short sample'. "
+        "Suggest reviewing the supplied possible technique issues in plain words. "
+        "Do not include counts, rankings, digits, or parenthetical labels. "
+        "Do not add new faults. "
+    )
+    if not findings:
+        instruction += ("No consistent candidate issues were flagged. Say so without "
+                        "inventing any fault, and suggest reviewing the stroke sequence. ")
     crew_request = {
-        "prompt": ("Write a brief crew coaching summary in JSON with only crew_summary. In under "
-                   "forty words, suggest reviewing only the supplied candidate technique priorities. "
-                   "Acknowledge the short sample. Do not state how many rowers have a finding, "
-                   "rank rowers, or infer any other technique or timing issue. " + rules +
+        "prompt": (instruction + rules +
                    "\nEVIDENCE:\n" + _canonical(crew_evidence).decode("utf-8")),
         "response_schema": {"type": "object", "properties": {"crew_summary": {"type": "string"}},
                             "required": ["crew_summary"], "additionalProperties": False},

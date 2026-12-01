@@ -100,7 +100,7 @@ environment = {
 profile = _require_config(environment)[4]
 assert (profile.vcpus, profile.memory_mib, profile.threads, profile.max_video_bytes) == ($allocatedCpus, $($memoryGiB * 1024), $allocatedCpus, $maxVideoBytes)
 coaching = _enrich_coaching(Path('/output'), MAX_COACHING_SECONDS)
-assert coaching['state'] == 'generated', 'Real Qwen coaching did not pass validation'
+assert coaching['state'] == 'generated', 'Real Qwen coaching did not pass validation: ' + json.dumps(coaching)
 prepared = Path('/output/prepared-public-demo/report.html').is_file()
 payload = _report_payload(Path('/output'), job, tier='$reportTier', compute_mode='$computeMode', coaching=coaching, prepared_sample=prepared)
 print('Qwen coaching verified.')

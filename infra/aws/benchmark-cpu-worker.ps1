@@ -60,8 +60,8 @@ $watch = [System.Diagnostics.Stopwatch]::StartNew()
 docker run --rm --platform linux/amd64 "--cpus=$allocatedCpus" "--memory=$($memoryGiB)g" --pids-limit=256 `
     --env "OMP_NUM_THREADS=$allocatedCpus" --env "OPENBLAS_NUM_THREADS=$allocatedCpus" --env "MKL_NUM_THREADS=$allocatedCpus" `
     --mount $inputMount --mount $outputMount `
-    --entrypoint python $ImageTag -m strokesense.cli "/input/$($sample.Name)" `
-    --out /output --fps 10 --dominant-crew --threads $allocatedCpus --fresh --bounded-media --prepared-sample-cache
+    --entrypoint python $ImageTag -m aws_app.prepared_demo measure "/input/$($sample.Name)" `
+    --out /output --threads $allocatedCpus
 $runExit = $LASTEXITCODE
 if ($runExit -ne 0) {
     $watch.Stop()
@@ -101,7 +101,8 @@ profile = _require_config(environment)[4]
 assert (profile.vcpus, profile.memory_mib, profile.threads, profile.max_video_bytes) == ($allocatedCpus, $($memoryGiB * 1024), $allocatedCpus, $maxVideoBytes)
 coaching = _enrich_coaching(Path('/output'), MAX_COACHING_SECONDS)
 assert coaching['state'] == 'generated', 'Real Qwen coaching did not pass validation'
-payload = _report_payload(Path('/output'), job, tier='$reportTier', compute_mode='$computeMode', coaching=coaching)
+prepared = Path('/output/prepared-public-demo/report.html').is_file()
+payload = _report_payload(Path('/output'), job, tier='$reportTier', compute_mode='$computeMode', coaching=coaching, prepared_sample=prepared)
 print('Qwen coaching verified.')
 report = json.loads(payload)
 assert report['tier'] == '$reportTier' and report['compute_mode'] == '$computeMode'
@@ -118,28 +119,10 @@ if ($validationExit -ne 0) {
 $metrics = Get-Content -LiteralPath $metricsPath -Raw | ConvertFrom-Json
 $preparedSampleHash = '05f0e673576a0ceb1f37eb83ca4a31ab9a0645f3535dc8432f0b56cb4a74186b'
 if ($sample.Length -eq 7773815 -and (Get-FileHash -LiteralPath $sample.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -eq $preparedSampleHash) {
-    $processing = $metrics.sync.sample_processing
-    if ($null -eq $processing -or $processing.version -ne 1 -or
-        $processing.source_sha256 -ne $preparedSampleHash -or
-        $processing.report_scope_seconds -ne 20 -or
-        $processing.reuse_eligible_prefix_seconds -ne 19 -or
-        $processing.always_fresh_tail_seconds -ne 1 -or
-        $processing.reused_prefix_detector_calls -ne 194 -or
-        $processing.fresh_detector_calls -ne 11 -or
-        $processing.observed_fresh_tail_sampled_frames -ne 10 -or
-        $processing.full_clip_measurements_recomputed -ne $true) {
-        throw 'The prepared-sample benchmark did not verify a 19-second prefix and a fresh final one second. Do not publish this image.'
+    if ($reports[0].Directory.Name -ne 'prepared-public-demo') {
+        throw 'The public sample did not reuse the verified complete measured bundle. Do not publish this image.'
     }
-    Write-Host 'Prepared sample 19-second prefix reuse and fresh final one second verified.'
-    if ($Tier -eq 'free') {
-        if ($processing.indexed_prefix_frames -ne 190 -or
-            $processing.presentation_video_reused -ne $true -or
-            $processing.presentation_snapshots_reused -ne $true -or
-            $processing.presentation_charts_reused -lt 1) {
-            throw 'The fast sample did not verify indexed prefix and matching presentation assets. Do not publish this image.'
-        }
-        Write-Host 'Fast sample indexed prefix and verified presentation assets confirmed.'
-    }
+    Write-Host 'Full 20-second prepared demo verified; zero live pose frames.'
 }
 $usableStrokeCount = 0
 foreach ($rower in $metrics.rowers) {

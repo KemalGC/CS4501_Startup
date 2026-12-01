@@ -44,8 +44,7 @@ class SampleWorkerRolloutTests(unittest.TestCase):
                 self.assertIn(image, args)
                 self.assertIn("-SkipBuild", args)
                 return ("CPU container benchmark PASSED.\n"
-                        "Prepared sample 19-second prefix reuse and fresh final one second verified.\n"
-                        "Fast sample indexed prefix and verified presentation assets confirmed.\n"
+                        "Full 20-second prepared demo verified; zero live pose frames.\n"
                         "Qwen coaching verified.\n"
                         "Elapsed seconds: 23.0\nUsable strokes: 45\n")
             self.fail("Unexpected command")
@@ -53,8 +52,8 @@ class SampleWorkerRolloutTests(unittest.TestCase):
         with patch.object(preview, "sha256", return_value=preview.SAMPLE_SHA256):
             result = worker.prepare_worker(local, commit)
         self.assertEqual(result.image_id, image)
-        self.assertEqual(result.benchmarks["cached_sampled_frames"], 190)
-        self.assertEqual(result.benchmarks["fresh_tail_sampled_frames"], 10)
+        self.assertEqual(result.benchmarks["prepared_sampled_frames"], 200)
+        self.assertEqual(result.benchmarks["live_pose_frames"], 0)
         self.assertTrue(result.benchmarks["verified_presentation_assets_reused"])
         self.assertTrue(result.benchmarks["verified_qwen_coaching"])
         self.assertTrue(result.benchmarks["local_target_met"])
@@ -68,7 +67,7 @@ class SampleWorkerRolloutTests(unittest.TestCase):
                                   "Prepared sample 15-second prefix reuse and fresh final five seconds verified.\n"
                                   "Elapsed seconds: 70.0\nUsable strokes: 45\n"]
         with patch.object(preview, "sha256", return_value=preview.SAMPLE_SHA256):
-            with self.assertRaisesRegex(base.DeploymentError, "190 cached extraction frames"):
+            with self.assertRaisesRegex(base.DeploymentError, "full 20-second prepared demo"):
                 worker.prepare_worker(local, "a" * 40)
 
     def test_pose_only_success_is_not_accepted_without_real_qwen(self):
@@ -77,8 +76,7 @@ class SampleWorkerRolloutTests(unittest.TestCase):
         local.inspect_image.return_value = "sha256:" + "b" * 64
         local.powershell = "powershell.exe"
         local.run.side_effect = ["linux", "existing", "CPU container benchmark PASSED.\n"
-                                 "Prepared sample 19-second prefix reuse and fresh final one second verified.\n"
-                                 "Fast sample indexed prefix and verified presentation assets confirmed.\n"
+                                 "Full 20-second prepared demo verified; zero live pose frames.\n"
                                  "Elapsed seconds: 24.0\nUsable strokes: 45\n"]
         with patch.object(preview, "sha256", return_value=preview.SAMPLE_SHA256):
             with self.assertRaisesRegex(base.DeploymentError, "real Qwen coaching"):
@@ -89,7 +87,7 @@ class SampleWorkerRolloutTests(unittest.TestCase):
         local.commit.return_value = "a" * 40
         prepared = MagicMock()
         prepared.image_id = "sha256:" + "b" * 64
-        prepared.benchmarks = {"cached_sampled_frames": 190, "fresh_tail_sampled_frames": 10}
+        prepared.benchmarks = {"prepared_sampled_frames": 200, "live_pose_frames": 0}
         with patch.object(preview, "LocalBuild", return_value=local), \
                 patch.object(preview, "PreviewAwsCli") as aws, \
                 patch.object(worker, "prepare_worker", return_value=prepared):

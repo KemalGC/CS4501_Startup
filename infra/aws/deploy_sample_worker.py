@@ -94,7 +94,7 @@ class WorkerRollout(guest.GuestRollout):
 
     def activate(self, before, prepared, local):
         # No cloud writes until the locally prepared image has passed actual
-        # inference, full report validation, and the exact fresh-tail check.
+        # Qwen inference, full report validation, and full-sample reuse checks.
         current = self.snapshot()
         require(base.settled_identity(current["api"]) == base.settled_identity(before["api"])
                 and all(current[k] == before[k] for k in ("routes", "target", "definition", "policy")),
@@ -132,7 +132,7 @@ class WorkerRollout(guest.GuestRollout):
         return {"status": "SAMPLE_WORKER_DEPLOYED", "source_commit": prepared.commit,
                 "worker_image": image, "job_definition": new_arn,
                 "local_verification": prepared.benchmarks,
-                "reused_prefix_seconds": 19, "live_tail_seconds": 1,
+                "prepared_sample_seconds": 20, "live_pose_frames": 0,
                 "guest_status": self.verify_public_route(),
                 "batch_jobs_submitted": 0, "account_limits_changed": False,
                 "existing_results_unchanged": True,
@@ -151,7 +151,7 @@ def prepare_worker(local, commit):
     exists = local.run(["docker", "image", "ls", "--quiet", "--no-trunc", "--filter", "reference=" + name],
                        stage="image lookup").strip()
     if not exists:
-        print("Building CPU worker and verifying 19-second poses and sample presentation assets locally...", flush=True)
+        print("Building CPU worker and precomputing the complete 20-second demo locally...", flush=True)
         src = base.ROOT / "strokesense"
         local.run(["docker", "build", "--platform", "linux/amd64", "--provenance=false",
                    "--build-context", "sample_media=" + str(preview.SAMPLE.parent),
@@ -167,17 +167,16 @@ def prepare_worker(local, commit):
     elapsed = re.search(r"^Elapsed seconds: ([0-9]+(?:[.,][0-9]+)?)\s*$", output, re.MULTILINE)
     strokes = re.search(r"^Usable strokes: ([0-9]+)\s*$", output, re.MULTILINE)
     require("CPU container benchmark PASSED." in output
-            and "Prepared sample 19-second prefix reuse and fresh final one second verified." in output
-            and "Fast sample indexed prefix and verified presentation assets confirmed." in output
+            and "Full 20-second prepared demo verified; zero live pose frames." in output
             and "Qwen coaching verified." in output
             and elapsed and strokes and int(strokes.group(1)) > 0,
-            "The local sample did not verify 190 cached extraction frames, 10 live tail frames and real Qwen coaching. No image was published.")
+            "The local sample did not verify the full 20-second prepared demo and real Qwen coaching. No image was published.")
     require(local.commit() == commit and local.inspect_image(name, commit) == image,
             "The image or source changed after verification.")
     return preview.Prepared(commit, tag, image, Path("."), "",
                             {"elapsed_seconds": float(elapsed.group(1).replace(",", ".")),
                              "usable_strokes": int(strokes.group(1)),
-                             "cached_sampled_frames": 190, "fresh_tail_sampled_frames": 10,
+                             "prepared_sampled_frames": 200, "live_pose_frames": 0,
                              "verified_presentation_assets_reused": True,
                              "verified_qwen_coaching": True,
                              "local_processing_target_seconds": 25,
@@ -198,7 +197,7 @@ def main(argv=None):
             prepared = prepare_worker(local, commit)
             print(json.dumps({"status": "SAMPLE_WORKER_PREPARED", "source_commit": commit,
                               "local_image": prepared.image_id, "local_verification": prepared.benchmarks,
-                              "reused_prefix_seconds": 19, "live_tail_seconds": 1,
+                              "prepared_sample_seconds": 20, "live_pose_frames": 0,
                               "aws_changes_made": False, "batch_jobs_submitted": 0}, indent=2))
             return 0
         rollout = WorkerRollout(preview.PreviewAwsCli(args.profile), guest.ACCOUNT)

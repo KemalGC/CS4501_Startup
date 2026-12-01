@@ -13,6 +13,71 @@ class SampleWorkerRolloutTests(unittest.TestCase):
         self.assertEqual(policy["Statement"][0]["Action"], "batch:SubmitJob")
         self.assertEqual(worker.scoped_policy(old, new, policy), policy)
 
+    def test_revision_limit_allows_upgrade_without_revoking_any_old_grants(self):
+        revisions = [preview.DEFINITION_PREFIX + str(i) for i in range(1, 10)]
+        policy = worker.scoped_policy(revisions[0], revisions[1])
+        for i in range(2, 8):
+            policy = worker.scoped_policy(revisions[i - 1], revisions[i], policy)
+        self.assertEqual(set(policy["Statement"][0]["Resource"]), {preview.QUEUE, *revisions[:8]})
+        with self.assertRaisesRegex(base.DeploymentError, "Too many retained worker revisions"):
+            worker.scoped_policy(revisions[7], revisions[8], policy)
+
+    def test_reuse_commit_accepts_only_ancestor_with_helper_only_changes(self):
+        old, new = "a" * 40, "b" * 40
+        local = MagicMock()
+        local.commit.return_value = new
+        local.run.side_effect = ["", "infra/aws/deploy_sample_worker.py\ninfra/aws/test_deploy_sample_worker.py\n"]
+        self.assertEqual(worker.verify_worker_source(local, old), old)
+        self.assertEqual(local.run.call_args_list[0].args[0], ["git", "merge-base", "--is-ancestor", old, new])
+        local.run.side_effect = ["", "strokesense/aws_app/worker.py\n"]
+        with self.assertRaisesRegex(base.DeploymentError, "Worker source"):
+            worker.verify_worker_source(local, old)
+        local.run.side_effect = base.DeploymentError("Not an ancestor")
+        with self.assertRaises(base.DeploymentError):
+            worker.verify_worker_source(local, old)
+
+    def test_reuse_commit_uses_original_image_and_refuses_to_rebuild_it(self):
+        old, new = "a" * 40, "b" * 40
+        image = "sha256:" + "c" * 64
+        local = MagicMock()
+        local.commit.return_value = new
+        local.inspect_image.return_value = image
+        local.powershell = "powershell.exe"
+
+        def run(args, **kwargs):
+            if args[:2] == ["git", "merge-base"]:
+                return ""
+            if args[:2] == ["git", "diff"]:
+                return "infra/aws/deploy_sample_worker.py\n"
+            if args[:2] == ["docker", "info"]:
+                return "linux"
+            if args[:3] == ["docker", "image", "ls"]:
+                self.assertIn("reference=strokesense-aws-cpu:preview-" + old, args)
+                return image
+            if args[0] == local.powershell:
+                self.assertIn(image, args)
+                return ("CPU container benchmark PASSED.\n"
+                        "Full 20-second prepared demo verified; zero live pose frames.\n"
+                        "Qwen coaching verified.\n"
+                        "Elapsed seconds: 53.9\nUsable strokes: 45\n")
+            self.fail("Ancestor image must not be rebuilt")
+        local.run.side_effect = run
+        with patch.object(preview, "sha256", return_value=preview.SAMPLE_SHA256):
+            result = worker.prepare_worker(local, old)
+        self.assertEqual(result.commit, old)
+        self.assertEqual(result.image_id, image)
+        self.assertEqual(result.tag, "preview-" + old)
+        local.inspect_image.assert_called_with("strokesense-aws-cpu:preview-" + old, old)
+
+        def missing(args, **kwargs):
+            if args[:3] == ["docker", "image", "ls"]:
+                return ""
+            return run(args, **kwargs)
+        local.run.side_effect = missing
+        with patch.object(preview, "sha256", return_value=preview.SAMPLE_SHA256):
+            with self.assertRaisesRegex(base.DeploymentError, "Previously prepared local image is missing"):
+                worker.prepare_worker(local, old)
+
     def test_wildcard_or_other_worker_is_refused(self):
         old, new = preview.DEFINITION_PREFIX + "1", preview.DEFINITION_PREFIX + "2"
         with self.assertRaises(base.DeploymentError):

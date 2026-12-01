@@ -19,7 +19,7 @@ The live analyzer runs on **Vercel and AWS**. Select **Try the demo video** to r
 | Website feedback | Signed-in usability rating and optional comment, with a seven-day review cooldown |
 | Premium | Coming soon; a faster CPU preview is separately restricted to authorized accounts. Public paid and GPU analysis are not enabled. |
 
-The demo reuses verified pose detections for the first 15 seconds of the fixed sample and performs fresh inference on the final five seconds. Tracking, stroke measurements, annotated playback and the report cover the full 20 seconds. Each new demo run has its own job; retrying an unfinished session reconnects rather than submitting a duplicate. See the [guest demo contract](infra/aws/GUEST_DEMO.md) and [prepared sample verification](strokesense/strokesense/sample_data/README.md) for details. Personal footage is processed through the authenticated upload workflow.
+The latest worker implementation prepares verified pose detections for the first 19 seconds of the fixed sample and performs fresh inference on the final second (190 cached and 10 fresh sampled frames at 10 FPS). The 19-second optimization requires the verified worker rollout; the previously deployed worker uses a 15-second prefix and five-second fresh tail until that rollout completes. Tracking, stroke measurements, annotated playback and the report cover the full 20 seconds. Each new demo run has its own job; retrying an unfinished session reconnects rather than submitting a duplicate. See the [guest demo contract](infra/aws/GUEST_DEMO.md) and [prepared sample verification](strokesense/strokesense/sample_data/README.md) for details. Personal footage is processed through the authenticated upload workflow.
 
 ## Architecture
 

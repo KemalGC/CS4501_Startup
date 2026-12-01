@@ -133,8 +133,14 @@ def main(argv=None):
                          progress=lambda i, n: print(f"Verified frames {i}/{n}", flush=True))
     repeated_seconds = time.monotonic() - before
     verify_equal(baseline, repeated)
-    # Includes one pilot call from the tail plus 50 new 10-fps tail detections.
-    if wrapped.reused_calls != 154 or wrapped.fresh_calls != 51:
+    # Four cached pilot calls, 190 cached extraction calls, one fresh pilot
+    # call and 10 fresh extraction calls. Check the actual frame sets too.
+    boundary = cache.PREFIX_SECONDS * cache.SOURCE_FPS
+    if (wrapped.reused_calls != 194 or wrapped.fresh_calls != 11
+            or not set(range(0, boundary, 3)) <= wrapped.reused_frames
+            or not set(range(boundary, cache.SOURCE_FRAMES, 3)) <= wrapped.fresh_frames
+            or any(frame >= boundary for frame in wrapped.reused_frames)
+            or any(frame < boundary for frame in wrapped.fresh_frames)):
         raise ValueError("unexpected_sample_reuse_coverage")
     print(json.dumps({
         "status": "VERIFIED", "baseline_seconds": baseline_seconds,

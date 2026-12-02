@@ -130,6 +130,18 @@ def _account_admission_key(user_id: str, period: str) -> str:
     return f"__strokesense_cpu_admissions__/account/{digest}/{period}"
 
 
+def _object_created_epoch(head: Any) -> int | None:
+    """S3 LastModified as epoch seconds, or None when it is absent or unusable.
+
+    S3 lifecycle expiration counts from this time (for a multipart object, from
+    when the upload was initiated), not from when the API settles a job.
+    """
+    modified = head.get("LastModified") if isinstance(head, dict) else None
+    if not isinstance(modified, datetime) or modified.tzinfo is None:
+        return None
+    return int(modified.timestamp())
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -563,6 +575,7 @@ class AwsBackend:
     def _quota_transaction(
         self, record: dict[str, Any], operation: str, *, next_state: str = "",
         timings: dict[str, int] | None = None, weekly_anchor: int | None = None,
+        report_created_at: int | None = None,
     ) -> None:
         if operation not in {"reserve", "consume", "refund"}:
             raise ValueError("Unknown quota operation")
@@ -624,7 +637,10 @@ class AwsBackend:
             values[":ttl"] = _n(terminal_ttl)
             update_expr = "SET #state = :next, updated_at = :updated, ttl_epoch = :ttl"
             if next_state == "succeeded":
-                values[":report_expires"] = _n(self._now() + self._report_ttl(record))
+                # S3 deletes the report a fixed time after it was written, so
+                # never promise access past that, however late we settle.
+                base = self._now() if report_created_at is None else min(self._now(), report_created_at)
+                values[":report_expires"] = _n(base + self._report_ttl(record))
                 update_expr += ", report_expires_at = :report_expires"
             for field, value in (timings or {}).items():
                 if (field in {
@@ -875,6 +891,10 @@ class AwsBackend:
             except Exception:
                 raise
         head = self.s3.head_object(Bucket=self.cfg.bucket, Key=record["s3_key"])
+        # Lifecycle deletes the raw upload counting from its S3 creation time,
+        # which for a multipart object is when the upload began.
+        created = _object_created_epoch(head)
+        video_base = self._now() if created is None else min(self._now(), created)
         if int(head.get("ContentLength", -1)) != record["size_bytes"]:
             self._best_effort_delete(record["s3_key"])
             self._abort_record(record)
@@ -888,7 +908,7 @@ class AwsBackend:
                 ExpressionAttributeNames={"#state": "status"},
                 ExpressionAttributeValues={
                     ":uploaded": _s("uploaded"), ":updated": _s(_utc_now()),
-                    ":video_expiry": _n(self._now() + self.cfg.raw_upload_ttl_seconds),
+                    ":video_expiry": _n(video_base + self.cfg.raw_upload_ttl_seconds),
                     ":uid": _s(user_id), ":uploading": _s("uploading"),
                 },
             )
@@ -1096,6 +1116,13 @@ class AwsBackend:
             raise
         return True
 
+    def _report_created_at(self, record: dict[str, Any]) -> int | None:
+        """Best effort: a missing timestamp must never block settlement."""
+        try:
+            return _object_created_epoch(self.s3.head_object(Bucket=self.cfg.bucket, Key=record["report_key"]))
+        except Exception:
+            return None
+
     def _settle(self, record: dict[str, Any], succeeded: bool, *, batch_detail: dict[str, Any] | None = None) -> None:
         state = "succeeded" if succeeded else "failed"
         operation = "consume" if succeeded else "refund"
@@ -1107,7 +1134,8 @@ class AwsBackend:
         if succeeded:
             timings.update(load_worker_timings(self, record))
         try:
-            self._quota_transaction(record, operation, next_state=state, timings=timings)
+            self._quota_transaction(record, operation, next_state=state, timings=timings,
+                                    report_created_at=self._report_created_at(record) if succeeded else None)
         except Exception as exc:
             if not _is_conditional(exc):
                 raise

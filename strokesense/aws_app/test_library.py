@@ -158,6 +158,17 @@ class LibraryTests(unittest.TestCase):
                 with self.subTest(corrupted=corrupted), self.assertRaises(ApiError):
                     require_admin(corrupted)
 
+    def test_admin_accepts_api_gateway_flattened_group_claim(self):
+        # HTTP API JWT authorizers deliver array claims as "[a b]" strings.
+        claims = {"sub": "admin-123", "token_use": "access"}
+        with patch.dict("os.environ", {"ADMIN_COGNITO_SUBS": "admin-123"}):
+            for groups in ("[strokesense-admin]", "[users strokesense-admin]", '["strokesense-admin"]'):
+                with self.subTest(groups=groups):
+                    self.assertEqual(require_admin({**claims, "cognito:groups": groups}), "admin-123")
+            for groups in ("[users]", "[strokesense-admin-x]", "[]", "strokesense-admin", "[[strokesense-admin]]", 7):
+                with self.subTest(groups=groups), self.assertRaises(ApiError):
+                    require_admin({**claims, "cognito:groups": groups})
+
     def test_admin_can_only_view_opt_in_and_audits_every_url(self):
         private = self.create()
         shared = self.create(opt_in=True)
@@ -260,6 +271,14 @@ class LibraryTests(unittest.TestCase):
             read.assert_not_called()
             sign.assert_not_called()
         self.assertEqual(len(self.ddb.admin_audits), 1)
+
+    def test_unstarted_upload_reports_when_it_will_be_removed(self):
+        record = {"job_id": "a" * 32, "status": "uploaded", "expires_at": self.now + 600,
+                  "video_expires_at": self.now + 7 * 86400}
+        self.assertEqual(public_job_view(record, self.now)["upload_expires_at"], self.now + 600)
+        for status in ("submitted", "succeeded", "failed", "aborted"):
+            with self.subTest(status=status):
+                self.assertIsNone(public_job_view({**record, "status": status}, self.now)["upload_expires_at"])
 
     def test_paid_annotation_rejects_cross_owner_cross_job_and_cross_tier_keys(self):
         video, prefix = self.retained_paid_report()

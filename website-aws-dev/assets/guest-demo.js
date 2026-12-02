@@ -405,7 +405,10 @@
     try {
       // Refresh/reopen is read-only; only an explicit start may submit work.
       let data = await request('GET', signal, token);
-      if (allowSubmit && ['ready', 'uploaded'].includes(data.status)) data = await request('POST', signal, token);
+      // POST also resumes a run whose server-side sample copy stalled earlier;
+      // the server only retries once no earlier request can still finish it.
+      const resumable = state => ['uploading', 'uploaded'].includes(state);
+      if (allowSubmit && (data.status === 'ready' || resumable(data.status))) data = await request('POST', signal, token);
       const deadline = Date.now() + 90 * 60 * 1000;
       while (Date.now() < deadline) {
         if (data.status === 'succeeded') {
@@ -435,7 +438,7 @@
         await sleep((active ? 2500 : 5000) + Math.floor(Math.random() * 1500), signal);
         try {
           data = await request('GET', signal, token);
-          if (allowSubmit && data.status === 'uploaded') data = await request('POST', signal, token);
+          if (allowSubmit && resumable(data.status)) data = await request('POST', signal, token);
         } catch (error) {
           if (error.status !== 429) throw error;
           await sleep(10000, signal);

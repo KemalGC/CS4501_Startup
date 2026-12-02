@@ -115,7 +115,9 @@
       filename: typeof metadata.filename === 'string' && metadata.filename.trim()
         ? metadata.filename.slice(0, 160) : previous.filename || '',
       size_bytes: Number.isSafeInteger(metadata.size_bytes) && metadata.size_bytes > 0
-        ? metadata.size_bytes : previous.size_bytes || null };
+        ? metadata.size_bytes : previous.size_bytes || null,
+      upload_expires_at: Number.isSafeInteger(metadata.upload_expires_at) && metadata.upload_expires_at > 0
+        ? metadata.upload_expires_at : previous.upload_expires_at || null };
   }
   function renderCurrentJob() {
     const visible = Boolean(currentJob && currentJobOwner && currentJobOwner === authIdentity());
@@ -128,7 +130,9 @@
       uploading: liveUpload
         ? ['Uploading your video', 'Uploading', 'Keep this tab open until your upload finishes.']
         : ['Upload interrupted', 'Not yet analyzed', 'This upload did not finish. Discard the unfinished upload, then choose the video again. Your browser cannot restore a local file after a refresh.'],
-      uploaded: ['Video uploaded', 'Ready to analyze', 'Your video is already uploaded. Select Start uploaded analysis to continue without uploading it again.'],
+      uploaded: ['Video uploaded', 'Ready to analyze', 'Your video is already uploaded. Select Start uploaded analysis to continue without uploading it again. ' +
+        (currentJob.upload_expires_at ? 'Start it by ' + submissionReset(currentJob.upload_expires_at) + '; after that the unstarted upload is removed.'
+          : 'Start it within about an hour of uploading; after that the unstarted upload is removed.')],
       submitting: ['Currently analyzing', 'Confirming submission', 'Your analysis submission is being confirmed. Do not upload this video again; its status will update here.'],
       submitted: ['Currently analyzing', 'Submitted', 'Your uploaded video is waiting to enter the processing queue.'],
       pending: ['Currently analyzing', 'Waiting to start', 'Your video is uploaded and its analysis is being scheduled.'],
@@ -139,7 +143,7 @@
       failed: ['Analysis stopped', 'Failed', allowanceSnapshot()?.policy_version === 'per-video-v1'
         ? 'Your video is no longer being analyzed. Check your daily and monthly availability before trying again.'
         : 'Your reserved upload allowance will be returned automatically.'],
-      aborted: ['Upload cancelled', 'Cancelled', 'This upload was not submitted for analysis.']
+      aborted: ['Upload removed', 'Not analyzed', 'This upload was cancelled or expired before its analysis started, so the stored copy was removed. Choose the video again to analyze it.']
     };
     const display = states[state] || states.checking;
     if (ui.currentHeading) ui.currentHeading.textContent = display[0];
@@ -1147,7 +1151,14 @@
         window.StrokeSenseRecentAnalyses?.notifyCompleted(jobId);
         return;
       }
-      if (['failed', 'cancelled', 'error', 'aborted'].includes(state)) {
+      if (state === 'aborted') {
+        // Unstarted uploads are removed after about an hour. This is not an
+        // analysis failure, and account limits are not the reason.
+        forgetActiveJob(jobId);
+        pausedJobId = '';
+        throw Error('This upload was cancelled or expired before its analysis started, so the stored copy was removed. Choose the video again to analyze it.');
+      }
+      if (['failed', 'cancelled', 'error'].includes(state)) {
         forgetActiveJob(jobId);
         pausedJobId = '';
         throw Error('Analysis ' + state + '. ' + (allowanceSnapshot()?.policy_version === 'per-video-v1'

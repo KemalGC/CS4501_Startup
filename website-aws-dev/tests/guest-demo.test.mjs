@@ -215,3 +215,28 @@ test('refresh cannot submit an unfinished or missing job', async () => {
     assert.equal(storage.has('strokesense.guest-demo.pending.v1'),state!=='expired');
   }
 });
+
+test('a stalled server-side sample copy is resumed by POST instead of polled read-only for an hour', async () => {
+  const ids = new Map();
+  const document = {getElementById(id) {
+    if (!ids.has(id)) ids.set(id, {hidden: true, disabled: false, textContent: '',
+      addEventListener() {}, pause() {}, load() {}, removeAttribute(key) { delete this[key]; }});
+    return ids.get(id);
+  }, dispatchEvent() {}};
+  const storage = new Map();
+  const window = {STROKESENSE_AWS_CONFIG: {apiBaseUrl: apiBase, cpuAnalysisEnabled: true}, addEventListener() {},
+    crypto: webcrypto, sessionStorage: {getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k)}};
+  const job = 'a'.repeat(32);
+  const calls = [];
+  let state = 'uploading';
+  const fetch = async (url, options) => {
+    calls.push(options.method);
+    if (options.method === 'POST') state = 'failed';
+    return {ok: true, headers: {get: () => null},
+      json: async () => ({sample: 'rowing-20s-v1', mode: 'per-visitor-v1', job_id: job, status: state})};
+  };
+  vm.runInNewContext(source, {window, document, fetch, URL, AbortController, Event, setTimeout, clearTimeout});
+  await window.StrokeSenseGuestDemo.start();
+  assert.deepEqual(calls, ['GET', 'POST']);
+  assert.match(ids.get('guest-demo-status').textContent, /no longer available/);
+});

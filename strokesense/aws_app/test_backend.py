@@ -728,6 +728,21 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(self.ddb.accounts["alice"]["free_available_bytes"], 300_000_000)
         self.assertEqual(reconcile_due(self.backend)["failed"], 0)
 
+    def test_background_alarms_on_submitted_job_batch_no_longer_knows(self):
+        old = self.backend.start_upload("alice", self.free_body)["video_id"]
+        self._complete(old)
+        self.backend.submit_analysis("alice", {"video_id": old})
+        self.batch.describe_jobs = lambda **kwargs: {"jobs": []}
+        self.now += UPLOAD_TTL_SECONDS + 1
+        # Fresh submissions may briefly be missing from DescribeJobs.
+        with patch("aws_app.reconcile.datetime") as clock:
+            clock.fromisoformat.return_value = datetime.fromtimestamp(self.now - 60, timezone.utc)
+            fresh = reconcile_due(self.backend)
+        self.assertEqual((fresh["pending"], fresh["manual_review"]), (1, 0))
+        stale = reconcile_due(self.backend)
+        self.assertEqual((stale["pending"], stale["manual_review"]), (0, 1))
+        self.assertEqual(self.ddb.jobs[old]["status"], "submitted", "never guessed as failed or succeeded")
+
     def test_background_consumes_only_verified_success(self):
         old = self.backend.start_upload("alice", self.free_body)["video_id"]
         self._complete(old)

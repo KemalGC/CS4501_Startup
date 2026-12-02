@@ -1070,12 +1070,16 @@ class AwsBackend:
         )
         return {"job_id": video_id, "video_id": video_id, "status": "submitted"}
 
-    def _batch_detail(self, record: dict[str, Any]) -> dict[str, Any]:
+    def _batch_job(self, record: dict[str, Any]) -> dict[str, Any] | None:
+        """AWS Batch's description of this job, or None when Batch has none."""
         if not self.batch or not record.get("batch_job_id"):
-            return {"status": "SUBMITTED"}
+            return None
         response = self.batch.describe_jobs(jobs=[record["batch_job_id"]])
         jobs = response.get("jobs", [])
-        return jobs[0] if jobs else {"status": "SUBMITTED"}
+        return jobs[0] if jobs else None
+
+    def _batch_detail(self, record: dict[str, Any]) -> dict[str, Any]:
+        return self._batch_job(record) or {"status": "SUBMITTED"}
 
     def _batch_status(self, record: dict[str, Any]) -> str:
         # Compatibility for the background quota reconciler.

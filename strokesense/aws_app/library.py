@@ -85,6 +85,9 @@ def public_job_view(record: dict[str, Any], now: int) -> dict[str, Any]:
         "report_expires_at": report_expires,
         "report_available": status == "succeeded" and report_expires is not None and now < report_expires,
         "video_expires_at": video_expires,
+        # Unstarted uploads are aborted (and their video deleted) at this time
+        # by the reconciler, well before video_expires_at.
+        "upload_expires_at": _safe_number(record.get("expires_at")) if status in ("uploading", "uploaded") else None,
         # Eligibility for either raw or annotated media, not proof a file is
         # present in S3. Admin/owner media presign must check the object.
         "video_available": original_window or annotated_window,
@@ -265,16 +268,31 @@ def change_review_consent(service: AwsBackend, user_id: str, job_id: str, body: 
     return {"job_id": job_id, "allow_admin_review": allowed}
 
 
+def _claim_groups(groups: Any) -> list[Any]:
+    """Normalize the verified group claim without widening what counts as a list.
+
+    API Gateway HTTP API JWT authorizers flatten array claims into a string
+    such as ``"[strokesense-admin other-group]"``: bracketed, space-separated,
+    no JSON quoting. Cognito group names cannot contain whitespace, so that
+    form splits unambiguously. A bare unbracketed string is still rejected.
+    """
+    if not isinstance(groups, str):
+        return groups if isinstance(groups, list) else []
+    try:
+        parsed = json.loads(groups)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, list):
+        return parsed
+    match = re.fullmatch(r"\[([^\[\]]*)\]", groups.strip())
+    return match.group(1).split() if match else []
+
+
 def require_admin(claims: dict[str, Any]) -> str:
     """Require both a signed Cognito group and a configured immutable sub."""
     sub = claims.get("sub")
     approved_subs = {value.strip() for value in os.getenv("ADMIN_COGNITO_SUBS", "").split(",") if value.strip()}
-    groups = claims.get("cognito:groups", [])
-    if isinstance(groups, str):
-        try:
-            groups = json.loads(groups)
-        except ValueError:
-            groups = []
+    groups = _claim_groups(claims.get("cognito:groups", []))
     if (not isinstance(sub, str) or not sub or sub not in approved_subs
             or claims.get("token_use") != "access"
             or not isinstance(groups, list) or ADMIN_GROUP not in groups):

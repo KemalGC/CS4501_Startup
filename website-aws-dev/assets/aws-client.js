@@ -242,7 +242,9 @@
     // This owner-only UX check avoids confusing duplicate titles before any
     // upload allowance is reserved. History availability is advisory: only
     // the account and upload endpoints authorize uploads or enforce allowance.
-    const token = readAuth()?.accessToken;
+    // Compare the account, not the token string: a routine token refresh
+    // (on expiry, on focus, or from another tab) keeps the same owner.
+    const owner = authIdentity();
     const lookup = new AbortController();
     let interrupt;
     const interrupted = new Promise(resolve => { interrupt = resolve; });
@@ -251,7 +253,7 @@
     signal.addEventListener('abort', stopLookup, { once: true });
     const requireSameSession = () => {
       if (signal.aborted) throw Error('Upload cancelled.');
-      if (!token || readAuth()?.accessToken !== token) {
+      if (!owner || authIdentity() !== owner) {
         throw Error('Your sign-in changed. Sign in again before starting this analysis.');
       }
     };
@@ -1271,7 +1273,8 @@
     if (!cpuAnalysisEnabled) return;
     if (analysisBlock()) { render(); return; }
     if (analysisNameError()) { render(); ui.analysisName?.focus?.(); return; }
-    const token = readAuth().accessToken;
+    // The account, not the token string, must stay the same: tokens rotate
+    // on routine refreshes (expiry, focus, another tab) for the same owner.
     const owner = authIdentity();
     const analysisName = selectedAnalysisName();
     busy = true;
@@ -1279,7 +1282,7 @@
     // Refresh before upload: another tab or device on this account may have
     // submitted an analysis or used a legacy allowance since page load.
     await refreshAccount();
-    if (readAuth()?.accessToken !== token || analysisBlock()) {
+    if (authIdentity() !== owner || analysisBlock()) {
       busy = false;
       render();
       return;
@@ -1297,7 +1300,7 @@
       progress('Checking analysis name', null, 'Checking your private history before uploading this video.', 'upload');
       const namesChecked = await checkAnalysisName(analysisName, abortController.signal);
       if (abortController.signal.aborted) throw Error('Upload cancelled.');
-      if (readAuth()?.accessToken !== token) throw Error('Your sign-in changed. Sign in again before starting this analysis.');
+      if (authIdentity() !== owner) throw Error('Your sign-in changed. Sign in again before starting this analysis.');
       if (!namesChecked) feedback('Your existing analysis names could not be checked. Continuing with your chosen name.');
       progress('Preparing secure upload', null, 'Checking your account limits and preparing a private upload.', 'upload');
       const sourceFile = file;
@@ -1352,7 +1355,7 @@
       if (owner !== authIdentity() || error?.code === 'analysis_owner_changed') return;
       if (['duplicate_analysis_name', 'invalid_filename'].includes(error?.code)) lastNameError = error.message;
       if (['free_quota_exhausted', 'account_analysis_limit_reached', 'analysis_limit_reached', 'analysis_limit_unavailable'].includes(error?.code)) {
-        admissionFailure = { token, code: error.code, message: error.message + ' Select Refresh to check availability again.' };
+        admissionFailure = { token: readAuth()?.accessToken || '', code: error.code, message: error.message + ' Select Refresh to check availability again.' };
       }
       // Losing the submit response (including cancellation) does not prove
       // that processing never started. Preserve the ID and check its status.

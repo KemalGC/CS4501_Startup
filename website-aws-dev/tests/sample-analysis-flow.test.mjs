@@ -50,7 +50,7 @@ async function eventually(check, message = 'Expected browser state did not arriv
 }
 
 function page({ signedIn = true, storage = new Map(), search = '', preview = false,
-  allowance = initialAllowance(), admission = initialAdmission(), intercept = () => undefined, states = ['runnable', 'running', 'succeeded'], now, guestDemo = null } = {}) {
+  allowance = initialAllowance(), admission = initialAdmission(), intercept = () => undefined, states = ['runnable', 'running', 'succeeded'], now, guestDemo = null, session = null } = {}) {
   if (signedIn && !storage.has(authKey)) storage.set(authKey, auth(now));
   const PageDate = now === undefined ? Date : class extends Date {
     constructor(...args) { super(...(args.length ? args : [now])); }
@@ -102,6 +102,7 @@ function page({ signedIn = true, storage = new Map(), search = '', preview = fal
     crypto: webcrypto, addEventListener(name, callback) { events.set(name, callback); },
     StrokeSenseAllowance: { isWeekly: true },
     ...(guestDemo ? { StrokeSenseGuestDemo: guestDemo } : {}),
+    ...(session ? { StrokeSenseSession: session } : {}),
     StrokeSenseMediaViewer: { clear() {}, render: (...args) => mediaRenders.push(args) },
     StrokeSenseRecentAnalyses: {
       refresh() {}, signedOut() {},
@@ -1265,3 +1266,40 @@ test('a video accepted by extension uploads with its supported type even when th
     assert.equal(JSON.parse(start.options.body).content_type, expected, name);
   }
 });
+
+// A shared session whose access token can rotate for the same account, as a
+// routine refresh (expiry, window focus or another tab) does.
+function rotatingSession() {
+  let current = { accessToken: 'token-1', expiresAt: Date.now() + 600_000 };
+  let rotate = () => {};
+  return {
+    session: { get: () => current, ensure: async () => current, invalidate() {},
+      identity: auth => auth ? 'https://issuer.example.test/owner-1' : '' },
+    bind(app) { rotate = () => {
+      current = { accessToken: 'token-' + (Number(current.accessToken.split('-')[1]) + 1), expiresAt: Date.now() + 600_000 };
+      app.events.get('strokesense:auth-changed')?.({ detail: { reason: 'refresh' } });
+    }; },
+    rotate: () => rotate()
+  };
+}
+
+for (const [moment, matches] of [
+  ['during the account check', url => url === apiBase + '/account'],
+  ['during the analysis-name check', url => url.startsWith(apiBase + '/analysis/jobs?')]
+]) {
+  test('a routine token refresh ' + moment + ' still starts the upload for the same account', async () => {
+    const auth = rotatingSession();
+    let armed = false;
+    const app = page({ session: auth.session, intercept: url => {
+      if (armed && matches(url)) { armed = false; auth.rotate(); }
+    } });
+    auth.bind(app);
+    await app.ready();
+    app.choose(new File(['private footage'], 'rowing.mp4', { type: 'video/mp4' }));
+    armed = true;
+    await app.click('run-analysis');
+    assert.equal(armed, false, 'the token rotated mid-flow');
+    assert.ok(app.requests.some(item => item.url === apiBase + '/uploads/start'), 'the upload started');
+    assert.doesNotMatch(app.element('upload-feedback').textContent, /sign-in changed/i);
+  });
+}

@@ -451,9 +451,10 @@ def enrich_report_html(original_html: str, envelope: Mapping[str, Any],
     feedback = parse_feedback_output(json.dumps(envelope.get("feedback")), request)
     soup = BeautifulSoup(original_html, "html.parser")
     cards = {}
-    for card in soup.select("section.card"):
-        header = card.find("header", recursive=False)
-        label = header.find("h2", recursive=False) if header else None
+    for card in soup.select("section.card, details.card.rower"):
+        # Collapsible cards carry the seat in summary > .rower-head > h2.
+        header = card.find(["header", "summary"], recursive=False)
+        label = header.find("h2") if header else None
         seat = label.get_text(strip=True) if label else ""
         if _SEAT.fullmatch(seat):
             if seat in cards:
@@ -506,7 +507,7 @@ def enrich_report_html(original_html: str, envelope: Mapping[str, Any],
         provenance.string += (" For this fixed demo, coaching for six rowers was prepared in advance; "
                               "the remaining rower feedback and crew summary were generated for this run.")
     overview.append(provenance)
-    first_card = main.select_one("section.card")
+    first_card = main.select_one("section.card, details.card")
     if first_card:
         first_card.insert_before(overview)
     else:

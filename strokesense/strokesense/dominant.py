@@ -166,18 +166,23 @@ def decorate_report(path, metrics, validation):
         rows.append('<tr><td>'+html.escape(str(rower.get('seat','?')))+'</td><td>'
             +str(tracking.get('observed_frames',0))+' / '+str(validation['sampled_frames'])+'</td><td>'
             +str(cycles)+'</td><td>'+status+'</td></tr>')
-    block=('<section style="max-width:1160px;margin:20px auto;padding:24px;border:1px solid #b4c9c2;background:#f2faf7;border-radius:14px">'
-        '<h2>Analyzed crew and validation</h2><p>The largest, clearest aligned group of pose-model detections was selected automatically. '
-        'A continuity gate excludes other crews; losses and camera changes remain gaps instead of recruiting replacement people. '
-        'This is not a trained boat detector or independently verified identity tracking.</p>'
+    # Scope and the validation caveat stay visible; method detail and the
+    # per-track table fold away so phones reach the report quickly.
+    block=('<section class="crew-validation" style="max-width:1160px;margin:20px auto;padding:24px;border:1px solid #b4c9c2;background:#f2faf7;border-radius:14px">'
+        '<h2>Analyzed crew and validation</h2>'
         f'<p>Selected crew visible in {scope.get("frames_with_group",0)} / {validation["sampled_frames"]} sampled frames. '
         f'{scope.get("excluded_detections",0)} other or ambiguous person detections were excluded.</p>'
-        '<p><strong>Automated consistency checks passed:</strong> finite values, unique track IDs, stroke order/time bounds, cycle counts and joint-observation denominators. '
-        '<strong>This does not validate the truth of every prediction.</strong> Technical accuracy and technique findings still require human review.</p>'
-        '<table style="width:100%;text-align:left"><thead><tr><th>Model ID</th><th>Observed / sampled</th><th>Usable cycles</th><th>Evidence status</th></tr></thead>'
-        '<tbody>'+''.join(rows)+'</tbody></table><p>IDs indicate model tracks, not verified seat numbers. '
+        '<p><strong>Automated consistency checks passed.</strong> <strong>This does not validate the truth of every prediction.</strong> '
+        'Technical accuracy and technique findings still require human review.</p>'
+        '<details><summary>How the crew was selected, what was checked, and per-track evidence</summary>'
+        '<p>The largest, clearest aligned group of pose-model detections was selected automatically. '
+        'A continuity gate excludes other crews; losses and camera changes remain gaps instead of recruiting replacement people. '
+        'This is not a trained boat detector or independently verified identity tracking.</p>'
+        '<p>Checks: finite values, unique track IDs, stroke order/time bounds, cycle counts and joint-observation denominators.</p>'
+        '<div style="overflow-x:auto"><table style="width:100%;text-align:left"><thead><tr><th>Model ID</th><th>Observed / sampled</th><th>Usable cycles</th><th>Evidence status</th></tr></thead>'
+        '<tbody>'+''.join(rows)+'</tbody></table></div><p>IDs indicate model tracks, not verified seat numbers. '
         'Rates and phases below are body-motion estimates, not verified blade-entry measurements. '
-        'Unobserved joints, unsupported rates and missing timing values remain unavailable. No measurements were inserted to fill the form.</p></section>')
+        'Unobserved joints, unsupported rates and missing timing values remain unavailable. No measurements were inserted to fill the form.</p></details></section>')
     page=p.read_text(encoding='utf-8')
     if '<body>' not in page:raise ValueError('invalid_report_html')
     p.write_text(page.replace('<body>','<body>'+block,1),encoding='utf-8')

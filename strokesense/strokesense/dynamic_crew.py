@@ -131,11 +131,13 @@ def coverage_html(rowers):
                     f'{coverage["missing_frames"]} unavailable. {state}.</li>')
     if not rows:
         return ''
+    tracked = sum(1 for row in rows if row.endswith('. Tracked.</li>'))
     return ('<section class="card wide" aria-label="Tracking coverage">'
-            '<h2>Tracking coverage</h2><p>Selected identities are retained when '
+            f'<h2>Tracking coverage</h2><p>{tracked} of {len(rows)} selected rowers tracked in every sampled frame.</p>'
+            '<details><summary>Per-rower coverage</summary><ul>' + ''.join(rows) + '</ul>'
+            '<p class="fine">Selected identities are retained when '
             'rowers leave view. Missing or ambiguous frames are not measured; '
             'scored cycles require at least 90% observed frames and observed catch/finish points. '
             'Only internal gaps up to 0.2 seconds may be estimated and are counted per stroke. A long loss is '
-            'not automatically reassigned to a new person.</p><ul>' + ''.join(rows)
-            + '</ul><p>This is observation coverage, not tracking accuracy or '
-            'coach-verified technique.</p></section>')
+            'not automatically reassigned to a new person. This is observation coverage, not tracking '
+            'accuracy or coach-verified technique.</p></details></section>')

@@ -60,7 +60,10 @@
       const account = session.user();
       name.textContent = account.name;
       name.title = 'Edit display name · ' + account.name;
-      avatar.textContent = account.name.split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase();
+      // Use whole code points: names are editable now, and part[0] would split
+      // an emoji or other astral character into a broken half surrogate.
+      avatar.textContent = account.name.split(/\s+/).filter(Boolean).slice(0, 2)
+        .map(part => [...part][0]).join('').toUpperCase();
       signedIn.setAttribute('aria-label', 'Signed in as ' + (account.email || account.name));
     } else {
       name.textContent = '';

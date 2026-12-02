@@ -297,6 +297,38 @@ test('legacy display names are preserved and the first new change starts a brows
   assert.throws(()=>page.session.setDisplayName('No bypass'),/600 seconds/);
 });
 
+test('a clock moved backwards after a name change never locks editing for longer than one cooldown', async () => {
+  const page = browser();
+  await page.session.ready;
+  page.session.saveTokens({access_token:'one',id_token:idToken,expires_in:3600});
+  assert.equal(page.session.setDisplayName('Named on a fast clock'),true);
+  page.advance(-3 * 24 * 60 * 60 * 1000);
+  assert.equal(page.session.displayNameCooldownMs(),600000);
+  assert.throws(()=>page.session.setDisplayName('Too soon'),/600 seconds/);
+});
+
+test('header initials keep whole emoji and astral characters from editable names', async () => {
+  const page = browser();
+  await page.session.ready;
+  const elements = new Map();
+  class Element {
+    constructor() { this.handlers = new Map(); this.attributes = new Map(); this.textContent = ''; this.hidden = false; }
+    addEventListener(type, fn) { this.handlers.set(type, fn); }
+    setAttribute(key, value) { this.attributes.set(key, value); }
+    removeAttribute(key) { this.attributes.delete(key); }
+  }
+  page.context.document = { getElementById(id) {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  } };
+  runInNewContext(headerSource, page.context);
+  page.session.saveTokens({access_token:'one',id_token:idToken,expires_in:3600});
+  page.session.setDisplayName('🚣 𝒩ate');
+  const initials = elements.get('site-account-avatar').textContent;
+  assert.equal(initials, '🚣𝒩');
+  assert.ok(!/[\uD800-\uDFFF]/u.test(initials.replace(/\p{Extended_Pictographic}|𝒩/gu, '')), 'no lone surrogate halves');
+});
+
 test('the profile dialog reopens, shows a countdown, unlocks, and can save repeatedly', async () => {
   const page = browser();
   await page.session.ready;

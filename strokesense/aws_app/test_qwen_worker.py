@@ -67,6 +67,19 @@ class QwenWorkerTests(unittest.TestCase):
         self.assertEqual(state["reason"], "time_budget")
         self.assertEqual(self.report.read_bytes(), self.original)
 
+    def test_unavailable_coaching_logs_why_without_report_text(self):
+        failed = lambda command, **kwargs: subprocess.CompletedProcess(command, 3)
+        with patch.object(worker.subprocess, "run", side_effect=failed), \
+                self.assertLogs(worker.LOGGER, "WARNING") as logs:
+            self.assertEqual(worker._enrich_coaching(self.results, 60)["reason"], "generation_failed")
+        self.assertIn("exited with code 3", logs.output[0])
+        with patch.object(worker.subprocess, "run", side_effect=self.fake_qwen), \
+                patch.object(llm_feedback, "feedback_status", side_effect=KeyError("private/report/path")), \
+                self.assertLogs(worker.LOGGER, "WARNING") as logs:
+            self.assertEqual(worker._enrich_coaching(self.results, 60)["reason"], "validation_failed")
+        self.assertIn("raised KeyError", logs.output[0])
+        self.assertNotIn("private/report/path", "".join(logs.output))
+
     def test_low_time_budget_never_launches_qwen(self):
         with patch.object(worker.subprocess, "run") as run:
             self.assertEqual(worker._enrich_coaching(self.results, 1)["reason"], "time_budget")

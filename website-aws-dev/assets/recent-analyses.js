@@ -78,10 +78,15 @@
   function badgeStatus(job) {
     const status = String(job.status || '').toLowerCase();
     if (status === 'succeeded') return reportAvailable(job) ? ['Report ready', 'ready'] : ['Report expired', 'muted'];
-    if (['submitted', 'pending', 'runnable', 'starting', 'running', 'submitting', 'uploading', 'uploaded'].includes(status)) {
+    // An uploaded video waits for its owner and is removed if never started;
+    // calling it "Processing" hid that it needed action.
+    if (status === 'uploaded') return ['Ready to analyze', 'progress'];
+    if (status === 'uploading') return ['Uploading', 'progress'];
+    if (['submitted', 'pending', 'runnable', 'starting', 'running', 'submitting'].includes(status)) {
       return ['Processing', 'progress'];
     }
     if (status === 'failed') return ['Failed', 'muted'];
+    if (status === 'aborted') return ['Not analyzed', 'muted'];
     return ['Unavailable', 'muted'];
   }
 
@@ -187,12 +192,15 @@
       const video = item('a', 'aws-button aws-button-outline', 'Open annotated video');
       video.href = '/library/?video=' + encodeURIComponent(job.job_id);
       actions.appendChild(video);
-    } else if (['submitted', 'pending', 'runnable', 'starting', 'running', 'submitting'].includes(status)) {
-      const progress = item('a', 'aws-button aws-button-outline', 'Check progress');
+    } else if (['submitted', 'pending', 'runnable', 'starting', 'running', 'submitting', 'uploading', 'uploaded'].includes(status)) {
+      const progress = item('a', 'aws-button aws-button-outline', status === 'uploaded' ? 'Continue analysis' : 'Check progress');
       progress.href = '/demos/?job=' + encodeURIComponent(job.job_id);
       actions.appendChild(progress);
     } else {
-      actions.appendChild(item('span', 'aws-history-meta', 'This online report is no longer available.'));
+      actions.appendChild(item('span', 'aws-history-meta', status === 'aborted'
+        ? 'This upload was not analyzed.' : status === 'failed'
+          ? 'This analysis did not finish, so no report was created.'
+          : 'This online report is no longer available.'));
     }
     content.appendChild(actions);
 
@@ -275,12 +283,10 @@
       if (!data || !Array.isArray(data.jobs)) throw Error('History returned an unexpected response.');
       if (!sameAccount(auth)) { signedOut(); return; }
       serverJobs = data.jobs.filter(job => job && JOB_ID.test(job.job_id));
-      for (const job of serverJobs) {
-        const optimistic = submittedJobs.get(job.job_id);
-        if (!optimistic || job.status === 'succeeded' || job.status === 'failed') {
-          submittedJobs.delete(job.job_id);
-        }
-      }
+      // Listed jobs are re-read with a strongly consistent read, so the
+      // server's status is authoritative. Keeping an optimistic "submitted"
+      // entry would hide aborted or expired uploads behind "Processing".
+      for (const job of serverJobs) submittedJobs.delete(job.job_id);
       renderList();
     } catch (error) {
       renderList();

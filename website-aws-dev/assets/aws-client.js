@@ -1190,6 +1190,16 @@
     throw Error('Your analysis is taking longer than expected. Select Check analysis status to continue checking the same video.');
   }
 
+  function uploadContentType(sourceFile) {
+    // Browsers on Windows and some Android devices report '' or a vendor type
+    // (for example video/x-m4v) for files the picker accepted by extension.
+    // The extension was already validated; send its supported type instead.
+    const reported = String(sourceFile.type || '').toLowerCase();
+    if (['video/mp4', 'video/quicktime', 'video/webm'].includes(reported)) return reported;
+    const extension = (/\.(mp4|mov|webm)$/i.exec(sourceFile.name || '') || [])[1]?.toLowerCase();
+    return { mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' }[extension] || reported || 'application/octet-stream';
+  }
+
   async function startAnalysis() {
     if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
     if (busy || pausedJobId || !backendReady || !readAuth() || !file || file.size > limit()) { render(); return; }
@@ -1228,7 +1238,7 @@
       const sourceFile = file;
       const upload = await api('/uploads/start', {
         method: 'POST', body: {
-          filename: analysisName, content_type: sourceFile.type || 'application/octet-stream',
+          filename: analysisName, content_type: uploadContentType(sourceFile),
           size_bytes: sourceFile.size, tier: 'free',
           ...(usePremiumPreview ? { compute_mode: 'premium_preview' } : {}),
           allow_admin_review: ui.adminConsent.checked === true

@@ -1242,3 +1242,19 @@ test('the sole demo action is independent from the authenticated personal upload
   assert.equal(starts, 0, 'the personal upload action cannot call the guest path');
   assert.equal(app.posts().length, 0, 'personal upload requires sign-in');
 });
+
+test('a video accepted by extension uploads with its supported type even when the browser reports none', async () => {
+  for (const [name, reported, expected] of [
+    ['windows-clip.MOV', '', 'video/quicktime'],
+    ['phone-clip.mp4', 'video/x-m4v', 'video/mp4'],
+    ['screen.webm', '', 'video/webm'],
+    ['normal.mov', 'video/quicktime', 'video/quicktime']
+  ]) {
+    const app = page();
+    await app.ready();
+    app.choose(new File(['private footage'], name, { type: reported }));
+    await app.click('run-analysis');
+    const start = app.requests.find(item => item.url === apiBase + '/uploads/start');
+    assert.equal(JSON.parse(start.options.body).content_type, expected, name);
+  }
+});

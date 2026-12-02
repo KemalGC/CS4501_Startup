@@ -470,3 +470,17 @@ test('queued S3 cleanup is reported accurately and the item disappears', async (
   assert.equal(page.requests.length, 3);
   assert.match(page.elements.get('library-notice').textContent, /media files are being deleted/);
 });
+
+test('unstarted uploads can be continued and expired uploads say why there is no report', async () => {
+  const page = makePage({ responses: [{ payload: { jobs: [
+    { job_id: JOB_A, status: 'uploaded', filename: 'waiting.mp4' },
+    { job_id: JOB_B, status: 'aborted', filename: 'expired.mp4' }
+  ], next_cursor: null } }] });
+  await page.settle();
+  const [waiting, expired] = page.elements.get('library-list').children;
+  const link = walk(waiting).find(item => item.tagName === 'a');
+  assert.equal(link.textContent, 'Continue analysis');
+  assert.equal(link.href, '/demos/?job=' + JOB_A);
+  assert.equal(walk(expired).filter(item => item.tagName === 'a').length, 0);
+  assert.match(expired.textContent, /cancelled or expired before analysis/);
+});

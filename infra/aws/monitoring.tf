@@ -139,6 +139,7 @@ data "aws_iam_policy_document" "sns_events" {
         aws_cloudwatch_metric_alarm.lambda_throttles.arn,
         aws_cloudwatch_metric_alarm.http_api_5xx.arn,
         aws_cloudwatch_metric_alarm.reconcile_errors.arn,
+        aws_cloudwatch_metric_alarm.reconcile_not_running.arn,
       ]
     }
 

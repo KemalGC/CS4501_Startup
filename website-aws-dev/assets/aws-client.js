@@ -897,11 +897,19 @@
     const auth = readAuth();
     if (!auth) throw Error('Your sign-in expired. Sign in with Google again.');
     if (!apiBase) throw Error('Analysis is temporarily unavailable. Please try again later.');
-    const response = await fetch(apiBase + path, {
-      method, signal, credentials: 'omit',
-      headers: { Authorization: 'Bearer ' + auth.accessToken, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined
-    });
+    let response;
+    try {
+      response = await fetch(apiBase + path, {
+        method, signal, credentials: 'omit',
+        headers: { Authorization: 'Bearer ' + auth.accessToken, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined
+      });
+    } catch (error) {
+      // A dropped connection is worth retrying for idempotent requests; a
+      // cancellation is not. Keep the original error type for messaging.
+      if (!signal?.aborted && error && typeof error === 'object') error.transient = true;
+      throw error;
+    }
     let payload;
     try { payload = await response.json(); } catch (_) { payload = {}; }
     if (!response.ok) {
@@ -932,6 +940,7 @@
       const error = Error(messages[code] || fallback);
       error.code = code;
       error.status = response.status;
+      error.transient = response.status >= 500 || response.status === 429 || response.status === 408;
       if (response.status === 401 && readAuth()?.accessToken === auth.accessToken) {
         // Let the owner sign in again without losing the existing job ID.
         // clearAuth() is reserved for explicit sign-out because it forgets jobs.
@@ -979,6 +988,32 @@
     ui.percentage.textContent = 'Stopped';
   }
 
+  // Phones drop connections, switch networks and pause background tabs, so a
+  // single failed request must not discard a long upload or stop status checks.
+  // Only idempotent requests are retried: part signing, part uploads (S3
+  // overwrites a re-sent part), upload completion and status reads. Analysis
+  // submission is never retried because the server cannot deduplicate it.
+  const RETRY_DELAYS_MS = [1000, 3000, 8000, 20000];
+  function pause(ms, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) { reject(Error('Request cancelled.')); return; }
+      const stop = () => { clearTimeout(timer); reject(Error('Request cancelled.')); };
+      const timer = setTimeout(() => { signal?.removeEventListener('abort', stop); resolve(); }, ms);
+      signal?.addEventListener('abort', stop, { once: true });
+    });
+  }
+  async function withRetry(task, signal, onRetry) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await task();
+      } catch (error) {
+        if (signal?.aborted || !error?.transient || attempt >= RETRY_DELAYS_MS.length) throw error;
+        onRetry?.(attempt + 1);
+        await pause(RETRY_DELAYS_MS[attempt], signal);
+      }
+    }
+  }
+
   async function uploadMultipart(upload, signal, sourceFile) {
     const partSize = Number(upload.part_size_bytes);
     const partCount = Number(upload.part_count);
@@ -991,28 +1026,57 @@
     let nextPart = 1;
     let uploadedBytes = 0;
     progress('Uploading to private storage', 0, '0 of ' + partCount + ' parts uploaded.', 'upload');
-    async function worker() {
-      while (nextPart <= partCount) {
-        const partNumber = nextPart++;
-        const signed = await api('/uploads/part', {
-          method: 'POST', body: { video_id: upload.video_id, part_number: partNumber }, signal
+    let stopped = false;
+    async function sendPart(partNumber) {
+      // Sign every attempt: a retry after a paused tab may outlive the URL.
+      const signed = await api('/uploads/part', {
+        method: 'POST', body: { video_id: upload.video_id, part_number: partNumber }, signal
+      });
+      const target = new URL(signed.url);
+      if (target.protocol !== 'https:') throw Error('The upload URL is not secure.');
+      const start = (partNumber - 1) * partSize;
+      const end = Math.min(partNumber * partSize, sourceFile.size);
+      let response;
+      try {
+        response = await fetch(target.toString(), {
+          method: 'PUT', body: sourceFile.slice(start, end), signal
         });
-        const target = new URL(signed.url);
-        if (target.protocol !== 'https:') throw Error('The upload URL is not secure.');
-        const start = (partNumber - 1) * partSize;
-        const end = Math.min(partNumber * partSize, sourceFile.size);
-        let response;
+      } catch (error) {
+        if (signal.aborted) throw error;
+        const failure = Error('The connection to private video storage was interrupted. Your video is still selected. Check your connection and try again; if it continues, report it through Feedback.');
+        failure.transient = true;
+        throw failure;
+      }
+      if (!response.ok) {
+        // Includes an expired signature or S3's slow-socket timeout; the next
+        // attempt re-signs and re-sends the same bytes.
+        const failure = Error('Part of the video could not be uploaded. Check your connection and try again.');
+        failure.transient = true;
+        throw failure;
+      }
+      const etag = response.headers.get('ETag');
+      if (!etag) throw Error('The upload could not be verified. Please try again or report the problem through Feedback.');
+      return { etag, bytes: end - start };
+    }
+    async function worker() {
+      while (!stopped && nextPart <= partCount) {
+        const partNumber = nextPart++;
+        let sent;
         try {
-          response = await fetch(target.toString(), {
-            method: 'PUT', body: sourceFile.slice(start, end), signal
+          sent = await withRetry(() => sendPart(partNumber), signal, attempt => {
+            if (!stopped) progress('Uploading to private storage', uploadedBytes / sourceFile.size * 100,
+              'Connection interrupted. Retrying part ' + partNumber + ' (attempt ' + (attempt + 1) + ')…', 'upload');
           });
         } catch (error) {
-          if (signal.aborted) throw error;
-          throw Error('The connection to private video storage was interrupted. Your video is still selected. Check your connection and try again; if it continues, report it through Feedback.');
+          // Stop the other parallel workers too: the upload is about to be
+          // discarded, so further parts would only waste the visitor's data.
+          stopped = true;
+          throw error;
         }
-        if (!response.ok) throw Error('Part of the video could not be uploaded. Check your connection and try again.');
-        const etag = response.headers.get('ETag');
-        if (!etag) throw Error('The upload could not be verified. Please try again or report the problem through Feedback.');
+        if (stopped) return;
+        const { etag } = sent;
+        const end = Math.min(partNumber * partSize, sourceFile.size);
+        const start = (partNumber - 1) * partSize;
         parts.push({ part_number: partNumber, etag });
         uploadedBytes += end - start;
         progress('Uploading to private storage', uploadedBytes / sourceFile.size * 100,
@@ -1031,7 +1095,8 @@
     const owner = authIdentity();
     while (Date.now() < deadline) {
       if (signal.aborted) throw Error('Upload cancelled.');
-      const job = await api('/analysis/jobs/' + encodeURIComponent(jobId), { signal });
+      const job = await withRetry(() => api('/analysis/jobs/' + encodeURIComponent(jobId), { signal }), signal,
+        () => progress('Reconnecting', null, 'The connection dropped while checking your analysis. Retrying automatically…', 'analysis'));
       requireCurrentOwner(owner, signal);
       if (job.job_id !== jobId) throw Error('The status response did not match this analysis. Check its status again.');
       const state = String(job.status || '').toLowerCase();
@@ -1081,7 +1146,7 @@
           }
         };
         progress('Preparing your report', null, 'Your analysis is complete. Opening your private report.', 'report');
-        const report = await api('/reports/' + encodeURIComponent(jobId), { signal });
+        const report = await withRetry(() => api('/reports/' + encodeURIComponent(jobId), { signal }), signal);
         requireReportOwner();
         if (!report.download_url || new URL(report.download_url).protocol !== 'https:') {
           throw Error('The report is complete but a secure download URL is unavailable.');
@@ -1255,9 +1320,10 @@
       window.StrokeSenseRecentAnalyses?.notifySubmitted(upload.video_id, analysisName, 'uploading');
       const parts = await uploadMultipart(upload, abortController.signal, sourceFile);
       progress('Verifying uploaded video', null, 'All parts transferred. Verifying your video before analysis.', 'upload');
-      await api('/uploads/complete', {
+      // Completion is idempotent server-side, so a lost response is retried.
+      await withRetry(() => api('/uploads/complete', {
         method: 'POST', body: { video_id: upload.video_id, parts }, signal: abortController.signal
-      });
+      }), abortController.signal);
       requireCurrentOwner(owner, abortController.signal);
       setCurrentJob(upload.video_id, { status: 'submitting' }, owner);
       render();

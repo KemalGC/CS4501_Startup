@@ -1217,7 +1217,14 @@ test('a private-storage network failure preserves the name and local file withou
   app.choose(new File(['local footage'], 'rowing.mp4', { type: 'video/mp4' }));
   app.element('analysis-name').value = 'My next session';
   app.element('analysis-name').listeners.get('input')();
-  await app.click('run-analysis');
+  const run = app.click('run-analysis');
+  // A persistent failure is retried with backoff before the upload is abandoned.
+  await eventually(() => {
+    for (const delay of [1000, 3000, 8000, 20000]) app.expireTimeouts(delay);
+    return /interrupted/i.test(app.element('upload-feedback').textContent);
+  }, 'The upload never gave up after its retries');
+  await run;
+  assert.equal(app.requests.filter(item => item.options.method === 'PUT').length, 5, 'one attempt plus four retries');
   assert.match(app.element('upload-feedback').textContent, /connection to private video storage was interrupted/i);
   assert.doesNotMatch(app.element('upload-feedback').textContent, /already exists|duplicate|rename/i);
   assert.equal(app.element('analysis-name').value, 'My next session');

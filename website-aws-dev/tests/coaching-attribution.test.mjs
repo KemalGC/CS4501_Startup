@@ -49,3 +49,14 @@ test('presentation cleanup removes only the old repeated flagged-frame caption s
     assert.match(read(path), /presentationHtml\?\.\(/);
   }
 });
+
+test('website and exported reports omit the repeated coach-validation disclaimers', () => {
+  const { presentationHtml } = window.StrokeSenseAutoReportFrame;
+  const before = '<p>Five usable strokes suffice for a short assessment, not coach validation.</p><footer>Experimental analysis, not coach-validated measurement</footer><p>Model feedback requires coaching review.</p><p>Projected 2D measurements.</p>';
+  const after = '<p>Five usable strokes suffice for a short assessment.</p><footer>Experimental analysis</footer><p></p><p>Projected 2D measurements.</p>';
+  assert.equal(presentationHtml(before), after);
+  assert.equal(presentationHtml(after), after);
+  for (const path of ['../index.html', '../feedback/index.html', '../demos/index.html', '../library/index.html', '../admin/index.html']) {
+    assert.doesNotMatch(read(path), /not coach-validated|Model feedback requires coaching review|Review automated feedback with a coach/i);
+  }
+});

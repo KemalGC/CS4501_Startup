@@ -140,6 +140,15 @@
     return typeof html === 'string' ? html.replaceAll(
       'Flagged-stroke context frame; candidate finding, not coach-verified. Motion faults require the surrounding video.</figcaption>',
       'Flagged-stroke context frame.</figcaption>'
+    ).replaceAll(
+      'Five usable strokes suffice for a short assessment, not coach validation.',
+      'Five usable strokes suffice for a short assessment.'
+    ).replaceAll(
+      'Experimental analysis, not coach-validated measurement',
+      'Experimental analysis'
+    ).replaceAll(
+      'Model feedback requires coaching review.',
+      ''
     ) : html;
   }
   window.StrokeSenseAutoReportFrame = { attach, setCoachingAttribution, presentationHtml };

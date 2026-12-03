@@ -312,3 +312,45 @@ html { scroll-padding-top: 24px; }
   .feedback-rating-number { font-size: 1.4rem; min-width: 24px; }
   .feedback-rating-caption { font-size: .9375rem; }
 }
+
+/* Keep non-photographic chrome and cards light in light mode, while
+   preserving the dark-mode palette and image overlays. */
+html[data-theme="light"] .site-footer {
+  background: var(--surface);
+  color: var(--ink);
+  border-top: 1px solid var(--line);
+}
+html[data-theme="light"] .site-footer .brand,
+html[data-theme="light"] .site-footer .brand svg {
+  color: var(--ink);
+}
+html[data-theme="light"] .site-footer .brand span span { color: var(--ocean); }
+html[data-theme="light"] .site-footer p,
+html[data-theme="light"] .footer-bottom { color: var(--muted); }
+html[data-theme="light"] .footer-bottom { border-top-color: var(--line); }
+html[data-theme="light"] .footer-nav a:hover { color: var(--coral-text); }
+html[data-theme="light"] .feature-card:nth-child(2) {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--ink);
+}
+html[data-theme="light"] .feature-card:nth-child(2) p { color: var(--muted); }
+html[data-theme="light"] .feature-card:nth-child(2) .feature-tags span {
+  border-color: var(--line);
+  color: var(--ink);
+}
+html[data-theme="light"] .site-header.solid {
+  background: var(--surface);
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
+}
+html[data-theme="light"] .site-header.solid :is(.brand, .brand svg, .main-nav a, .mobile-nav a, .site-account, .site-account-name) { color: var(--ink); }
+html[data-theme="light"] .site-header.solid .brand span span { color: var(--ocean); }
+html[data-theme="light"] .site-header.solid :is(.theme-toggle, .menu-toggle, .site-signed-in, .site-sign-out) {
+  background: var(--soft);
+  color: var(--ink);
+  border-color: var(--line);
+}
+html[data-theme="light"] .site-header.solid :is(.theme-toggle, .menu-toggle, .site-sign-out):hover { background: var(--soft-blue); }
+html[data-theme="light"] .site-header.solid .site-account-status { color: var(--ocean); border-color: var(--line); background: var(--soft-blue); }
+html[data-theme="light"] .site-header.solid .mobile-nav { background: var(--surface); border-top-color: var(--line); }

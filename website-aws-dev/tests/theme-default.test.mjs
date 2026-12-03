@@ -80,3 +80,15 @@ test('every AWS HTML page has dark initial markup and theme initialization befor
   }
   assert.match(read('assets/site.css'), /html:not\(\[data-theme="light"\]\)\s*\{\s*color-scheme:\s*dark/);
 });
+
+test('light mode gives the footer, solid header, and feature card light surfaces', () => {
+  const css = read('assets/site.css');
+  for (const selector of ['.site-footer', '.site-header.solid', '.feature-card:nth-child(2)']) {
+    const rule = 'html[data-theme="light"] ' + selector + ' {';
+    const start = css.indexOf(rule);
+    assert.ok(start >= 0, selector + ' must have a light-mode rule');
+    const body = css.slice(start + rule.length, css.indexOf('}', start));
+    assert.ok(body.includes('background: var(--surface);'));
+    assert.ok(body.includes('color: var(--ink);'));
+  }
+});

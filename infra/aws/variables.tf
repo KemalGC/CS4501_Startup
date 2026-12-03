@@ -48,6 +48,7 @@ variable "cognito_callback_urls" {
   type = list(string)
   default = [
     "https://strokesense-aws-dev.vercel.app/demos/",
+    "https://strokesense-review.vercel.app/demos/",
     "http://localhost:8000/demos/",
     "http://localhost:3000/demos/",
     "http://localhost:5173/demos/",
@@ -59,6 +60,7 @@ variable "cognito_logout_urls" {
   type = list(string)
   default = [
     "https://strokesense-aws-dev.vercel.app/",
+    "https://strokesense-review.vercel.app/",
     "http://localhost:8000/",
     "http://localhost:3000/",
     "http://localhost:5173/",

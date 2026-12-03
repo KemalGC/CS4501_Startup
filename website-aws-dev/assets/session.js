@@ -177,6 +177,20 @@
     } catch (_) {}
     announce(reason);
   }
+  // Deliberate sign-out must also clear Cognito's hosted browser cookie.
+  // Never redirect for automatic token expiry or API authorization failures.
+  function endHostedSession() {
+    if (!domain || !clientId || !window.location?.origin || typeof window.location.replace !== 'function') return;
+    const url = new URL(domain + '/logout');
+    url.searchParams.set('client_id', clientId);
+    // Use the app's registered, same-origin root, not a caller-provided URL.
+    url.searchParams.set('logout_uri', window.location.origin + '/');
+    window.location.replace(url.toString());
+  }
+  function signOut() {
+    clear();
+    endHostedSession();
+  }
   function invalidate(accessToken) {
     // A late response for an earlier sign-in must not sign out a new account.
     if (memory?.accessToken === accessToken) clear({ reason: 'expired', forgetJob: false });
@@ -255,5 +269,5 @@
   window.addEventListener('focus', () => { void ensure(); });
   window.addEventListener('pageshow', () => { void ensure(); });
   const ready = Promise.resolve().then(ensure);
-  window.StrokeSenseSession = Object.freeze({ get, ensure, saveTokens, clear, invalidate, user, identity, setDisplayName, displayNameCooldownMs, ready });
+  window.StrokeSenseSession = Object.freeze({ get, ensure, saveTokens, clear, signOut, endHostedSession, invalidate, user, identity, setDisplayName, displayNameCooldownMs, ready });
 })();

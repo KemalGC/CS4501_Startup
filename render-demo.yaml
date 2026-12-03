@@ -6,7 +6,7 @@ services:
     name: strokesense-dev-analysis-demo
     runtime: python
     repo: https://github.com/KemalGC/CS4501_Startup
-    branch: main
+    branch: dev-consolidated
     rootDir: strokesense
     plan: 2c-4g
     region: virginia

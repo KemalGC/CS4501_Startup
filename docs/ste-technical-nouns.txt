@@ -1,0 +1,12 @@
+# ASD-STE100 technical nouns and verbs for StrokeSense (Rules 1.5-1.12).
+# Used by the ste100 skill: ste_check.py FILE --tech docs/ste-technical-nouns.txt
+strokesense rower rowers rowing crew boat boats seat seats stroke strokes catch drive finish recovery slide layback swing blade launch bank water athletes coach coaches coaching cue cues o'clock spm erg
+video videos clip clips frame frames camera skeleton skeletons body angle angles hips knees legs shins shoulders elbows arms joint
+pose tracking track tracks offset median mean absolute ratio rhythm rate timing phase phases flag flags fault faults severity consistency score coverage threshold thresholds whiskers bar chart metric target precision latency estimation segmentation kinematics continuity gate selection
+analysis analyses analyzer demo demos report reports summary feedback rating comment account accounts guest visitors user users sign-in page site website browser header gallery card cards table section folder file files link links upload uploads label labels id ids status job jobs session routing history library preview template study reviewer
+llm model prototype mock-up benchmark snapshot development deployment deployments repository branch branches sync configuration blueprints infrastructure pipeline worker lambda reconciliation api cloud bills packages detector tests test unit validation validator verification documentation documents project proposal criteria startup contract policy operator operators roadmap architecture identity plane control
+python macos linux windows powershell docker ffmpeg terraform vercel render eventbridge google qwen unsplash sports2d yolo11-pose onnx aws cpu gpu gib vcpu webm mp4 mov html json fps ram utc premium studio
+day days month months week hour hours minute minutes second seconds milliseconds ms december november degrees
+cents cost costs processing injuries screenshots photos images output input cv
+annotated logo markers map computer boxes text version services rule rules rule-based refresh clicked signed stored public
+mock-up

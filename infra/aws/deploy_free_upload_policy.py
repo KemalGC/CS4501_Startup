@@ -50,7 +50,7 @@ def verified_package(package: Path) -> str:
     with zipfile.ZipFile(package) as archive:
         core = archive.read("aws_app/core.py")
     require(b"per-video-v1" in core and b"per_video" in core,
-            "This ZIP and checkout do not contain the per-video policy. Pull the current aws-dev source and rebuild.")
+            "This ZIP and checkout do not contain the per-video policy. Pull the current main source and rebuild.")
     return digest
 
 

@@ -25,7 +25,7 @@ rollout requires a verified new CPU image.
 
 ## Rollout
 
-    git pull --ff-only origin aws-dev
+    git pull --ff-only origin main
     & .\infra\aws\build_lambda.ps1
     python .\infra\aws\deploy_guest_demo.py --mode Deploy --profile strokesense-admin
 

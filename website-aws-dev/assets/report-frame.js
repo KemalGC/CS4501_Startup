@@ -18,6 +18,10 @@
     body > section[style] { background: var(--card) !important; color: var(--ink); border-color: var(--line) !important; }
     .llm-coaching { background: var(--bg); color: var(--ink); }
     .llm-provenance { color: var(--muted); }
+    @media (max-width: 600px) {
+      body { font-size: 15px; line-height: 1.5; }
+      .kpis div span, .m span, .pct, figcaption, footer { font-size: 12px; }
+    }
   `;
 
   if (typeof document !== 'undefined') document.addEventListener('strokesense:theme-changed', () => {

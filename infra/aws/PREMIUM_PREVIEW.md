@@ -67,7 +67,7 @@ result. `Check` does not run the local benchmarks or perform a registry login.
 
 ## Deploy
 
-After updating the existing `aws-dev` checkout and refreshing the existing AWS
+After updating the existing `main` checkout and refreshing the existing AWS
 profile if needed, use the same arguments with `-Mode Deploy`:
 
 ```powershell

@@ -75,12 +75,12 @@ StrokeSense recorded **23.2% lower median processing time** and **22.8% lower es
 
 | Branch | Responsibility |
 | --- | --- |
-| `main` | Consolidated project source and public documentation |
-| `dev-consolidated` | Integrated development snapshot, synchronized with `main` and `aws-dev` |
-| `aws-dev` | Active development and deployment source for the AWS-backed Vercel analyzer |
+| `main` | Canonical development and deployment branch: project source, public documentation, CI, and the production source for the AWS-backed Vercel analyzer |
+| `aws-dev` | Legacy mirror of `main`, kept in sync temporarily; do not develop or deploy from it |
+| `dev-consolidated` | Integration branch: feature PRs land here first to be verified (CI and Render demo), then `dev-consolidated` is merged into `main` |
 | `strokesense-render-live` | Separate legacy Render analysis service configuration |
 
-The public Vercel project `strokesense-review` uses `website-aws-dev/` from `aws-dev`. The reviewer study remains separate. Legacy Render code and blueprints are retained for their respective services; the public analyzer no longer depends on Render for its AWS analysis workflow. Branch synchronization does not migrate videos, reports, or reviewer data. Do not deploy a separate Render service, provision AWS infrastructure or enable paid compute without operator approval.
+The public Vercel project `strokesense-review` uses `website-aws-dev/` from `main`. Open feature pull requests against `dev-consolidated`, verify there, then promote to `main`; CI runs on both. The reviewer study remains separate. Legacy Render code and blueprints are retained for their respective services; the public analyzer no longer depends on Render for its AWS analysis workflow. Branch synchronization does not migrate videos, reports, or reviewer data. Do not deploy a separate Render service, provision AWS infrastructure or enable paid compute without operator approval.
 
 | Directory | Purpose |
 | --- | --- |

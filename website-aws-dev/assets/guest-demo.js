@@ -132,13 +132,16 @@
       });
     } catch (error) {
       if (signal.aborted) throw error;
-      throw Error('Could not reach the free demo service. Check your connection and select Try the demo video to reconnect.');
+      const failure = Error('Could not reach the free demo service. Check your connection and select Try the demo video to reconnect.');
+      failure.transient = true;
+      throw failure;
     }
     if (!response.ok) {
       const error = Error(response.status === 429
         ? 'The free demo is busy or has reached its daily or monthly limit. Please try again later.'
         : 'The free demo service returned HTTP ' + response.status + '. Select Try the demo video to reconnect.');
       error.status = response.status;
+      error.transient = response.status >= 500 || response.status === 429;
       throw error;
     }
     let data;
@@ -382,6 +385,7 @@
     status.textContent = 'Your saved demo is ready.';
     return true;
   }
+  const GUEST_RETRY_DELAYS_MS = [2000, 5000, 10000, 20000, 30000];
   function sleep(ms, signal) {
     return new Promise((resolve, reject) => {
       if (signal.aborted) { reject(Error('Demo check stopped.')); return; }
@@ -405,8 +409,12 @@
     try {
       // Refresh/reopen is read-only; only an explicit start may submit work.
       let data = await request('GET', signal, token);
-      if (allowSubmit && ['ready', 'uploaded'].includes(data.status)) data = await request('POST', signal, token);
+      // POST also resumes a run whose server-side sample copy stalled earlier;
+      // the server only retries once no earlier request can still finish it.
+      const resumable = state => ['uploading', 'uploaded'].includes(state);
+      if (allowSubmit && (data.status === 'ready' || resumable(data.status))) data = await request('POST', signal, token);
       const deadline = Date.now() + 90 * 60 * 1000;
+      let transientFailures = 0;
       while (Date.now() < deadline) {
         if (data.status === 'succeeded') {
           await showReport(data, signal, token);
@@ -435,10 +443,16 @@
         await sleep((active ? 2500 : 5000) + Math.floor(Math.random() * 1500), signal);
         try {
           data = await request('GET', signal, token);
-          if (allowSubmit && data.status === 'uploaded') data = await request('POST', signal, token);
+          if (allowSubmit && resumable(data.status)) data = await request('POST', signal, token);
+          transientFailures = 0;
         } catch (error) {
-          if (error.status !== 429) throw error;
-          await sleep(10000, signal);
+          // A phone switching networks or a brief server error must not end a
+          // run that is still processing. GET and the same-token POST are both
+          // idempotent. Give up only after a sustained outage.
+          if (!error?.transient || transientFailures >= GUEST_RETRY_DELAYS_MS.length) throw error;
+          status.textContent = 'Connection interrupted. Reconnecting to your demo automatically…';
+          await sleep(error.status === 429 ? 10000 : GUEST_RETRY_DELAYS_MS[transientFailures], signal);
+          transientFailures += 1;
         }
       }
       throw Error('The sample is still processing. Select Try the demo video to check again.');

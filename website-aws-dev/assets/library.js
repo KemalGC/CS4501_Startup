@@ -445,10 +445,13 @@
 
     const actions = node('div', 'library-card-actions');
     const state = String(job.status || '').toLowerCase();
+    // Unstarted and unfinished uploads link to the analyzer, which offers
+    // Start uploaded analysis or Discard; they are removed if left there.
     const canOpen = state === 'succeeded' ? reportAvailable(job)
-      : ['submitted', 'pending', 'runnable', 'starting', 'running', 'submitting'].includes(state);
+      : ['submitted', 'pending', 'runnable', 'starting', 'running', 'submitting', 'uploading', 'uploaded'].includes(state);
     if (canOpen) {
-      const link = node('a', 'pill pill-coral', state === 'succeeded' ? 'Open report' : 'Check progress');
+      const link = node('a', 'pill pill-coral', state === 'succeeded' ? 'Open report'
+        : state === 'uploaded' ? 'Continue analysis' : 'Check progress');
       link.href = '/demos/?job=' + encodeURIComponent(job.job_id);
       actions.appendChild(link);
       if (state === 'succeeded') {
@@ -461,7 +464,8 @@
       actions.appendChild(node('span', 'library-action-note',
         state === 'succeeded'
           ? 'The report may have expired or been removed. Your history remains here.'
-          : 'No available report for this analysis.'));
+          : state === 'aborted' ? 'This upload was cancelled or expired before analysis, so no report was created.'
+            : 'No available report for this analysis.'));
     }
     if (job.video_available === false && !['uploading', 'uploaded'].includes(state)) {
       actions.appendChild(node('span', 'library-action-note', 'Original video no longer available.'));

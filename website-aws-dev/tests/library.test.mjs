@@ -470,3 +470,82 @@ test('queued S3 cleanup is reported accurately and the item disappears', async (
   assert.equal(page.requests.length, 3);
   assert.match(page.elements.get('library-notice').textContent, /media files are being deleted/);
 });
+
+
+test('unfinished owner upload can be cancelled and permanently deleted from history', async () => {
+  const page = makePage({ responses: [
+    { payload: { jobs: [{ job_id: JOB_A, status: 'uploading', filename: 'stuck.mp4', video_available: false },
+      { job_id: JOB_B, status: 'succeeded', filename: 'keep.mp4' }] } },
+    { payload: { video_id: JOB_A, status: 'aborted' } },
+    { payload: { job_id: JOB_A, status: 'deleted' } },
+    { payload: { jobs: [{ job_id: JOB_B, status: 'succeeded', filename: 'keep.mp4' }] } }
+  ] });
+  await page.settle();
+  const card = page.elements.get('library-list').children[0];
+  assert.doesNotMatch(card.textContent, /Original video no longer available/);
+  walk(card).find(item => item.tagName === 'button' && item.textContent === 'Delete analysis').click();
+  await page.settle();
+  assert.equal(page.requests.length, 4);
+  assert.equal(new URL(page.requests[1].url).pathname, '/uploads/abort');
+  assert.equal(page.requests[1].options.headers.Authorization, 'Bearer private-access-token');
+  assert.equal(JSON.parse(page.requests[1].options.body).video_id, JOB_A);
+  assert.equal(new URL(page.requests[2].url).pathname, '/analysis/jobs/' + JOB_A + '/delete');
+  assert.equal(page.elements.get('library-list').children.length, 1);
+  assert.match(page.elements.get('library-list').textContent, /keep.mp4/);
+});
+
+test('upload cancellation racing with submission does not delete an active job', async () => {
+  const page = makePage({ responses: [
+    { payload: { jobs: [{ job_id: JOB_A, status: 'uploaded' }] } },
+    { status: 409 },
+    { payload: { jobs: [{ job_id: JOB_A, status: 'running' }] } }
+  ] });
+  await page.settle();
+  walk(page.elements.get('library-list').children[0])
+    .find(item => item.tagName === 'button' && item.textContent === 'Delete analysis').click();
+  await page.settle();
+  assert.equal(page.requests.length, 3);
+  assert.equal(page.requests.some(r => new URL(r.url).pathname.endsWith('/delete')), false);
+  assert.match(page.elements.get('library-notice').textContent, /No deletion was performed/);
+});
+
+test('account switch during upload cancellation prevents subsequent deletion', async () => {
+  let finish;
+  const page = makePage({ responses: [
+    { payload: { jobs: [{ job_id: JOB_A, status: 'uploading' }] } },
+    () => new Promise(resolve => { finish = resolve; })
+  ] });
+  await page.settle();
+  walk(page.elements.get('library-list').children[0])
+    .find(item => item.tagName === 'button' && item.textContent === 'Delete analysis').click();
+  await page.settle();
+  page.signOut();
+  finish({ payload: { video_id: JOB_A, status: 'aborted' } });
+  await page.settle();
+  assert.equal(page.requests.length, 2);
+  assert.equal(page.elements.get('library-list').hidden, true);
+});
+
+test('history reconciles submitted records with terminal Batch state before rendering', async () => {
+  const page = makePage({ responses: [
+    { payload: { jobs: [{ job_id: JOB_A, status: 'submitted' }] } },
+    { payload: { job_id: JOB_A, status: 'failed' } }
+  ] });
+  await page.settle();
+  assert.equal(new URL(page.requests[1].url).pathname, '/analysis/jobs/' + JOB_A);
+  assert.equal(page.requests[1].options.method, 'GET');
+  const card = page.elements.get('library-list').children[0];
+  assert.match(card.textContent, /Analysis failed/);
+  assert.ok(walk(card).find(item => item.tagName === 'button' && item.textContent === 'Delete analysis'));
+});
+
+test('status refresh errors retain the active record rather than falsely declaring it deletable', async () => {
+  const page = makePage({ responses: [
+    { payload: { jobs: [{ job_id: JOB_A, status: 'submitted' }] } },
+    { status: 503 }
+  ] });
+  await page.settle();
+  const card = page.elements.get('library-list').children[0];
+  assert.match(card.textContent, /In progress/);
+  assert.equal(walk(card).some(item => item.textContent === 'Delete analysis'), false);
+});

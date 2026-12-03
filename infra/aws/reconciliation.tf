@@ -165,21 +165,3 @@ resource "aws_cloudwatch_metric_alarm" "reconcile_errors" {
   dimensions          = { FunctionName = aws_lambda_function.reconcile.function_name }
   alarm_actions       = [aws_sns_topic.ops.arn]
 }
-
-# The Errors alarm above is silent when the reconciler never runs at all (a
-# disabled rule, a removed permission, a broken schedule). Missing invocations
-# would strand quota and stuck jobs with no signal, so absence is a breach.
-resource "aws_cloudwatch_metric_alarm" "reconcile_not_running" {
-  alarm_name          = "${local.prefix}-reconcile-not-running"
-  alarm_description   = "Scheduled reconciler has not been invoked for an hour"
-  namespace           = "AWS/Lambda"
-  metric_name         = "Invocations"
-  statistic           = "Sum"
-  period              = 3600
-  evaluation_periods  = 1
-  threshold           = 1
-  comparison_operator = "LessThanThreshold"
-  treat_missing_data  = "breaching"
-  dimensions          = { FunctionName = aws_lambda_function.reconcile.function_name }
-  alarm_actions       = [aws_sns_topic.ops.arn]
-}

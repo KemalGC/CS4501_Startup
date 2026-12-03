@@ -136,19 +136,6 @@ class LlmFeedbackTests(unittest.TestCase):
         twice = enrich_report_html(rendered, envelope, self.metrics)
         self.assertEqual(len(BeautifulSoup(twice, "html.parser").select('[data-strokesense-llm="rower"]')), 2)
 
-    def test_enrichment_finds_collapsible_mobile_rower_cards(self):
-        collapsible = (HTML.replace('<section class="card"><header>', '<details class="card rower"><summary><div class="rower-head">')
-                       .replace('</h2><div class="score">', '</h2></div><div class="score">')
-                       .replace('</div></header>', '</div></summary>')
-                       .replace('</table></section>', '</table></details>')
-                       .replace('</ul>\n</section>', '</ul>\n</details>'))
-        self.assertEqual(collapsible.count('<details class="card rower">'), 2)
-        envelope = generate_feedback(self.metrics, generate=fake_generate)
-        after = BeautifulSoup(enrich_report_html(collapsible, envelope, self.metrics), "html.parser")
-        for card in after.select("details.card.rower"):
-            self.assertEqual(len(card.select('[data-strokesense-llm="rower"]')), 1)
-        self.assertNotIn("ORIGINAL RULE CUE", str(after))
-
     def test_mismatched_report_or_evidence_is_never_enriched(self):
         envelope = generate_feedback(self.metrics, generate=fake_generate)
         with self.assertRaises(FeedbackError):

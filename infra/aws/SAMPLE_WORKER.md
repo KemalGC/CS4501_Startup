@@ -32,7 +32,7 @@ A byte-identical copy of the public sample can reuse the same public bundle.
 
 ## Prepare and deploy
 
-Start Docker Desktop in Linux mode and update the clean aws-dev checkout.
+Start Docker Desktop in Linux mode and update the clean `main` checkout.
 
     python infra/aws/deploy_sample_worker.py --mode Prepare
     python infra/aws/deploy_sample_worker.py --mode Check --profile strokesense-admin

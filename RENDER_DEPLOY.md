@@ -12,7 +12,7 @@ See `EIGHTS_STUDY.md` for the curated package and normal-library import.
 ## Create the service with the Blueprint
 
 In Render choose New > Blueprint, connect KemalGC/CS4501_Startup, select branch
-`dev-consolidated`, and use `render.yaml` in the repository root. Review the paid
+`main`, and use `render.yaml` in the repository root. Review the paid
 service/disk cost shown by Render before confirming. Do not create another
 service if one is already being provisioned through the connected Render app.
 

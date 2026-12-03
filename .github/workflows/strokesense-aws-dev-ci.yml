@@ -2,9 +2,9 @@ name: StrokeSense AWS Development Checks
 
 on:
   push:
-    branches: [aws-dev]
+    branches: [main, aws-dev]
   pull_request:
-    branches: [aws-dev]
+    branches: [main, aws-dev]
 
 # Static validation only. No AWS credentials, terraform plan/apply, image push,
 # deployment, or paid resources may be invoked by this workflow.

@@ -26,12 +26,16 @@ function browser({ local = new Map(), tab = new Map(), fetcher = async () => { t
   const listeners = new Map();
   const events = [];
   const calls = [];
+  const navigation = [];
   const localStorage = blocked ? {
     getItem() { throw Error('Blocked storage'); }, setItem() { throw Error('Blocked storage'); }, removeItem() { throw Error('Blocked storage'); }
   } : storage(local);
   const window = {
     STROKESENSE_AWS_CONFIG: { cognitoDomain: domain, cognitoClientId: 'public-client' },
-    localStorage, navigator: { locks }, location: { pathname: '/feedback/' },
+    localStorage, navigator: { locks }, location: {
+      pathname: '/feedback/', origin: 'https://strokesense-review.vercel.app',
+      replace(value) { navigation.push(value); }
+    },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);
@@ -48,11 +52,44 @@ function browser({ local = new Map(), tab = new Map(), fetcher = async () => { t
   };
   runInNewContext(source, context);
   return {
-    session: window.StrokeSenseSession, window, local, tab, calls, events, context,
+    session: window.StrokeSenseSession, window, local, tab, calls, events, context, navigation,
     advance(ms) { now += ms; },
     storageEvent(newValue) { window.dispatchEvent({ type: 'storage', key: AUTH_KEY, newValue }); }
   };
 }
+
+test('explicit logout clears local state and ends the hosted session without starting OAuth again', async () => {
+  const page = browser();
+  await page.session.ready;
+  page.session.saveTokens({ access_token: 'access-one', id_token: idToken, refresh_token: 'refresh-one', expires_in: 3600 });
+  page.tab.set('strokesense-aws-dev-pkce', 'pending');
+  page.session.signOut();
+  assert.equal(page.session.get(), null);
+  assert.equal(page.local.has(AUTH_KEY), false);
+  assert.equal(page.tab.has(AUTH_KEY), false);
+  assert.equal(page.tab.has('strokesense-aws-dev-pkce'), false);
+  assert.equal(page.navigation.length, 1);
+  const logout = new URL(page.navigation[0]);
+  assert.equal(logout.origin, domain);
+  assert.equal(logout.pathname, '/logout');
+  assert.equal(logout.searchParams.get('client_id'), 'public-client');
+  assert.equal(logout.searchParams.get('logout_uri'), 'https://strokesense-review.vercel.app/');
+  assert.equal(logout.searchParams.has('redirect_uri'), false);
+  const reload = browser({ local: page.local, tab: page.tab });
+  await reload.session.ready;
+  assert.equal(reload.session.get(), null);
+  assert.equal(reload.calls.length, 0);
+  assert.equal(reload.navigation.length, 0);
+});
+
+test('automatic session invalidation does not redirect', async () => {
+  const page = browser();
+  await page.session.ready;
+  page.session.saveTokens({ access_token: 'access-one', id_token: idToken, expires_in: 3600 });
+  page.session.invalidate('access-one');
+  assert.equal(page.session.get(), null);
+  assert.equal(page.navigation.length, 0);
+});
 
 test('a remembered account survives a reload or a new tab without a Google redirect or token request', async () => {
   const first = browser();
@@ -237,4 +274,155 @@ test('header presents the account name as text, returns sign-in to the current p
   assert.equal(elements.get('site-account-name').textContent, '');
   assert.equal(elements.get('site-signed-in').hidden, true);
   assert.equal(elements.get('site-account-status').hidden, true);
+});
+
+
+test('display name survives reload, is scoped to stable account identity, and can reset', async () => {
+  const first = browser();
+  await first.session.ready;
+  first.session.saveTokens({access_token:'one',id_token:idToken,expires_in:3600});
+  const owner = first.session.identity();
+  first.session.setDisplayName('  New   display name  ');
+  assert.equal(first.session.user().name,'New display name');
+  assert.equal(first.session.identity(),owner);
+  assert.equal(first.session.user().email,'owner@example.com');
+  assert.equal(first.session.displayNameCooldownMs(),600000);
+  assert.equal(first.session.setDisplayName('New display name'),false,'unchanged save is not a new change');
+  assert.throws(()=>first.session.setDisplayName('Too soon'),/600 seconds/);
+  assert.throws(()=>first.session.setDisplayName(null),/600 seconds/);
+  assert.throws(()=>first.session.setDisplayName('  '),/1–60/);
+  assert.throws(()=>first.session.setDisplayName('a'.repeat(61)),/1–60/);
+  assert.throws(()=>first.session.setDisplayName('bad\nname'),/1–60/);
+  const second = browser({local:first.local});
+  await second.session.ready;
+  assert.equal(second.session.user().name,'New display name');
+  second.session.saveTokens({access_token:'two',id_token:jwt({sub:'owner-2',name:'Other account'}),expires_in:3600});
+  assert.equal(second.session.user().name,'Other account');
+  second.session.saveTokens({access_token:'three',id_token:idToken,expires_in:3600});
+  assert.equal(second.session.user().name,'New display name');
+  assert.equal(second.session.displayNameCooldownMs(),600000);
+  second.advance(599999);
+  assert.equal(second.session.displayNameCooldownMs(),1);
+  assert.throws(()=>second.session.setDisplayName(null),/1 seconds/);
+  second.advance(1);
+  assert.equal(second.session.displayNameCooldownMs(),0);
+  assert.equal(second.session.setDisplayName(null),true);
+  assert.equal(second.session.user().name,'Kemal Çortuk');
+  assert.equal(second.session.displayNameCooldownMs(),600000);
+  assert.throws(()=>second.session.setDisplayName('Too soon after reset'),/600 seconds/);
+  second.advance(600000);
+  assert.equal(second.session.setDisplayName('Third name'),true);
+  assert.equal(second.session.user().name,'Third name');
+  second.session.clear();
+  assert.throws(()=>second.session.setDisplayName('No account'),/Sign in again/);
+});
+
+
+test('legacy display names are preserved and the first new change starts a browser/account-scoped cooldown', async () => {
+  const page = browser();
+  await page.session.ready;
+  page.session.saveTokens({access_token:'one',id_token:idToken,expires_in:3600});
+  const identity = page.session.identity();
+  const key = 'strokesense.display-name.v1.' + encodeURIComponent(domain + '/public-client/' + identity);
+  page.local.set(key,'Previously saved name');
+  assert.equal(page.session.user().name,'Previously saved name');
+  assert.equal(page.session.displayNameCooldownMs(),0);
+  assert.equal(page.session.setDisplayName('Next name'),true);
+  page.session.clear();
+  page.session.saveTokens({access_token:'again',id_token:idToken,expires_in:3600});
+  assert.equal(page.session.displayNameCooldownMs(),600000);
+  assert.throws(()=>page.session.setDisplayName('No bypass'),/600 seconds/);
+});
+
+test('a clock moved backwards after a name change never locks editing for longer than one cooldown', async () => {
+  const page = browser();
+  await page.session.ready;
+  page.session.saveTokens({access_token:'one',id_token:idToken,expires_in:3600});
+  assert.equal(page.session.setDisplayName('Named on a fast clock'),true);
+  page.advance(-3 * 24 * 60 * 60 * 1000);
+  assert.equal(page.session.displayNameCooldownMs(),600000);
+  assert.throws(()=>page.session.setDisplayName('Too soon'),/600 seconds/);
+});
+
+test('header initials keep whole emoji and astral characters from editable names', async () => {
+  const page = browser();
+  await page.session.ready;
+  const elements = new Map();
+  class Element {
+    constructor() { this.handlers = new Map(); this.attributes = new Map(); this.textContent = ''; this.hidden = false; }
+    addEventListener(type, fn) { this.handlers.set(type, fn); }
+    setAttribute(key, value) { this.attributes.set(key, value); }
+    removeAttribute(key) { this.attributes.delete(key); }
+  }
+  page.context.document = { getElementById(id) {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  } };
+  runInNewContext(headerSource, page.context);
+  page.session.saveTokens({access_token:'one',id_token:idToken,expires_in:3600});
+  page.session.setDisplayName('🚣 𝒩ate');
+  const initials = elements.get('site-account-avatar').textContent;
+  assert.equal(initials, '🚣𝒩');
+  assert.ok(!/[\uD800-\uDFFF]/u.test(initials.replace(/\p{Extended_Pictographic}|𝒩/gu, '')), 'no lone surrogate halves');
+});
+
+test('the profile dialog reopens, shows a countdown, unlocks, and can save repeatedly', async () => {
+  const page = browser();
+  await page.session.ready;
+  page.session.saveTokens({access_token:'one',id_token:idToken,expires_in:3600});
+  const elements = new Map();
+  class Element {
+    constructor() { this.handlers=new Map(); this.attributes=new Map(); this.textContent=''; this.hidden=false; this.open=false; }
+    addEventListener(type, fn) { this.handlers.set(type,fn); }
+    setAttribute(key,value) { this.attributes.set(key,value); }
+    removeAttribute(key) { this.attributes.delete(key); }
+    showModal() { assert.equal(this.open,false); this.open=true; }
+    close() { this.open=false; this.handlers.get('close')?.(); }
+    focus() {}
+    select() {}
+  }
+  const el = id => {
+    if (!elements.has(id)) elements.set(id,new Element());
+    return elements.get(id);
+  };
+  let timer = null;
+  page.context.document = { getElementById: el };
+  page.context.setTimeout = fn => { timer=fn; return 1; };
+  page.context.clearTimeout = () => { timer=null; };
+  runInNewContext(headerSource,page.context);
+  const name=el('site-account-name'), dialog=el('site-profile-dialog'), input=el('site-profile-name'),
+    submit=el('site-profile-form').handlers.get('submit'), save=el('site-profile-save'), reset=el('site-profile-reset'),
+    notice=el('site-profile-cooldown');
+  // The display name is not coupled to analysis activity.
+  page.window.StrokeSenseHeader.setBusy(true);
+  assert.equal(name.disabled,false);
+  name.handlers.get('click')();
+  assert.equal(dialog.open,true);
+  input.value='First new name';
+  submit({preventDefault(){}});
+  assert.equal(dialog.open,false);
+  assert.equal(name.textContent,'First new name');
+  name.handlers.get('click')();
+  assert.equal(dialog.open,true);
+  assert.equal(save.disabled,true);
+  assert.equal(reset.disabled,true);
+  assert.equal(input.disabled,true);
+  assert.match(notice.textContent,/10:00/);
+  page.advance(599000);
+  timer();
+  assert.match(notice.textContent,/0:01/);
+  page.advance(1000);
+  timer();
+  assert.equal(save.disabled,false);
+  assert.equal(reset.disabled,false);
+  assert.equal(input.disabled,false);
+  assert.match(notice.textContent,/now/);
+  input.value='Second new name';
+  submit({preventDefault(){}});
+  assert.equal(name.textContent,'Second new name');
+  assert.equal(dialog.open,false);
+  name.handlers.get('click')();
+  assert.match(notice.textContent,/10:00/);
+  dialog.close();
+  assert.equal(timer,null);
 });

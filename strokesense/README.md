@@ -1220,7 +1220,7 @@ LLM provider call was performed as part of this design-only increment.**
 
 ### Native browser import returns HTTP 403 (issue #88)
 
-Start the updated `dev-consolidated` server and check that the banner includes
+Start the updated `main` server and check that the banner includes
 `streaming-150MiB-v2` and `same-origin forms`. After every server restart,
 reload the homepage at the exact host and port you are using before submitting.
 Do not resubmit an old `/upload` page: its CSRF token belongs to the prior process.

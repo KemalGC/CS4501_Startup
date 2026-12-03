@@ -54,13 +54,84 @@
       return value && typeof value === 'object' ? value : {};
     } catch (_) { return {}; }
   }
+  // A display preference is not an identity claim or permission. Key it
+  // to the stable Cognito subject and client, never email or access token.
+  const DISPLAY_NAME_COOLDOWN_MS = 10 * 60 * 1000;
+  function profileKey() {
+    const auth = get();
+    const value = claims(auth);
+    return auth && typeof value.sub === 'string' && value.sub
+      ? 'strokesense.display-name.v2.' + encodeURIComponent(audience + '/' + (value.iss || domain) + '/' + value.sub) : '';
+  }
+  function validDisplayName(value) {
+    if (typeof value !== 'string' || /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(value)) return '';
+    const name = value.trim().replace(/\s+/gu, ' ');
+    return name && [...name].length <= 60 ? name : '';
+  }
+  function legacyProfileKey(key) {
+    return key.replace('strokesense.display-name.v2.', 'strokesense.display-name.v1.');
+  }
+  function profileRecord(key) {
+    if (!key) return { name: null, changedAt: null };
+    const raw = window.localStorage.getItem(key);
+    if (raw !== null) {
+      try {
+        const entry = JSON.parse(raw);
+        if (entry && (entry.name === null || (validDisplayName(entry.name) && entry.name === validDisplayName(entry.name))) &&
+            Number.isSafeInteger(entry.changedAt) && entry.changedAt >= 0) {
+          return { name: entry.name, changedAt: entry.changedAt };
+        }
+      } catch (_) {}
+    }
+    // Keep an existing v1 name, but don't invent a past change timestamp.
+    return { name: validDisplayName(window.localStorage.getItem(legacyProfileKey(key))) || null, changedAt: null };
+  }
+  function remainingCooldown(record, now = Date.now()) {
+    // Cap at one cooldown: if the device clock moved backwards after a change,
+    // the stored timestamp is in the future and would otherwise lock editing
+    // for hours or days instead of ten minutes.
+    return record.changedAt === null ? 0 :
+      Math.min(DISPLAY_NAME_COOLDOWN_MS, Math.max(0, record.changedAt + DISPLAY_NAME_COOLDOWN_MS - now));
+  }
+  function displayNameCooldownMs() {
+    try { return remainingCooldown(profileRecord(profileKey())); } catch (_) { return 0; }
+  }
+  function storedDisplayName() {
+    try { return profileRecord(profileKey()).name || ''; } catch (_) { return ''; }
+  }
+  function setDisplayName(value) {
+    const key = profileKey();
+    if (!key) throw Error('Sign in again to edit your display name.');
+    const name = value === null ? null : validDisplayName(value);
+    if (name === '') throw Error('Enter a display name of 1–60 visible characters.');
+    let record;
+    try { record = profileRecord(key); }
+    catch (_) { throw Error('Your browser blocked saving the display name.'); }
+    // Saving an unchanged value or resetting an already-default name does
+    // not restart the cooldown. Resetting a custom name is a real change.
+    if (name === record.name || (name !== null && name === user().name)) return false;
+    const now = Date.now();
+    const remaining = remainingCooldown(record, now);
+    if (remaining > 0) {
+      const error = Error('You can change your display name again in ' + Math.ceil(remaining / 1000) + ' seconds.');
+      error.code = 'display_name_cooldown';
+      throw error;
+    }
+    // Persist the name and its timestamp together. A reset uses a null name
+    // rather than deleting the timestamp, so the cooldown cannot be skipped
+    // through the ordinary reset, refresh or sign-out flows.
+    try { window.localStorage.setItem(key, JSON.stringify({ name, changedAt: now })); }
+    catch (_) { throw Error('Your browser blocked saving the display name.'); }
+    window.dispatchEvent(new CustomEvent('strokesense:profile-changed'));
+    return true;
+  }
   function user() {
     const value = claims();
     const email = typeof value.email === 'string' ? value.email.slice(0, 254) : '';
     const fullName = typeof value.name === 'string' ? value.name :
       [value.given_name, value.family_name].filter(part => typeof part === 'string').join(' ');
     const name = (fullName.trim() || email.split('@')[0] || 'StrokeSense member').slice(0, 100);
-    return { name, email, sub: typeof value.sub === 'string' ? value.sub : '' };
+    return { name: storedDisplayName() || name, email, sub: typeof value.sub === 'string' ? value.sub : '' };
   }
   function identity(auth = memory) {
     const value = claims(auth);
@@ -108,6 +179,20 @@
       if (forgetJob) sessionStorage.removeItem('strokesense-aws-dev-active-job');
     } catch (_) {}
     announce(reason);
+  }
+  // Deliberate sign-out must also clear Cognito's hosted browser cookie.
+  // Never redirect for automatic token expiry or API authorization failures.
+  function endHostedSession() {
+    if (!domain || !clientId || !window.location?.origin || typeof window.location.replace !== 'function') return;
+    const url = new URL(domain + '/logout');
+    url.searchParams.set('client_id', clientId);
+    // Use the app's registered, same-origin root, not a caller-provided URL.
+    url.searchParams.set('logout_uri', window.location.origin + '/');
+    window.location.replace(url.toString());
+  }
+  function signOut() {
+    clear();
+    endHostedSession();
   }
   function invalidate(accessToken) {
     // A late response for an earlier sign-in must not sign out a new account.
@@ -166,6 +251,11 @@
     return refreshing;
   }
   window.addEventListener('storage', event => {
+    const key = profileKey();
+    if (key && (event.key === key || event.key === legacyProfileKey(key))) {
+      window.dispatchEvent(new CustomEvent('strokesense:profile-changed'));
+      return;
+    }
     if (event.key !== AUTH_KEY && event.key !== null) return;
     generation += 1;
     memory = event.key === AUTH_KEY ? parse(event.newValue) : null;
@@ -182,5 +272,5 @@
   window.addEventListener('focus', () => { void ensure(); });
   window.addEventListener('pageshow', () => { void ensure(); });
   const ready = Promise.resolve().then(ensure);
-  window.StrokeSenseSession = Object.freeze({ get, ensure, saveTokens, clear, invalidate, user, identity, ready });
+  window.StrokeSenseSession = Object.freeze({ get, ensure, saveTokens, clear, signOut, endHostedSession, invalidate, user, identity, setDisplayName, displayNameCooldownMs, ready });
 })();

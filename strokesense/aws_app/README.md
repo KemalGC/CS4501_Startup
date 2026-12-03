@@ -259,8 +259,19 @@ docker build -f Dockerfile.aws-cpu -t strokesense-aws-cpu:dev .
 
 The CPU image installs the existing inference requirements and FFmpeg, bundles
 the pinned 11.85 MB ONNX model after validating its SHA256, and runs an
-unprivileged container. The 1.1 GB local LLM and GPU libraries are intentionally
-excluded from the free tier until separately benchmarked and approved.
+unprivileged container. The updated image also bundles the pinned 1.1 GB
+Qwen2.5-1.5B-Instruct-Q4_K_M model and CPU llama.cpp runtime. No GPU
+libraries or external inference API are required. Pose estimation and
+deterministic measurements run first; a separate, time-bounded Qwen process
+then interprets the measured candidate flags and generates crew and per-rower
+coaching text. Only verified, measurement-grounded output replaces the rule
+cues. Failed, invalid or timed-out enrichment preserves the measured report
+and explicitly identifies it as a rule-based fallback. The report records
+coaching state and successful generation provenance. The offline local
+benchmark must verify real Qwen generation before publishing a new image.
+The existing 2-vCPU/4-GiB free and gated 4-vCPU/8-GiB CPU profiles are unchanged;
+model size and extra processing time can increase ECR and Batch charges.
+Previously deployed images and saved reports are not changed automatically.
 
 Required Batch variables are `STROKESENSE_JOB_ID`,
 `STROKESENSE_USER_HASH`, `STROKESENSE_S3_BUCKET`,
@@ -349,3 +360,17 @@ Before deployment, add AWS emulator/integration tests with
 real S3 presigned multipart signatures, IAM, CORS, JWT enforcement, and
 failure/retry races; verify AWS costs and budget alarms. A successful Docker
 build and real-video inference benchmark are still required.
+
+
+### Fully prepared public demo
+
+For the byte-identical fixed 20-second public rowing sample, the new worker
+bundles a verified, build-time measured report skeleton, metrics, gallery
+and annotated video covering all 200 sampled frames. The updated build also
+prepares six of eight rowers' genuine Qwen responses in a separate verified
+cache. At runtime only the remaining two rowers and crew summary use live
+Qwen inference. The report distinguishes prepared and live coaching.
+The fixed sample fast path is selected by exact source size and SHA-256;
+all different uploaded videos still execute the full pose pipeline. The
+local rollout verifies zero live pose frames and real Qwen output before
+publishing an image. See infra/aws/SAMPLE_WORKER.md for deployment details.

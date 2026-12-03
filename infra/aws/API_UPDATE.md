@@ -15,7 +15,7 @@ security settings. Check mode makes only read requests.
 
 ## Prepare the package
 
-Update the existing `aws-dev` checkout before using a downloaded ZIP. If its
+Update the existing `main` checkout before using a downloaded ZIP. If its
 application source differs from the checkout, the helper stops before cloud
 changes. `-PackagePath` selects the exact file to verify and upload; keep that
 file for any retry.

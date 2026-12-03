@@ -185,7 +185,10 @@ def _boat_cadence_html(result, rowers, start_seconds):
     return block
 
 
-def build_html(video_name, pose, rowers, sync, snaps, out_path, *, start_seconds=None):
+def build_html(video_name, pose, rowers, sync, snaps, out_path, *, start_seconds=None, chart_provider=None):
+    def chart(name, generate):
+        return chart_provider(name, generate) if chart_provider is not None else generate()
+
     if start_seconds is None:
         start_seconds = getattr(pose, "start", 0.0)
     crew = len(rowers) > 1
@@ -218,10 +221,33 @@ def build_html(video_name, pose, rowers, sync, snaps, out_path, *, start_seconds
     from .dynamic_crew import coverage_html
     tracking_block = coverage_html(rowers)
     cards = []
+    glance = []
+    offsets = [abs(r.sync_ms) for r in rowers if r.sync_ms is not None]
+    timing_scale = max([80.0] + [v * 1.15 for v in offsets])
+
     for r in rowers:
         s = r.summary
         if not s.get("n_strokes"):
             continue
+        anchor = f"seat-{len(cards) + 1}"
+        top = s['issues'][0] if s['issues'] else None
+        top_text = (f"{html.escape(top['title'])} · {top['frac']*100:.0f}%" if top
+                    else 'No repeated faults flagged')
+        timing = bar = spread_text = ''
+        if r.sync_ms is not None:
+            timing = f"{abs(r.sync_ms):.0f} ms {'late' if r.sync_ms > 0 else 'early'}"
+            spread = sync.get('per_seat', {}).get(r.seat, {}).get('sd_ms')
+            spread_text = f" ±{spread:.0f}" if isinstance(spread, (int, float)) and math.isfinite(spread) else ''
+            size = abs(r.sync_ms)
+            tone = '#d64545' if size > 60 else ('#e0a52a' if size > 30 else '#2aa876')
+            side = 'left' if r.sync_ms > 0 else 'right'
+            bar = (f"<span class='g-bar' aria-hidden='true'><i style='{side}:50%;"
+                   f"width:{50 * min(size / timing_scale, 1):.1f}%;background:{tone}'></i></span>")
+        glance.append(
+            f"<li><a href='#{anchor}'><span class='g-seat'>{html.escape(r.seat)}</span>"
+            f"<span class='g-score' style='color:{_score_color(s['score'])}'>{s['score']}</span>"
+            f"<span class='g-issue'>{top_text}</span>"
+            f"<span class='g-sync'>{timing}{spread_text}</span>{bar}</a></li>")
         issues = "".join(
             f"<li><b>{html.escape(i['title'])}</b> <span class='pct'>{i['frac']*100:.0f}% of strokes</span>"
             f"<div class='cue'>{html.escape(i['cue'])}</div></li>" for i in s["issues"][:3]
@@ -246,8 +272,7 @@ def build_html(video_name, pose, rowers, sync, snaps, out_path, *, start_seconds
             fault_photos.append(
                 '<figure class="fault-photo"><img src="' + src + '" alt="'
                 + html.escape(caption, quote=True) + '"><figcaption>'
-                + html.escape(caption) + '<br>Flagged-stroke context frame; candidate finding, '
-                'not coach-verified. Motion faults require the surrounding video.</figcaption></figure>')
+                + html.escape(caption) + '<br>Flagged-stroke context frame.</figcaption></figure>')
         unavailable = ''.join('<p>Image unavailable for ' + html.escape(issue['title']) + '</p>'
                               for issue in s['issues'][:3]
                               if issue['code'] not in sn.get('faults', {})
@@ -274,11 +299,13 @@ def build_html(video_name, pose, rowers, sync, snaps, out_path, *, start_seconds
             '<th>Estimated gap frames</th></tr></thead><tbody>' + window_rows
             + '</tbody></table></div></details>')
         cards.append(f"""
-<section class="card">
+<section class="card rower" id="{anchor}">
+  <input type="checkbox" class="rower-toggle" id="toggle-{anchor}"{'' if crew else ' checked'} aria-label="Show details for {html.escape(r.seat, quote=True)}">
   <header><h2>{html.escape(r.seat)}</h2>
-    <div class="score" style="border-color:{_score_color(s['score'])};color:{_score_color(s['score'])}">{s['score']}</div></header>
-  <p role="status"><strong>{readiness}</strong> · Five usable strokes suffice for a short assessment, not coach validation.</p>
-  <p>Technique score is a provisional heuristic, not measured accuracy.</p>
+    <span class="rower-sub">{top_text}{(' · ' + timing) if timing else ''}</span>
+    <div class="score" style="border-color:{_score_color(s['score'])};color:{_score_color(s['score'])}">{s['score']}</div>
+    <label class="rower-tap" for="toggle-{anchor}" aria-hidden="true"></label></header>
+  <p role="status"><strong>{readiness}</strong><span class="per-card-note"> · Five usable strokes suffice for a short assessment, not coach validation.</span></p>
   <div class="metrics">
     <div class="m"><span>Strokes analysed</span><b>{s['n_strokes']}</b></div>
     <div class="m"><span>{rate_label}</span><b>{rate}</b></div>
@@ -292,18 +319,29 @@ def build_html(video_name, pose, rowers, sync, snaps, out_path, *, start_seconds
   <div class="shots">{shots}</div>
   {fault_gallery}
   {stroke_table}
-  <div class="charts"><img src="{chart_sequencing(r)}"><img src="{chart_trunk(r, start_seconds)}"></div>
+  <div class="charts"><img src="{chart(f'chart_sequence_{r.tid}.png', lambda: chart_sequencing(r))}"><img src="{chart(f'chart_trunk_{r.tid}.png', lambda: chart_trunk(r, start_seconds))}"></div>
 </section>""")
 
     sync_block = ""
     if crew:
-        img = chart_sync(sync, rowers)
+        img = chart("chart_sync.png", lambda: chart_sync(sync, rowers))
         if img:
             spread = sync.get("crew_spread_ms")
             sync_block = f"""<section class="card wide"><header><h2>Crew timing at the catch</h2></header>
 <p class="lede">How far each seat's catch lands from the crew's median catch, averaged over the piece
 (bars = mean, whiskers = stroke-to-stroke spread). Average absolute offset: <b>{spread:.0f} ms</b>.</p>
 <img class="sync" src="{img}"></section>"""
+
+    glance_block = ''
+    if crew and glance:
+        glance_block = ('<section class="card wide phone-only glance" aria-label="Crew at a glance"><h2>Crew at a glance</h2>'
+                        '<p class="fine">Score, most frequent flagged fault and catch timing per seat '
+                        '(bar: early ← crew median → late; ± stroke-to-stroke spread). '
+                        'Tap a seat below for its metrics, pictures and charts.</p>'
+                        '<ol class="glance-list">' + ''.join(glance) + '</ol></section>')
+    reading_note = ('<section class="card wide phone-only note"><h2>How to read this report</h2><ul>'
+                    '<li>Five usable strokes suffice for a short assessment, not coach validation.</li></ul></section>'
+                    if cards else '')
 
     page = f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>StrokeSense Report</title>
@@ -327,11 +365,47 @@ main{{max-width:1100px;margin:0 auto;padding:20px 16px;display:grid;gap:18px;gri
 .rate-diagnostics{{margin-top:16px}} .card details summary{{cursor:pointer;font-weight:600}} .card table{{border-collapse:collapse;width:100%;font-size:14px}} .card th,.card td{{padding:8px;text-align:left;border-bottom:1px solid var(--line)}}
 .charts img{{width:100%;margin-top:10px}} .sync{{width:100%;max-width:720px;display:block;margin:10px auto 0}} .lede{{color:#3d4b5c;margin:6px 0 0}}
 footer{{text-align:center;color:var(--muted);font-size:12px;padding:20px}}
+.phone-only,.rower-sub,.rower-tap,.rower-toggle,.cv-toggle,.cv-more{{display:none}}
+@media (max-width:600px){{
+.phone-only{{display:block}} .per-card-note{{display:none}} [aria-label="Tracking coverage"]{{order:1}} .note{{order:2}}
+.top{{padding:18px 16px}} .top h1{{font-size:21px}} .top p{{font-size:13px;overflow-wrap:anywhere}}
+.kpis{{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;margin-top:12px}} .kpis b{{font-size:18px}}
+main{{padding:12px 10px;gap:12px}} .card{{padding:14px}} h2{{font-size:18px}} .score{{flex:none;width:44px;height:44px;font-size:16px}}
+.fine{{color:var(--muted);font-size:14px}} [aria-label="Crew cadence"]>p~p{{color:var(--muted);font-size:14px}}
+.glance-list{{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}}
+.glance-list a{{display:grid;grid-template-columns:1fr auto auto;grid-template-areas:"seat sync score" "issue issue score" "bar bar score";gap:0 10px;align-items:center;padding:7px 10px;border-radius:8px;background:var(--bg);color:inherit;text-decoration:none}}
+.g-seat{{grid-area:seat;font-weight:600}} .g-score{{grid-area:score;font-weight:700;font-size:17px;min-width:30px;text-align:right}}
+.g-issue{{grid-area:issue}} .g-sync{{grid-area:sync}} .g-issue,.g-sync{{color:var(--muted);font-size:13px}}
+.g-bar{{grid-area:bar;position:relative;height:6px;margin:5px 0 3px;border-radius:3px;background:var(--line)}}
+.g-bar::before{{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:var(--muted)}} .g-bar i{{position:absolute;top:0;bottom:0;border-radius:3px}}
+.rower{{position:relative}} .rower-toggle{{display:block;position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}}
+.rower header{{position:relative;display:grid;grid-template-columns:1fr auto 16px;grid-template-areas:"name score chev" "sub score chev";gap:0 12px;align-items:center}}
+.rower header h2{{grid-area:name}} .rower header .score{{grid-area:score}}
+.rower-sub{{display:block;grid-area:sub;color:var(--muted);font-size:14px;margin-top:2px}}
+.rower header::after{{content:"";grid-area:chev;width:9px;height:9px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg);margin-bottom:4px}}
+.rower-tap{{display:block;position:absolute;inset:-14px;z-index:1;cursor:pointer}}
+.rower-toggle:not(:checked)~:not(header){{display:none}}
+.rower-toggle:checked+header{{padding-bottom:12px;border-bottom:1px solid var(--line);margin-bottom:4px}}
+.rower-toggle:checked+header::after{{transform:rotate(-135deg);margin:4px 0 0}}
+.rower-toggle:focus-visible+header{{outline:2px solid var(--accent);outline-offset:6px;border-radius:6px}}
+.metrics{{display:block;margin-top:6px}} .m{{display:flex;justify-content:space-between;align-items:baseline;gap:12px;background:none;border-radius:0;padding:7px 0;border-bottom:1px solid var(--line)}}
+.m span{{display:inline}} .m b{{font-size:15px;text-align:right;white-space:nowrap}}
+.shots,.fault-gallery{{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:10px;padding-bottom:6px;-webkit-overflow-scrolling:touch}}
+.shots figure{{flex:0 0 72%;scroll-snap-align:start}} .fault-gallery .fault-photo{{flex:0 0 82%;scroll-snap-align:start}}
+.card th,.card td{{padding:5px 4px;font-size:12px;vertical-align:bottom}}
+.card td:first-child,.card th:first-child{{position:sticky;left:0;background:var(--card);z-index:1}}
+.lede,.card p{{font-size:14px}} footer{{padding:14px 16px}}
+.card .llm-coaching{{margin:12px 0;padding:10px 12px}} .card .llm-coaching p{{font-size:14px;line-height:1.5;margin:6px 0}} .card .llm-coaching h3{{margin-top:4px}}
+.crew-validation{{margin:12px 10px!important;padding:16px!important}} .crew-validation h2{{font-size:18px}}
+.cv-more{{display:block!important;cursor:pointer;font-weight:600;margin:10px 0 4px}} .cv-more::before{{content:"▸ "}}
+.cv-toggle:checked~.cv-more::before{{content:"▾ "}} .cv-toggle:not(:checked)~.cv-detail{{display:none}}
+.crew-validation table{{display:block;overflow-x:auto;border-collapse:collapse;font-size:13px}} .crew-validation th,.crew-validation td{{padding:5px 8px 5px 0;border-bottom:1px solid var(--line)}}
+}}
 </style></head><body>
 <div class="top"><h1>StrokeSense technique report</h1><p>{html.escape(video_name)} · generated {datetime.now(ZoneInfo('America/New_York')):%b %d, %Y %H:%M %Z}</p>
 <div class="kpis"><div><span>Rowers tracked</span><b>{len(rowers)}</b></div><div><span>Strokes</span><b>{n_strokes}</b></div>
 <div><span>{rate_label}</span><b>{rate}</b></div><div><span>Clip analysed</span><b>{pose.n_frames / pose.fps:.0f} s</b></div></div></div>
-<main>{media_block}{cadence_block}{tracking_block}{sync_block}{''.join(cards)}</main>
+<main>{glance_block}{media_block}{cadence_block}{tracking_block}{sync_block}{''.join(cards)}{reading_note}</main>
 <footer>Angles are measured in 2D from a single camera; they are most accurate when the camera is level with and
 perpendicular to the boat. Body angle: + = leaning toward the stern (body over), − = layback.</footer>
 </body></html>"""

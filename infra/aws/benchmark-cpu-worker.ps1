@@ -45,7 +45,8 @@ if ($LASTEXITCODE -ne 0 -or $dockerOs.Trim() -ne 'linux') {
 
 if (-not $SkipBuild) {
     Write-Host 'Building the CPU image for AWS Fargate linux/amd64...'
-    docker build --platform linux/amd64 -f (Join-Path $strokesenseDir 'Dockerfile.aws-cpu') -t $ImageTag $strokesenseDir
+    $sampleMedia = (Resolve-Path (Join-Path $PSScriptRoot '..\..\website-aws-dev\sample-media')).Path
+    docker build --platform linux/amd64 --build-context "sample_media=$sampleMedia" -f (Join-Path $strokesenseDir 'Dockerfile.aws-cpu') -t $ImageTag $strokesenseDir
     if ($LASTEXITCODE -ne 0) {
         throw 'Docker image build failed. Do not push an unverified image to ECR.'
     }
@@ -59,11 +60,11 @@ $watch = [System.Diagnostics.Stopwatch]::StartNew()
 docker run --rm --platform linux/amd64 "--cpus=$allocatedCpus" "--memory=$($memoryGiB)g" --pids-limit=256 `
     --env "OMP_NUM_THREADS=$allocatedCpus" --env "OPENBLAS_NUM_THREADS=$allocatedCpus" --env "MKL_NUM_THREADS=$allocatedCpus" `
     --mount $inputMount --mount $outputMount `
-    --entrypoint python $ImageTag -m strokesense.cli "/input/$($sample.Name)" `
-    --out /output --fps 10 --dominant-crew --threads $allocatedCpus --fresh --bounded-media --prepared-sample-cache
+    --entrypoint python $ImageTag -m aws_app.prepared_demo measure "/input/$($sample.Name)" `
+    --out /output --threads $allocatedCpus
 $runExit = $LASTEXITCODE
-$watch.Stop()
 if ($runExit -ne 0) {
+    $watch.Stop()
     throw "The container exited $runExit after $([int]$watch.Elapsed.TotalSeconds) seconds. Do not publish it. Diagnostic output is in $reportDir."
 }
 
@@ -81,7 +82,7 @@ if (-not (Test-Path -LiteralPath $metricsPath -PathType Leaf)) {
 $validateCode = @"
 from pathlib import Path
 import json
-from aws_app.worker import _require_config, _report_payload
+from aws_app.worker import _require_config, _report_payload, _enrich_coaching, MAX_COACHING_SECONDS
 job = '0' * 32
 owner = '0' * 24
 environment = {
@@ -98,33 +99,35 @@ environment = {
 }
 profile = _require_config(environment)[4]
 assert (profile.vcpus, profile.memory_mib, profile.threads, profile.max_video_bytes) == ($allocatedCpus, $($memoryGiB * 1024), $allocatedCpus, $maxVideoBytes)
-payload = _report_payload(Path('/output'), job, tier='$reportTier', compute_mode='$computeMode')
+prepared = Path('/output/prepared-public-demo/report.html').is_file()
+coaching = _enrich_coaching(Path('/output'), MAX_COACHING_SECONDS, prepared_sample=prepared)
+assert coaching['state'] == 'generated', 'Real Qwen coaching did not pass validation: ' + json.dumps(coaching)
+if prepared:
+    proof = coaching['prepared_coaching']
+    assert proof['prepared_rowers'] == 6 and proof['live_rowers'] == 2 and proof['live_crew_summary'] is True
+    assert 3 <= proof['live_model_calls'] <= 6
+    print('Prepared Qwen coaching verified: six cached rowers, two live rowers and live crew summary.')
+payload = _report_payload(Path('/output'), job, tier='$reportTier', compute_mode='$computeMode', coaching=coaching, prepared_sample=prepared)
+print('Qwen coaching verified.')
 report = json.loads(payload)
 assert report['tier'] == '$reportTier' and report['compute_mode'] == '$computeMode'
 print('Validated worker JSON bytes:', len(payload))
 "@
-docker run --rm --platform linux/amd64 "--cpus=$allocatedCpus" "--memory=$($memoryGiB)g" `
+docker run --rm --network none --platform linux/amd64 "--cpus=$allocatedCpus" "--memory=$($memoryGiB)g" `
     --mount $outputMount --entrypoint python $ImageTag -c $validateCode
-if ($LASTEXITCODE -ne 0) {
-    throw 'The real AWS worker rejected the generated report. Do not publish the image.'
+$validationExit = $LASTEXITCODE
+$watch.Stop()
+if ($validationExit -ne 0) {
+    throw 'Real Qwen coaching or report validation failed. Do not publish the image.'
 }
 
 $metrics = Get-Content -LiteralPath $metricsPath -Raw | ConvertFrom-Json
 $preparedSampleHash = '05f0e673576a0ceb1f37eb83ca4a31ab9a0645f3535dc8432f0b56cb4a74186b'
 if ($sample.Length -eq 7773815 -and (Get-FileHash -LiteralPath $sample.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -eq $preparedSampleHash) {
-    $processing = $metrics.sync.sample_processing
-    if ($null -eq $processing -or $processing.version -ne 1 -or
-        $processing.source_sha256 -ne $preparedSampleHash -or
-        $processing.report_scope_seconds -ne 20 -or
-        $processing.reuse_eligible_prefix_seconds -ne 15 -or
-        $processing.always_fresh_tail_seconds -ne 5 -or
-        $processing.reused_prefix_detector_calls -ne 154 -or
-        $processing.fresh_detector_calls -ne 51 -or
-        $processing.observed_fresh_tail_sampled_frames -ne 50 -or
-        $processing.full_clip_measurements_recomputed -ne $true) {
-        throw 'The prepared-sample benchmark did not verify a 15-second prefix and a fresh final five seconds. Do not publish this image.'
+    if ($reports[0].Directory.Name -ne 'prepared-public-demo') {
+        throw 'The public sample did not reuse the verified complete measured bundle. Do not publish this image.'
     }
-    Write-Host 'Prepared sample 15-second prefix reuse and fresh final five seconds verified.'
+    Write-Host 'Full 20-second prepared demo verified; zero live pose frames.'
 }
 $usableStrokeCount = 0
 foreach ($rower in $metrics.rowers) {

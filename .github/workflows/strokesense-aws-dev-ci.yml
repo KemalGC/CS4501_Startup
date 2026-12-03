@@ -2,9 +2,9 @@ name: StrokeSense AWS Development Checks
 
 on:
   push:
-    branches: [aws-dev]
+    branches: [main, dev-consolidated, aws-dev]
   pull_request:
-    branches: [aws-dev]
+    branches: [main, dev-consolidated, aws-dev]
 
 # Static validation only. No AWS credentials, terraform plan/apply, image push,
 # deployment, or paid resources may be invoked by this workflow.
@@ -48,7 +48,10 @@ jobs:
       - name: Install the pinned detector runtime for offline cache tests
         run: python3 -m pip install -r strokesense/constraints-aws-cpu.txt 'scipy>=1.10'
       - name: Verify sample identity, integrity, isolation and fresh tail
-        run: python3 -m unittest discover -s strokesense/tests -p 'test_sample_cache.py' -q
+        run: |
+          python3 -m unittest discover -s strokesense/tests -p 'test_sample_cache.py' -q
+          python3 -m unittest discover -s strokesense/tests -p 'test_sample_presentation.py' -q
+          python3 -m unittest discover -s strokesense/tests -p 'test_video_overlay.py' -q
 
   terraform-checks:
     runs-on: ubuntu-latest

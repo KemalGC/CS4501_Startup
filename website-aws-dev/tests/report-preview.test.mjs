@@ -36,3 +36,11 @@ test('the real annotated player and frame gallery precede the written technique 
     'use the owner-authorized player rather than duplicating a stale video URL');
   assert.ok(dashboard.indexOf('id="download-report"') < player, 'the report download stays available above both views');
 });
+
+
+test('the analyzer offers HTML technique-report downloads only, never raw data links', () => {
+  assert.doesNotMatch(dashboard, /Download (?:sample )?report data/i);
+  assert.match(dashboard, /id="guest-demo-download"[^>]*hidden>Download technique report \(HTML\)/);
+  assert.match(dashboard, /id="download-report"[^>]*hidden>Download technique report \(HTML\)/);
+  assert.doesNotMatch(client, /ui\.download\.href\s*=\s*report\.download_url/);
+});

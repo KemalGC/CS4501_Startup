@@ -21,7 +21,7 @@ import tempfile
 import time
 from typing import Any, Callable, Mapping
 
-from . import artifacts
+from . import artifacts, prepared_demo
 from .compute import CpuProfile, profile_for_analysis, profile_for_tier
 
 
@@ -31,6 +31,8 @@ MAX_METRICS_BYTES = 16 * 1024 * 1024
 MAX_HTML_BYTES = 24 * 1024 * 1024
 MAX_REPORT_BYTES = 32 * 1024 * 1024
 DEFAULT_ANALYSIS_TIMEOUT_SECONDS = 3300
+MAX_COACHING_SECONDS = 600
+MIN_COACHING_SECONDS = 10
 _JOB_ID = re.compile(r"[a-f0-9]{32}\Z")
 _USER_HASH = re.compile(r"[a-f0-9]{24}\Z")
 _BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\Z")
@@ -132,6 +134,18 @@ def _run_real_pipeline(video: Path, results: Path, timeout: int, *, threads: int
         raise WorkerError("analysis_failed")
 
 
+def _prepare_measurements(video: Path, results: Path, timeout: int, *, threads: int = 2) -> bool:
+    """The exact public sample skips all live pose, tracking and rendering work."""
+    try:
+        if prepared_demo.restore(video, results):
+            return True
+    except (OSError, prepared_demo.PreparedDemoError) as exc:
+        # A missing/corrupt fixed-sample bundle is not a valid demo release.
+        raise WorkerError("prepared_demo_unavailable") from exc
+    _run_real_pipeline(video, results, timeout, threads=threads)
+    return False
+
+
 def _bounded_file(path: Path, root: Path, max_bytes: int) -> bytes:
     if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
         raise WorkerError("invalid_analysis_artifact")
@@ -142,7 +156,89 @@ def _bounded_file(path: Path, root: Path, max_bytes: int) -> bytes:
     return contents
 
 
-def _report_payload(results: Path, job_id: str, *, tier: str = "free", compute_mode: str = "standard") -> bytes:
+def _enrich_coaching(results: Path, timeout: int, *, prepared_sample: bool = False) -> dict[str, Any]:
+    """Run pinned local Qwen in isolation; publish only verified enrichment.
+
+    Work on a temporary copy so timeouts, OOMs, incomplete writes, invalid
+    output, or provenance failures cannot damage the measured report.
+    """
+    if timeout < MIN_COACHING_SECONDS:
+        return {"state": "unavailable", "reason": "time_budget"}
+    reports = list(results.rglob("report.html"))
+    if len(reports) != 1:
+        return {"state": "unavailable", "reason": "missing_report"}
+    report = reports[0]
+    try:
+        from strokesense import llm_feedback, local_llm
+        original = _bounded_file(report, results, MAX_HTML_BYTES)
+        metrics = _bounded_file(report.with_name("metrics.json"), results, MAX_METRICS_BYTES)
+        with tempfile.TemporaryDirectory(prefix=".qwen-", dir=report.parent) as scratch:
+            candidate = Path(scratch) / "report.html"
+            candidate.write_bytes(original)
+            candidate.with_name("metrics.json").write_bytes(metrics)
+            child_env = os.environ.copy()
+            child_env["STROKESENSE_LLM_OFFLINE"] = "1"
+            child_env["OMP_NUM_THREADS"] = "2"
+            child_env["OPENBLAS_NUM_THREADS"] = "2"
+            child_env["MKL_NUM_THREADS"] = "2"
+            command = [sys.executable, "-u", "-m", "strokesense.llm_feedback"]
+            cache = None
+            if prepared_sample:
+                cache = llm_feedback.load_prepared_demo_coaching(prepared_demo.COACHING_BUNDLE,
+                                                                 json.loads(metrics))
+                command += ["--prepared-demo-coaching", str(prepared_demo.COACHING_BUNDLE)]
+            command.append(str(candidate))
+            completed = subprocess.run(
+                command,
+                timeout=min(timeout, MAX_COACHING_SECONDS), check=False,
+                cwd=str(Path(__file__).resolve().parents[1]), env=child_env,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            if completed.returncode != 0:
+                # Child output is discarded (it may echo report text), so the
+                # exit code is the only clue left for operators.
+                LOGGER.warning("Qwen coaching process exited with code %s", completed.returncode)
+                return {"state": "unavailable", "reason": "generation_failed"}
+            sidecar = json.loads(_bounded_file(
+                candidate.with_name(llm_feedback.SIDECAR_NAME), Path(scratch), 256 * 1024))
+            status = llm_feedback.feedback_status(candidate)
+            enriched = _bounded_file(candidate, Path(scratch), MAX_HTML_BYTES)
+            if (status.get("state") != "generated"
+                    or sidecar.get("model") != local_llm.MODEL_NAME
+                    or sidecar.get("model_revision") != local_llm.MODEL_REVISION
+                    or sidecar.get("model_sha256") != local_llm.MODEL_SHA256
+                    or candidate.with_name("metrics.json").read_bytes() != metrics
+                    or b'data-strokesense-llm="summary"' not in enriched):
+                return {"state": "unavailable", "reason": "validation_failed"}
+            prepared_meta = {}
+            if cache is not None:
+                expected = llm_feedback.prepared_coaching_metadata(
+                    cache, sidecar["usage"]["model_calls"])
+                if (sidecar.get("prepared_coaching") != expected
+                        or any(sidecar["feedback"]["rowers"].get(seat) != row
+                               for seat, row in cache["rowers"].items())):
+                    return {"state": "unavailable", "reason": "validation_failed"}
+                prepared_meta = {"prepared_coaching": expected}
+            elif sidecar.get("prepared_coaching") is not None:
+                return {"state": "unavailable", "reason": "validation_failed"}
+            # Same filesystem, atomic replacement; metrics remain untouched.
+            os.replace(candidate, report)
+            return {"state": "generated", "model": local_llm.MODEL_NAME,
+                    "model_revision": local_llm.MODEL_REVISION,
+                    "model_sha256": local_llm.MODEL_SHA256,
+                    "generated_at": status["generated_at"],
+                    "input_sha256": status["input_sha256"],
+                    "report_sha256": status["report_sha256"], **prepared_meta}
+    except subprocess.TimeoutExpired:
+        return {"state": "unavailable", "reason": "time_budget"}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, WorkerError, ImportError) as exc:
+        # Category only: messages can contain temporary paths or report text.
+        LOGGER.warning("Qwen coaching validation raised %s", type(exc).__name__)
+        return {"state": "unavailable", "reason": "validation_failed"}
+
+
+def _report_payload(results: Path, job_id: str, *, tier: str = "free", compute_mode: str = "standard",
+                    coaching: Mapping[str, Any] | None = None, prepared_sample: bool = False) -> bytes:
     try:
         profile = profile_for_analysis(tier, compute_mode)
     except ValueError as exc:
@@ -169,6 +265,12 @@ def _report_payload(results: Path, job_id: str, *, tier: str = "free", compute_m
         and len(rower["strokes"]) > 0 for rower in metrics["rowers"]
     ):
         raise WorkerError("no_usable_strokes")
+    coaching = dict(coaching or {"state": "disabled"})
+    if coaching.get("state") == "unavailable":
+        # The fallback remains a useful measured report, never attributed to Qwen.
+        note = ('<p role="status">Qwen coaching was unavailable for this analysis. '
+                'The measured technique results and rule-based cues are shown instead.</p>')
+        html = html.replace("</body>", note + "</body>", 1)
     data = {
         "schema_version": f"strokesense-{profile.tier}-report-v1",
         "job_id": job_id,
@@ -179,8 +281,15 @@ def _report_payload(results: Path, job_id: str, *, tier: str = "free", compute_m
             "threads": profile.threads,
         },
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "analysis_method": "CPU ONNX pose tracking and measured rowing technique",
+        "analysis_method": ("Precomputed fixed-sample CPU ONNX pose measurements"
+                            if prepared_sample else "CPU ONNX pose tracking and measured rowing technique"),
+        "measurement_source": "prepared_public_sample" if prepared_sample else "live_video",
+        **({"sample_processing": {"source_sha256": prepared_demo.SAMPLE_SHA256,
+                                  "prepared_sampled_frames": prepared_demo.SAMPLED_FRAMES,
+                                  "live_pose_frames": 0, "report_scope_seconds": prepared_demo.SAMPLE_SECONDS}}
+           if prepared_sample else {}),
         "coach_validated": False,
+        "coaching": coaching,
         "report_html": html,  # already self-contained with charts and photos
         "metrics": metrics,
     }
@@ -335,17 +444,29 @@ def run_job(
         results = root / "results"
         results.mkdir(mode=0o700)
         _download_bounded(s3, bucket, input_key, video, profile.max_video_bytes)
-        video_duration_ms = _video_duration_ms(video)
         child_cpu_start = _child_cpu_seconds()
         pipeline_start = time.perf_counter()
+        prepared_sample = False
         if pipeline is None:
-            _run_real_pipeline(video, results, timeout, threads=profile.threads)
+            prepared_sample = _prepare_measurements(video, results, timeout, threads=profile.threads)
         else:
             pipeline(video, results, timeout)
+        video_duration_ms = (prepared_demo.SAMPLE_SECONDS * 1000 if prepared_sample
+                             else _video_duration_ms(video))
+        # Preserve the existing end-to-end analysis timeout. Release measured
+        # results if insufficient time remains for the optional language model.
+        coaching = {"state": "disabled"}
+        coaching_start = time.perf_counter()
+        if config.get("STROKESENSE_LLM_FEEDBACK") == "1":
+            remaining = timeout - int(math.ceil(coaching_start - pipeline_start))
+            coaching = _enrich_coaching(results, remaining, prepared_sample=prepared_sample)
+            LOGGER.info("Qwen coaching state: %s (reason: %s)", coaching["state"], coaching.get("reason", "none"))
+        coaching_wall_ms = int(round((time.perf_counter() - coaching_start) * 1000))
         analysis_wall_ms = int(round((time.perf_counter() - pipeline_start) * 1000))
         cpu_time_ms = max(0, int(round((_child_cpu_seconds() - child_cpu_start) * 1000)))
         payload = _report_payload(results, config["STROKESENSE_JOB_ID"], tier=profile.tier,
-                                  compute_mode=profile.compute_mode)
+                                  compute_mode=profile.compute_mode, coaching=coaching,
+                                  prepared_sample=prepared_sample)
         # Validate and publish bounded media before writing even the small
         # timing sidecar. Invalid galleries therefore leave no S3 artifacts.
         _publish_media(s3, bucket, report_key, results)
@@ -353,6 +474,8 @@ def run_job(
             "schema_version": 1,
             "job_id": config["STROKESENSE_JOB_ID"],
             "analysis_wall_ms": analysis_wall_ms,
+            "coaching_wall_ms": coaching_wall_ms,
+            "measurement_source": "prepared_public_sample" if prepared_sample else "live_video",
             "cpu_time_ms": cpu_time_ms,
             "worker_wall_ms": int(round((time.perf_counter() - worker_start) * 1000)),
             "allocated_vcpus": profile.vcpus,

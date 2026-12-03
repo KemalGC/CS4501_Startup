@@ -114,7 +114,11 @@ def run_video(video, detector, *, target_fps=10., start=0., duration=None, progr
     left=max(0,min(g['box'][0] for g in related)-2*height)
     right=min(W,max(g['box'][2] for g in related)+2*height)
     tiles=[t for t in tiles if t[2]>=left and t[0]<=right]
-    dets,meta=extract(video,detector,tiles=tiles,start=start,duration=duration,target_fps=target_fps,progress=progress)
+    from .sample_cache import PreparedSampleDetector
+    prepared = (detector.extract_fixed_video(video, tiles=tiles, start=start, duration=duration,
+                                             target_fps=target_fps, progress=progress)
+                if isinstance(detector, PreparedSampleDetector) else None)
+    dets,meta = prepared if prepared is not None else extract(video,detector,tiles=tiles,start=start,duration=duration,target_fps=target_fps,progress=progress)
     reference=min(len(dets)-1,max(0,round((when-start)*meta['fps'])))
     eligible=[i for i in range(max(0,reference-round(meta['fps'])),min(len(dets),reference+round(meta['fps'])+1)) if groups(*dets[i])]
     if not eligible:raise ValueError('dominant_crew_unavailable')
@@ -162,16 +166,20 @@ def decorate_report(path, metrics, validation):
         rows.append('<tr><td>'+html.escape(str(rower.get('seat','?')))+'</td><td>'
             +str(tracking.get('observed_frames',0))+' / '+str(validation['sampled_frames'])+'</td><td>'
             +str(cycles)+'</td><td>'+status+'</td></tr>')
-    block=('<section style="max-width:1160px;margin:20px auto;padding:24px;border:1px solid #b4c9c2;background:#f2faf7;border-radius:14px">'
-        '<h2>Analyzed crew and validation</h2><p>The largest, clearest aligned group of pose-model detections was selected automatically. '
+    # Classes and the hidden toggle only take effect at phone width (report.py CSS),
+    # where method detail and the per-track table fold behind a tap.
+    block=('<section class="crew-validation" style="max-width:1160px;margin:20px auto;padding:24px;border:1px solid #b4c9c2;background:#f2faf7;border-radius:14px">'
+        '<h2>Analyzed crew and validation</h2><input type="checkbox" class="cv-toggle" id="cv-toggle" style="display:none" '
+        'aria-label="Show crew selection method and per-track evidence"><p class="cv-detail">The largest, clearest aligned group of pose-model detections was selected automatically. '
         'A continuity gate excludes other crews; losses and camera changes remain gaps instead of recruiting replacement people. '
         'This is not a trained boat detector or independently verified identity tracking.</p>'
         f'<p>Selected crew visible in {scope.get("frames_with_group",0)} / {validation["sampled_frames"]} sampled frames. '
         f'{scope.get("excluded_detections",0)} other or ambiguous person detections were excluded.</p>'
         '<p><strong>Automated consistency checks passed:</strong> finite values, unique track IDs, stroke order/time bounds, cycle counts and joint-observation denominators. '
         '<strong>This does not validate the truth of every prediction.</strong> Technical accuracy and technique findings still require human review.</p>'
-        '<table style="width:100%;text-align:left"><thead><tr><th>Model ID</th><th>Observed / sampled</th><th>Usable cycles</th><th>Evidence status</th></tr></thead>'
-        '<tbody>'+''.join(rows)+'</tbody></table><p>IDs indicate model tracks, not verified seat numbers. '
+        '<label class="cv-more" for="cv-toggle" aria-hidden="true" style="display:none">How the crew was selected, and per-track evidence</label>'
+        '<table class="cv-detail" style="width:100%;text-align:left"><thead><tr><th>Model ID</th><th>Observed / sampled</th><th>Usable cycles</th><th>Evidence status</th></tr></thead>'
+        '<tbody>'+''.join(rows)+'</tbody></table><p class="cv-detail">IDs indicate model tracks, not verified seat numbers. '
         'Rates and phases below are body-motion estimates, not verified blade-entry measurements. '
         'Unobserved joints, unsupported rates and missing timing values remain unavailable. No measurements were inserted to fill the form.</p></section>')
     page=p.read_text(encoding='utf-8')

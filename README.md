@@ -18,8 +18,8 @@
 [![Try the demo](https://img.shields.io/badge/Free_demo-no_account-0B1F44?style=for-the-badge)](https://strokesense-review.vercel.app/demos/)
 [![Reviewer study](https://img.shields.io/badge/Reviewer_study-give_feedback-1D3557?style=for-the-badge)](https://strokesense-review.kemalgcortuk.chatgpt.site/)
 
-![YOLO11-pose](https://img.shields.io/badge/pose-YOLO11_·_ONNX_Runtime-5B8DEF?style=flat-square)
-![Qwen2.5](https://img.shields.io/badge/coaching_LLM-Qwen2.5--1.5B_(local)-8E7CC3?style=flat-square)
+![YOLO11n-pose](https://img.shields.io/badge/pose-YOLO11n_·_ONNX_Runtime-5B8DEF?style=flat-square)
+![Qwen2.5](https://img.shields.io/badge/coaching_LLM-Qwen2.5--1.5B_·_llama.cpp-8E7CC3?style=flat-square)
 ![AWS](https://img.shields.io/badge/compute-AWS_Batch_·_Fargate-FF9900?style=flat-square&logo=amazonaws&logoColor=white)
 ![Vercel](https://img.shields.io/badge/web-Vercel-000000?style=flat-square&logo=vercel&logoColor=white)
 ![Terraform](https://img.shields.io/badge/IaC-Terraform-7B42BC?style=flat-square&logo=terraform&logoColor=white)
@@ -58,7 +58,7 @@
 <td width="33%" valign="top">
 
 ### Follow the rowers
-YOLO11-pose finds all the persons in the frame. StrokeSense selects **the crew** and ignores the launch, the bank and other boats. Then it follows each seat through the clip. A continuity gate keeps each ID on the same rower.
+YOLO11n-pose finds all the persons in the frame. StrokeSense selects **the crew** and ignores the launch, the bank and other boats. Then it follows each seat through the clip. A continuity gate keeps each ID on the same rower.
 
 </td>
 <td width="33%" valign="top">
@@ -70,7 +70,7 @@ StrokeSense divides the body movement into strokes: **catch, drive, finish, reco
 <td width="33%" valign="top">
 
 ### Give coaching cues
-Ten fault rules find possible technique faults. The report shows the frames that caused each flag. A small **local** LLM (Qwen2.5-1.5B) changes these measured values into short coaching cues.
+Ten fault rules find possible technique faults. The report shows the frames that caused each flag. A small **local** LLM (Qwen2.5-1.5B-Instruct through llama.cpp) changes these measured values into short coaching cues.
 
 </td>
 </tr>
@@ -146,7 +146,7 @@ The HTML report is one file. It starts with the primary values and an LLM summar
 
 A value less than 0 is before the crew median. A value more than 0 is after the crew median. `R1` to `R8` are model track IDs. They are not seat numbers that a person examined.
 
-For this demo, the first 15 seconds use stored pose data. StrokeSense does the pose analysis of the last five seconds again for each new demo. The demo also uses some stored coaching text. Refer to the [guest demo contract](infra/aws/GUEST_DEMO.md).
+For this demo, StrokeSense uses stored measured values for all 200 frames of the clip. It does no pose analysis during a demo. Qwen makes new coaching text for each new demo. The demo also uses stored coaching text for six of the eight rowers. Your videos always get a full pose analysis. Refer to the [guest demo contract](infra/aws/GUEST_DEMO.md) and the [sample worker deployment](infra/aws/SAMPLE_WORKER.md).
 
 </details>
 
@@ -160,7 +160,7 @@ flowchart TB
 
     subgraph SEE["1 · FOLLOW"]
         direction LR
-        P["Pose estimation<br/>YOLO11-pose · ONNX"]:::cv --> C["Crew selection<br/>largest aligned group"]:::cv --> T["Seat tracking<br/>R1 to Rn IDs"]:::cv
+        P["Pose estimation<br/>YOLO11n-pose · ONNX"]:::cv --> C["Crew selection<br/>largest aligned group"]:::cv --> T["Seat tracking<br/>R1 to Rn IDs"]:::cv
     end
 
     subgraph MEASURE["2 · MEASURE"]
@@ -170,7 +170,7 @@ flowchart TB
 
     subgraph EXPLAIN["3 · COACHING CUES"]
         direction LR
-        L["Qwen2.5-1.5B (local)<br/>cues from measured values"]:::llm
+        L["Qwen2.5-1.5B-Instruct<br/>llama.cpp · local"]:::llm
         R["Rule-based cues<br/>if the LLM is not available"]:::llm
     end
 
@@ -181,7 +181,9 @@ flowchart TB
         O3[/"JSON data"/]:::out
     end
 
-    V --> SEE --> MEASURE --> EXPLAIN --> OUT
+    V --> Q{"Public demo clip?"}:::input
+    Q -->|no| SEE --> MEASURE --> EXPLAIN --> OUT
+    Q -->|yes| PREP["Stored values<br/>all 200 frames"]:::metrics --> EXPLAIN
 
     classDef input fill:#E63946,stroke:#E63946,color:#fff
     classDef cv fill:#1D3557,stroke:#5B8DEF,color:#fff
@@ -195,6 +197,8 @@ flowchart TB
 ```
 
 **Measure first, then speak.** The LLM gets only labels from the measured values. It does not make new values. StrokeSense does not give the rule-based cues to the LLM.
+
+Qwen does not examine the video and does not calculate values. Before the report shows the Qwen feedback, the worker examines its structure, the rower IDs and the related values. No external LLM service gets the video or the prompts.
 
 If the LLM does not operate, the report shows the rule-based cues. If StrokeSense cannot see a joint or find a rate, the report shows the value as not available. StrokeSense does not add data to make the report look complete.
 
@@ -227,8 +231,10 @@ You can change the limits of each rule. The faults, cues and severity levels are
 | **Your video** | Google sign-in · MP4, MOV, or WebM · **100 MB** maximum for each video |
 | **Account limit** | **15** analyses each UTC day and **50** analyses each UTC month. There is no limit for each week. |
 | **Demo limit** | 50 new demos each UTC day and 250 each UTC month. This limit is for all visitors together. |
-| **Results** | Annotated video, rower frames, technique report and a data file. StrokeSense keeps the analyses for your account for **3 days**. |
+| **Results** | Annotated video, rower frames and a technique report. You can open or close each of the three sections. You can download the report as one HTML file. StrokeSense keeps the analyses for your account for **3 days**. |
+| **Saved demo** | Your browser keeps your last demo report and video. You can open them again without a new job until you delete or replace them. |
 | **My Analyses** | A list of your analyses. If you refresh the page during an analysis, the site connects to the same job again. You do not upload the video again. |
+| **Display name** | Click your name in the header to change it. After each change, you must wait 10 minutes for the next change. |
 | **Website feedback** | When you sign in, you can give a rating and a comment. You can give one rating each 7 days. |
 | **Premium** | *Not available at this time.* A faster CPU preview is only for approved accounts. Analysis with a cost is not available. GPU analysis is not available. |
 
@@ -257,7 +263,7 @@ flowchart TB
     end
     subgraph Compute["Analysis"]
         direction LR
-        G["Amazon ECR<br/>worker image"] --> F["AWS Batch on Fargate<br/>2 vCPU · 4 GiB"]
+        G["Amazon ECR<br/>worker image"] --> F["AWS Batch on Fargate<br/>2 vCPU · 4 GiB<br/>pose · metrics · Qwen"]
     end
     D[("Private S3 · videos · reports")]
 
@@ -365,7 +371,7 @@ xychart-beta
 
 </div>
 
-<sub>The processing cost of the two tools uses the same rate of $0.09874 each hour. These are local test results. They are not AWS bills or cloud latency. They do not show the precision of the tracking or the value of the coaching. We did this test before the December changes to the guest demo.</sub>
+<sub>The processing cost of the two tools uses the same rate of $0.09874 each hour. These are local test results. They are not AWS bills or cloud latency. They do not show the precision of the tracking or the value of the coaching. We did this test before the December changes to the guest demo and before the Qwen worker. Do not use these results as a benchmark of the pipeline with Qwen.</sub>
 
 ---
 
@@ -444,12 +450,14 @@ stroke-sense/
 
 | Branch | Function |
 | --- | --- |
-| `main` | Project source and public documentation |
-| `dev-consolidated` | Development snapshot. It agrees with the AWS development version. |
-| `aws-dev` | Development and deployment source for the analyzer on AWS and Vercel |
+| `main` | Primary development and deployment branch: project source, public documentation, CI, and the production source for the analyzer on AWS and Vercel |
+| `dev-consolidated` | Integration branch. Feature pull requests go here first for verification (CI and Render demo). Then you merge it into `main`. |
+| `aws-dev` | Previous mirror of `main`. Do not use this branch for development or deployment. |
 | `strokesense-render-live` | Configuration for the previous Render analysis service |
 
-The public Vercel project `strokesense-review` deploys `website-aws-dev/` from `aws-dev`. The reviewer study is a different project. We keep the previous Render code and blueprints for their services. The public analyzer does not use Render. A branch sync does not move videos, reports or reviewer data.
+The public Vercel project `strokesense-review` deploys `website-aws-dev/` from `main`. Open feature pull requests against `dev-consolidated`. CI operates on the two branches.
+
+The reviewer study is a different project. We keep the previous Render code and blueprints for their services. The public analyzer does not use Render. A branch sync does not move videos, reports or reviewer data.
 
 > [!CAUTION]
 > Do not deploy a different Render service without approval from the operator. Do not make AWS infrastructure or enable processing with a cost without approval from the operator. If you do these steps, you can cause unwanted costs.

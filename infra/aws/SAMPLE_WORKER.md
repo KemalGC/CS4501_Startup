@@ -1,42 +1,53 @@
-# Fifteen-second prepared sample worker
+# Fully prepared public demo with live Qwen coaching
 
-The public analyzer has one **Try the demo video** action. It does not need
-an account, upload a visitor's file, or add a private history entry. Personal
-uploads still use the existing authenticated flow.
+The fixed 20-second public rowing sample works without an account. Personal
+uploads continue through the full authenticated analysis pipeline.
 
-The current cache reader verifies the original 16-second artifact, discards
-its extra ten sampled entries, and only exposes data from source frames below
-450. The real model handles all 50 sampled frames in the final five seconds.
-Four cached pilot calls and one fresh pilot call are included in provenance
-(154 reused and 51 fresh detector calls). Crew tracking, measurements,
-annotation and the report are recomputed across the whole 20-second clip.
+## What runs at build time
 
-## Existing AWS deployment
+The CPU image verifies the exact public sample SHA-256 and size, runs the real
+pinned YOLO11n-pose pipeline offline over all 200 sampled frames (10 FPS),
+computes all stroke and synchronization measurements, and renders annotated
+footage, evidence photographs, charts and a measured HTML report skeleton.
+It validates usable strokes and media, then bundles only the measured report,
+metrics, manifest, annotated video and gallery images with per-file hashes.
+The original source video is not bundled. After the pinned Qwen model is
+installed, the build generates and validates coaching for six of the eight
+measured rowers, then stores those responses in a separate read-only cache
+bound to the complete sample metrics, prompt hashes and model identity.
 
-The API and guest routes must already be deployed. Start Docker Desktop in
-Linux container mode, update the aws-dev checkout without overwriting local
-edits, and authenticate with the existing strokesense-admin profile.
+## What runs when a user starts the demo
 
+The existing guest endpoint submits a normal private-per-session Batch job.
+The worker verifies the downloaded sample's exact content and its immutable
+bundle, then copies the verified artifacts to that job's fresh results
+directory. No YOLO, video decoding, tracking, metric recomputation or rendering
+runs for a matched sample. Qwen2.5-1.5B-Instruct reuses the six verified
+rower responses and generates coaching for the remaining two rowers and
+the crew summary in a bounded, isolated subprocess. The final validated
+report records separate preparation and live-generation provenance. The HTML explicitly identifies prepared
+measurements; failed Qwen generation retains a clearly labelled measured
+fallback. Other videos never match the demo hash and are analyzed normally.
+A byte-identical copy of the public sample can reuse the same public bundle.
+
+## Prepare and deploy
+
+Start Docker Desktop in Linux mode and update the clean `main` checkout.
+
+    python infra/aws/deploy_sample_worker.py --mode Prepare
     python infra/aws/deploy_sample_worker.py --mode Check --profile strokesense-admin
     python infra/aws/deploy_sample_worker.py --mode Deploy --profile strokesense-admin
 
-Deploy uses a uniquely commit-tagged image in the existing CPU ECR repository.
-It runs the actual sample locally first and rejects an image that does not
-produce a verified full report and exact cache/fresh-tail provenance. It
-registers an otherwise unchanged digest-pinned Batch definition, grants only
-the necessary exact revisions on the existing queue, and changes only the
-API's CPU_BATCH_JOB_DEFINITION environment value. All other settings, existing
-IAM grants, protected routes and API code remain unchanged. There is no new
-compute environment or Batch test submission. ECR storage and future analyses
-use the existing metered services.
+Prepare runs locally, with no AWS calls. The helper requires verified
+full-sample reuse (zero live pose frames), a real successful offline Qwen
+generation under the 2-vCPU/4-GiB profile, verified six-rower cache reuse,
+two live rower responses, a live crew summary, and valid report output before
+publishing the image. The 25-second target is not guaranteed: live Qwen
+generation, Fargate startup and storage transfers still take time.
 
-Already submitted jobs retain their original worker. New guest jobs use the
-updated worker. The independent guest admission policy is described in
-GUEST_DEMO.md; do not delete job records to force retries.
-
-After deployment, preserve the returned image digest in the existing local
-Terraform variables before any future Terraform apply. Review the CPU worker
-definition and API binding plan. The separate exact-revision submit grant
-(sample-worker-submit) is an additive transition policy; do not remove it
-until the normal API policy authorizes the active definition and old
-invocations have drained. No Terraform state is edited by this helper.
+Deploy uses the existing commit-specific ECR image, digest-pinned Batch
+revision, exact-revision submit grant and API worker binding. It creates no
+new cloud service, changes no account limits or routes, and does not rewrite
+previous reports. Image storage and compute remain metered. Preserve the
+returned image digest in local Terraform variables before future applies.
+Only deploy after reviewing the actual local benchmark and costs.

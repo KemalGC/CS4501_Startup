@@ -187,6 +187,33 @@ class GuestTests(unittest.TestCase):
         self.service.submit_analysis.assert_called_once()
 
 
+    def test_stalled_sample_copy_is_resumed_on_next_start(self):
+        self.service.s3.put_object.side_effect = [RuntimeError("S3 unavailable"), None]
+        with self.assertRaises(ApiError) as failed:
+            self.start(A)
+        self.assertEqual(failed.exception.status, 503)
+        job = guest._identity(A)[1]
+        self.assertEqual(self.records[job]["status"], "uploading")
+        # A retry inside the in-flight grace window never races the first copy.
+        self.assertEqual(self.start(A)["status"], "uploading")
+        self.assertEqual(self.service.s3.put_object.call_count, 1)
+        self.service._now.return_value += guest.STALLED_UPLOAD_GRACE_SECONDS
+        self.assertEqual(self.start(A)["status"], "submitted")
+        self.assertEqual(self.service.s3.put_object.call_count, 2)
+        self.service.submit_analysis.assert_called_once()
+        self.assertEqual(sorted(self.counts.values()), [1, 1], "a resumed run spends no new guest slot")
+
+    def test_expired_stalled_sample_is_left_for_reconciliation(self):
+        self.service.s3.put_object.side_effect = RuntimeError("S3 unavailable")
+        with self.assertRaises(ApiError):
+            self.start(A)
+        self.service._now.return_value += guest.UPLOAD_TTL_SECONDS
+        self.assertEqual(self.start(A)["status"], "uploading")
+        self.assertEqual(self.service.s3.put_object.call_count, 1)
+        self.assertEqual(guest.sample_demo(self.service, token=A)["status"], "uploading")
+        self.assertEqual(self.service.s3.put_object.call_count, 1, "GET never writes")
+
+
 class SampleIntegrityTests(unittest.TestCase):
     def test_corrupt_sample_rejected(self):
         with tempfile.TemporaryDirectory() as folder:

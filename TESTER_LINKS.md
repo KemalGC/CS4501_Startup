@@ -6,7 +6,7 @@ GitHub workflow is not a Render deployment. See RENDER_DEPLOY.md for setup.
 
 ## Owner flow
 
-1. Deploy the Blueprint from dev-consolidated after authorizing Render. Review
+1. Deploy the Blueprint from main after authorizing Render. Review
    the existing approved small-service/2GB configuration; avoid duplicate services.
 2. On the service's real HTTPS address, open `/setup`, authenticate with the
    private `STROKESENSE_OWNER_KEY` from Render Environment, and upload the FULL

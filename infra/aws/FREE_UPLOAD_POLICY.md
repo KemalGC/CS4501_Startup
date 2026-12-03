@@ -13,7 +13,7 @@ returned by the existing API.
 
 ## Bounded deployment
 
-Use the existing `aws-dev` checkout and AWS profile. The helper is restricted to
+Use the existing `main` checkout and AWS profile. The helper is restricted to
 account `851226124502`, region `us-east-1`, and the two existing functions:
 `strokesense-aws-dev-api` and `strokesense-aws-dev-reconcile`.
 
@@ -42,7 +42,7 @@ before deciding whether to retry `Deploy`.
 
 ## Run from IntelliJ's PowerShell terminal
 
-After pulling the reviewed `aws-dev` source, run this block in the existing
+After pulling the reviewed `main` source, run this block in the existing
 project. It builds a new local ZIP containing both Lambda entry points. The ZIP
 used by an older weekly/Premium helper is not sufficient unless this helper
 verifies it against the current checkout.
@@ -53,18 +53,18 @@ verifies it against the current checkout.
     Set-Location 'C:\Users\kemal\IdeaProjects\CS4501_StartupAws'
 
     $branch = git branch --show-current
-    if ($LASTEXITCODE -ne 0 -or $branch -ne 'aws-dev') {
-        throw 'Expected the aws-dev branch. Keep your files and check the branch.'
+    if ($LASTEXITCODE -ne 0 -or $branch -ne 'main') {
+        throw 'Expected the main branch. Keep your files and check the branch.'
     }
     $trackedChanges = @(git status --porcelain --untracked-files=no)
     if ($LASTEXITCODE -ne 0 -or $trackedChanges.Count -gt 0) {
         throw 'Tracked source changes need review before building the deployment package.'
     }
-    git pull --ff-only origin aws-dev
+    git pull --ff-only origin main
     if ($LASTEXITCODE -ne 0) { throw 'Git pull failed.' }
     $localCommit = git rev-parse HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Could not read the local commit.' }
-    $remoteCommit = git rev-parse origin/aws-dev
+    $remoteCommit = git rev-parse origin/main
     if ($LASTEXITCODE -ne 0 -or $localCommit -ne $remoteCommit) {
         throw 'The checkout has additional local commits. Review them before deploying.'
     }

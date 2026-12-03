@@ -115,7 +115,9 @@
       filename: typeof metadata.filename === 'string' && metadata.filename.trim()
         ? metadata.filename.slice(0, 160) : previous.filename || '',
       size_bytes: Number.isSafeInteger(metadata.size_bytes) && metadata.size_bytes > 0
-        ? metadata.size_bytes : previous.size_bytes || null };
+        ? metadata.size_bytes : previous.size_bytes || null,
+      upload_expires_at: Number.isSafeInteger(metadata.upload_expires_at) && metadata.upload_expires_at > 0
+        ? metadata.upload_expires_at : previous.upload_expires_at || null };
   }
   function renderCurrentJob() {
     const visible = Boolean(currentJob && currentJobOwner && currentJobOwner === authIdentity());
@@ -128,7 +130,9 @@
       uploading: liveUpload
         ? ['Uploading your video', 'Uploading', 'Keep this tab open until your upload finishes.']
         : ['Upload interrupted', 'Not yet analyzed', 'This upload did not finish. Discard the unfinished upload, then choose the video again. Your browser cannot restore a local file after a refresh.'],
-      uploaded: ['Video uploaded', 'Ready to analyze', 'Your video is already uploaded. Select Start uploaded analysis to continue without uploading it again.'],
+      uploaded: ['Video uploaded', 'Ready to analyze', 'Your video is already uploaded. Select Start uploaded analysis to continue without uploading it again. ' +
+        (currentJob.upload_expires_at ? 'Start it by ' + submissionReset(currentJob.upload_expires_at) + '; after that the unstarted upload is removed.'
+          : 'Start it within about an hour of uploading; after that the unstarted upload is removed.')],
       submitting: ['Currently analyzing', 'Confirming submission', 'Your analysis submission is being confirmed. Do not upload this video again; its status will update here.'],
       submitted: ['Currently analyzing', 'Submitted', 'Your uploaded video is waiting to enter the processing queue.'],
       pending: ['Currently analyzing', 'Waiting to start', 'Your video is uploaded and its analysis is being scheduled.'],
@@ -139,7 +143,7 @@
       failed: ['Analysis stopped', 'Failed', allowanceSnapshot()?.policy_version === 'per-video-v1'
         ? 'Your video is no longer being analyzed. Check your daily and monthly availability before trying again.'
         : 'Your reserved upload allowance will be returned automatically.'],
-      aborted: ['Upload cancelled', 'Cancelled', 'This upload was not submitted for analysis.']
+      aborted: ['Upload removed', 'Not analyzed', 'This upload was cancelled or expired before its analysis started, so the stored copy was removed. Choose the video again to analyze it.']
     };
     const display = states[state] || states.checking;
     if (ui.currentHeading) ui.currentHeading.textContent = display[0];
@@ -172,9 +176,11 @@
     ui.result.hidden = true;
     ui.reportPreview.hidden = true;
     ui.reportFrame.removeAttribute('srcdoc');
+    window.StrokeSenseAutoReportFrame?.setCoachingAttribution?.($('private-coaching-attribution'), null);
     ui.download.removeAttribute('href');
     ui.download.removeAttribute('download');
-    ui.download.textContent = 'Download report';
+    ui.download.textContent = 'Download technique report (HTML)';
+    ui.download.hidden = true;
   }
 
   function feedback(message, tone = '') {
@@ -236,7 +242,9 @@
     // This owner-only UX check avoids confusing duplicate titles before any
     // upload allowance is reserved. History availability is advisory: only
     // the account and upload endpoints authorize uploads or enforce allowance.
-    const token = readAuth()?.accessToken;
+    // Compare the account, not the token string: a routine token refresh
+    // (on expiry, on focus, or from another tab) keeps the same owner.
+    const owner = authIdentity();
     const lookup = new AbortController();
     let interrupt;
     const interrupted = new Promise(resolve => { interrupt = resolve; });
@@ -245,7 +253,7 @@
     signal.addEventListener('abort', stopLookup, { once: true });
     const requireSameSession = () => {
       if (signal.aborted) throw Error('Upload cancelled.');
-      if (!token || readAuth()?.accessToken !== token) {
+      if (!owner || authIdentity() !== owner) {
         throw Error('Your sign-in changed. Sign in again before starting this analysis.');
       }
     };
@@ -821,6 +829,8 @@
       url.searchParams.set('scope', 'openid email profile');
       url.searchParams.set('redirect_uri', redirectUri);
       url.searchParams.set('identity_provider', 'Google');
+      // Managed login forwards this to Google; classic Hosted UI ignores it.
+      url.searchParams.set('prompt', 'select_account');
       url.searchParams.set('code_challenge_method', 'S256');
       url.searchParams.set('code_challenge', challenge);
       url.searchParams.set('state', state);
@@ -891,11 +901,19 @@
     const auth = readAuth();
     if (!auth) throw Error('Your sign-in expired. Sign in with Google again.');
     if (!apiBase) throw Error('Analysis is temporarily unavailable. Please try again later.');
-    const response = await fetch(apiBase + path, {
-      method, signal, credentials: 'omit',
-      headers: { Authorization: 'Bearer ' + auth.accessToken, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined
-    });
+    let response;
+    try {
+      response = await fetch(apiBase + path, {
+        method, signal, credentials: 'omit',
+        headers: { Authorization: 'Bearer ' + auth.accessToken, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined
+      });
+    } catch (error) {
+      // A dropped connection is worth retrying for idempotent requests; a
+      // cancellation is not. Keep the original error type for messaging.
+      if (!signal?.aborted && error && typeof error === 'object') error.transient = true;
+      throw error;
+    }
     let payload;
     try { payload = await response.json(); } catch (_) { payload = {}; }
     if (!response.ok) {
@@ -926,6 +944,7 @@
       const error = Error(messages[code] || fallback);
       error.code = code;
       error.status = response.status;
+      error.transient = response.status >= 500 || response.status === 429 || response.status === 408;
       if (response.status === 401 && readAuth()?.accessToken === auth.accessToken) {
         // Let the owner sign in again without losing the existing job ID.
         // clearAuth() is reserved for explicit sign-out because it forgets jobs.
@@ -973,6 +992,32 @@
     ui.percentage.textContent = 'Stopped';
   }
 
+  // Phones drop connections, switch networks and pause background tabs, so a
+  // single failed request must not discard a long upload or stop status checks.
+  // Only idempotent requests are retried: part signing, part uploads (S3
+  // overwrites a re-sent part), upload completion and status reads. Analysis
+  // submission is never retried because the server cannot deduplicate it.
+  const RETRY_DELAYS_MS = [1000, 3000, 8000, 20000];
+  function pause(ms, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) { reject(Error('Request cancelled.')); return; }
+      const stop = () => { clearTimeout(timer); reject(Error('Request cancelled.')); };
+      const timer = setTimeout(() => { signal?.removeEventListener('abort', stop); resolve(); }, ms);
+      signal?.addEventListener('abort', stop, { once: true });
+    });
+  }
+  async function withRetry(task, signal, onRetry) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await task();
+      } catch (error) {
+        if (signal?.aborted || !error?.transient || attempt >= RETRY_DELAYS_MS.length) throw error;
+        onRetry?.(attempt + 1);
+        await pause(RETRY_DELAYS_MS[attempt], signal);
+      }
+    }
+  }
+
   async function uploadMultipart(upload, signal, sourceFile) {
     const partSize = Number(upload.part_size_bytes);
     const partCount = Number(upload.part_count);
@@ -985,28 +1030,57 @@
     let nextPart = 1;
     let uploadedBytes = 0;
     progress('Uploading to private storage', 0, '0 of ' + partCount + ' parts uploaded.', 'upload');
-    async function worker() {
-      while (nextPart <= partCount) {
-        const partNumber = nextPart++;
-        const signed = await api('/uploads/part', {
-          method: 'POST', body: { video_id: upload.video_id, part_number: partNumber }, signal
+    let stopped = false;
+    async function sendPart(partNumber) {
+      // Sign every attempt: a retry after a paused tab may outlive the URL.
+      const signed = await api('/uploads/part', {
+        method: 'POST', body: { video_id: upload.video_id, part_number: partNumber }, signal
+      });
+      const target = new URL(signed.url);
+      if (target.protocol !== 'https:') throw Error('The upload URL is not secure.');
+      const start = (partNumber - 1) * partSize;
+      const end = Math.min(partNumber * partSize, sourceFile.size);
+      let response;
+      try {
+        response = await fetch(target.toString(), {
+          method: 'PUT', body: sourceFile.slice(start, end), signal
         });
-        const target = new URL(signed.url);
-        if (target.protocol !== 'https:') throw Error('The upload URL is not secure.');
-        const start = (partNumber - 1) * partSize;
-        const end = Math.min(partNumber * partSize, sourceFile.size);
-        let response;
+      } catch (error) {
+        if (signal.aborted) throw error;
+        const failure = Error('The connection to private video storage was interrupted. Your video is still selected. Check your connection and try again; if it continues, report it through Feedback.');
+        failure.transient = true;
+        throw failure;
+      }
+      if (!response.ok) {
+        // Includes an expired signature or S3's slow-socket timeout; the next
+        // attempt re-signs and re-sends the same bytes.
+        const failure = Error('Part of the video could not be uploaded. Check your connection and try again.');
+        failure.transient = true;
+        throw failure;
+      }
+      const etag = response.headers.get('ETag');
+      if (!etag) throw Error('The upload could not be verified. Please try again or report the problem through Feedback.');
+      return { etag, bytes: end - start };
+    }
+    async function worker() {
+      while (!stopped && nextPart <= partCount) {
+        const partNumber = nextPart++;
+        let sent;
         try {
-          response = await fetch(target.toString(), {
-            method: 'PUT', body: sourceFile.slice(start, end), signal
+          sent = await withRetry(() => sendPart(partNumber), signal, attempt => {
+            if (!stopped) progress('Uploading to private storage', uploadedBytes / sourceFile.size * 100,
+              'Connection interrupted. Retrying part ' + partNumber + ' (attempt ' + (attempt + 1) + ')…', 'upload');
           });
         } catch (error) {
-          if (signal.aborted) throw error;
-          throw Error('The connection to private video storage was interrupted. Your video is still selected. Check your connection and try again; if it continues, report it through Feedback.');
+          // Stop the other parallel workers too: the upload is about to be
+          // discarded, so further parts would only waste the visitor's data.
+          stopped = true;
+          throw error;
         }
-        if (!response.ok) throw Error('Part of the video could not be uploaded. Check your connection and try again.');
-        const etag = response.headers.get('ETag');
-        if (!etag) throw Error('The upload could not be verified. Please try again or report the problem through Feedback.');
+        if (stopped) return;
+        const { etag } = sent;
+        const end = Math.min(partNumber * partSize, sourceFile.size);
+        const start = (partNumber - 1) * partSize;
         parts.push({ part_number: partNumber, etag });
         uploadedBytes += end - start;
         progress('Uploading to private storage', uploadedBytes / sourceFile.size * 100,
@@ -1025,7 +1099,8 @@
     const owner = authIdentity();
     while (Date.now() < deadline) {
       if (signal.aborted) throw Error('Upload cancelled.');
-      const job = await api('/analysis/jobs/' + encodeURIComponent(jobId), { signal });
+      const job = await withRetry(() => api('/analysis/jobs/' + encodeURIComponent(jobId), { signal }), signal,
+        () => progress('Reconnecting', null, 'The connection dropped while checking your analysis. Retrying automatically…', 'analysis'));
       requireCurrentOwner(owner, signal);
       if (job.job_id !== jobId) throw Error('The status response did not match this analysis. Check its status again.');
       const state = String(job.status || '').toLowerCase();
@@ -1075,13 +1150,16 @@
           }
         };
         progress('Preparing your report', null, 'Your analysis is complete. Opening your private report.', 'report');
-        const report = await api('/reports/' + encodeURIComponent(jobId), { signal });
+        const report = await withRetry(() => api('/reports/' + encodeURIComponent(jobId), { signal }), signal);
         requireReportOwner();
         if (!report.download_url || new URL(report.download_url).protocol !== 'https:') {
           throw Error('The report is complete but a secure download URL is unavailable.');
         }
-        ui.download.href = report.download_url;
-        ui.download.textContent = 'Download report data (JSON)';
+        ui.download.removeAttribute('href');
+        ui.download.removeAttribute('download');
+        ui.download.hidden = true;
+        ui.download.textContent = 'Download technique report (HTML)';
+        window.StrokeSenseAutoReportFrame?.setCoachingAttribution?.($('private-coaching-attribution'), null);
         privateContentToken = readAuth()?.accessToken || '';
         ui.result.hidden = false;
         // The report and media are independent: a failed optional HTML preview
@@ -1101,6 +1179,7 @@
               document.job_id !== jobId || typeof document.report_html !== 'string' ||
               document.report_html.length > 24 * 1024 * 1024) throw Error('preview_unavailable');
           requireReportOwner();
+          document.report_html = window.StrokeSenseAutoReportFrame?.presentationHtml?.(document.report_html) ?? document.report_html;
           reportDocument = document;
           window.StrokeSenseAutoReportFrame?.attach(ui.reportFrame);
           ui.reportFrame.srcdoc = document.report_html;
@@ -1110,7 +1189,9 @@
           }));
           ui.download.href = downloadedReportUrl;
           ui.download.download = 'strokesense-report-' + jobId + '.html';
-          ui.download.textContent = 'Download HTML report';
+          ui.download.textContent = 'Download technique report (HTML)';
+          ui.download.hidden = false;
+          window.StrokeSenseAutoReportFrame?.setCoachingAttribution?.($('private-coaching-attribution'), document);
           // Browser download policies differ; the visible link always remains.
           if (autoDownload) ui.download.click();
         } catch (_) {
@@ -1128,12 +1209,25 @@
         try {
           window.StrokeSenseMediaViewer?.render(reportDocument, artifacts, report.download_url);
         } catch (_) { /* A gallery issue must never invalidate a finished report. */ }
-        feedback('Your report is ready. Download a copy to keep it; online copies are temporary.', 'success');
-        progress('Report ready', 100, 'Your analysis is complete. You can view or download your report below.', 'complete');
+        if (downloadedReportUrl) {
+          feedback('Your report is ready. Download a copy to keep it; online copies are temporary.', 'success');
+          progress('Report ready', 100, 'Your analysis is complete. You can view or download your report below.', 'complete');
+        } else {
+          // Do not expose the transport JSON as a substitute for the report.
+          feedback('Your analysis is complete, but the technique report could not be loaded. Reopen this analysis from My Analyses to retry the HTML download.', 'error');
+          progress('Analysis complete', 100, 'The report could not be loaded. Reopen this analysis from My Analyses to retry.', 'complete');
+        }
         window.StrokeSenseRecentAnalyses?.notifyCompleted(jobId);
         return;
       }
-      if (['failed', 'cancelled', 'error', 'aborted'].includes(state)) {
+      if (state === 'aborted') {
+        // Unstarted uploads are removed after about an hour. This is not an
+        // analysis failure, and account limits are not the reason.
+        forgetActiveJob(jobId);
+        pausedJobId = '';
+        throw Error('This upload was cancelled or expired before its analysis started, so the stored copy was removed. Choose the video again to analyze it.');
+      }
+      if (['failed', 'cancelled', 'error'].includes(state)) {
         forgetActiveJob(jobId);
         pausedJobId = '';
         throw Error('Analysis ' + state + '. ' + (allowanceSnapshot()?.policy_version === 'per-video-v1'
@@ -1165,13 +1259,24 @@
     throw Error('Your analysis is taking longer than expected. Select Check analysis status to continue checking the same video.');
   }
 
+  function uploadContentType(sourceFile) {
+    // Browsers on Windows and some Android devices report '' or a vendor type
+    // (for example video/x-m4v) for files the picker accepted by extension.
+    // The extension was already validated; send its supported type instead.
+    const reported = String(sourceFile.type || '').toLowerCase();
+    if (['video/mp4', 'video/quicktime', 'video/webm'].includes(reported)) return reported;
+    const extension = (/\.(mp4|mov|webm)$/i.exec(sourceFile.name || '') || [])[1]?.toLowerCase();
+    return { mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' }[extension] || reported || 'application/octet-stream';
+  }
+
   async function startAnalysis() {
     if (window.StrokeSenseSession) await window.StrokeSenseSession.ensure();
     if (busy || pausedJobId || !backendReady || !readAuth() || !file || file.size > limit()) { render(); return; }
     if (!cpuAnalysisEnabled) return;
     if (analysisBlock()) { render(); return; }
     if (analysisNameError()) { render(); ui.analysisName?.focus?.(); return; }
-    const token = readAuth().accessToken;
+    // The account, not the token string, must stay the same: tokens rotate
+    // on routine refreshes (expiry, focus, another tab) for the same owner.
     const owner = authIdentity();
     const analysisName = selectedAnalysisName();
     busy = true;
@@ -1179,7 +1284,7 @@
     // Refresh before upload: another tab or device on this account may have
     // submitted an analysis or used a legacy allowance since page load.
     await refreshAccount();
-    if (readAuth()?.accessToken !== token || analysisBlock()) {
+    if (authIdentity() !== owner || analysisBlock()) {
       busy = false;
       render();
       return;
@@ -1197,13 +1302,13 @@
       progress('Checking analysis name', null, 'Checking your private history before uploading this video.', 'upload');
       const namesChecked = await checkAnalysisName(analysisName, abortController.signal);
       if (abortController.signal.aborted) throw Error('Upload cancelled.');
-      if (readAuth()?.accessToken !== token) throw Error('Your sign-in changed. Sign in again before starting this analysis.');
+      if (authIdentity() !== owner) throw Error('Your sign-in changed. Sign in again before starting this analysis.');
       if (!namesChecked) feedback('Your existing analysis names could not be checked. Continuing with your chosen name.');
       progress('Preparing secure upload', null, 'Checking your account limits and preparing a private upload.', 'upload');
       const sourceFile = file;
       const upload = await api('/uploads/start', {
         method: 'POST', body: {
-          filename: analysisName, content_type: sourceFile.type || 'application/octet-stream',
+          filename: analysisName, content_type: uploadContentType(sourceFile),
           size_bytes: sourceFile.size, tier: 'free',
           ...(usePremiumPreview ? { compute_mode: 'premium_preview' } : {}),
           allow_admin_review: ui.adminConsent.checked === true
@@ -1220,9 +1325,10 @@
       window.StrokeSenseRecentAnalyses?.notifySubmitted(upload.video_id, analysisName, 'uploading');
       const parts = await uploadMultipart(upload, abortController.signal, sourceFile);
       progress('Verifying uploaded video', null, 'All parts transferred. Verifying your video before analysis.', 'upload');
-      await api('/uploads/complete', {
+      // Completion is idempotent server-side, so a lost response is retried.
+      await withRetry(() => api('/uploads/complete', {
         method: 'POST', body: { video_id: upload.video_id, parts }, signal: abortController.signal
-      });
+      }), abortController.signal);
       requireCurrentOwner(owner, abortController.signal);
       setCurrentJob(upload.video_id, { status: 'submitting' }, owner);
       render();
@@ -1251,7 +1357,7 @@
       if (owner !== authIdentity() || error?.code === 'analysis_owner_changed') return;
       if (['duplicate_analysis_name', 'invalid_filename'].includes(error?.code)) lastNameError = error.message;
       if (['free_quota_exhausted', 'account_analysis_limit_reached', 'analysis_limit_reached', 'analysis_limit_unavailable'].includes(error?.code)) {
-        admissionFailure = { token, code: error.code, message: error.message + ' Select Refresh to check availability again.' };
+        admissionFailure = { token: readAuth()?.accessToken || '', code: error.code, message: error.message + ' Select Refresh to check availability again.' };
       }
       // Losing the submit response (including cancellation) does not prove
       // that processing never started. Preserve the ID and check its status.
@@ -1393,6 +1499,7 @@
     ui.progress.hidden = true;
     signInFeedback('Signed out. Your saved analyses remain in your account.');
     render();
+    window.StrokeSenseSession?.endHostedSession?.();
   }
   ui.logout.addEventListener('click', signOut);
   window.StrokeSenseAuthActions = Object.freeze({ signIn, signOut });

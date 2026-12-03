@@ -1,6 +1,7 @@
-# Build with: docker build -f Dockerfile.aws-cpu -t strokesense-aws-cpu:dev .
-# from the strokesense/ directory. The image runs one Batch job and exits.
-FROM python:3.12-slim-bookworm
+# From the repository root (Docker BuildKit / Docker Desktop):
+# docker build --build-context sample_media=website-aws-dev/sample-media -f strokesense/Dockerfile.aws-cpu -t strokesense-aws-cpu:dev strokesense
+# The final image runs one Batch job and exits; the source sample is not copied into it.
+FROM python:3.12-slim-bookworm AS cpu-runtime
 ENV ORT_DISABLE_TELEMETRY=1
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -36,5 +37,42 @@ RUN python -c "from strokesense.pose import ensure_model; ensure_model()" \
 # the image. The file stays root-owned and read-only during inference.
 USER 10001:10001
 RUN python -c "from strokesense.pose import ensure_model; print('ONNX model readable by worker:', ensure_model())"
+
+# Run the complete real pose/measurement/media pipeline on the fixed public
+# clip once, during build. Retain only verified measured assets; Qwen is not
+# installed in this stage, and no generated coaching is bundled.
+FROM cpu-runtime AS prepare-demo
+COPY --from=sample_media /rowing-20s.mp4 /tmp/original.mp4
+RUN --network=none python -m aws_app.prepared_demo prepare /tmp/original.mp4 --out /tmp/prepared-demo
+
+FROM cpu-runtime AS worker-model
+COPY --from=prepare-demo /tmp/prepared-demo/ /app/prepared-demo/
+RUN --network=none python -c "from aws_app.prepared_demo import _verify, BUNDLE; _verify(BUNDLE); print('Verified complete measured demo bundle')"
+RUN --network=none python -c "import matplotlib.font_manager; print('Prepared report font cache')"
+
+# Install the same pinned CPU runtime used by the hosted prototype. Keep the
+# large weights in a separate final layer, after pose/presentation preparation.
+USER root
+RUN pip install --no-cache-dir --no-index --no-deps --only-binary=:all: \
+    --find-links https://abetlen.github.io/llama-cpp-python/whl/cpu/llama-cpp-python/ \
+    llama-cpp-python==0.3.36
+RUN python -m strokesense.local_llm --prepare --model-dir /app/qwen-models \
+    && chmod 0755 /app/qwen-models \
+    && chmod 0444 /app/qwen-models/qwen2.5-1.5b-instruct-q4_k_m.gguf \
+    && rm -f /app/qwen-models/.qwen-download.lock
+ENV STROKESENSE_LLM_MODEL_DIR=/app/qwen-models \
+    STROKESENSE_LLM_OFFLINE=1 \
+    STROKESENSE_LLM_FEEDBACK=1
+USER 10001:10001
+RUN --network=none python -c "from strokesense.local_llm import ensure_model; import llama_cpp; print('Offline Qwen model readable:', ensure_model())"
+
+# Precompute six validated rower responses with the pinned real Qwen model.
+# Keep the partial cache separate from the immutable measured demo directory.
+FROM worker-model AS prepare-coaching
+RUN --network=none python -m strokesense.llm_feedback /app/prepared-demo/report.html --prepare-demo-coaching /tmp/prepared-demo-coaching.json
+
+FROM worker-model AS worker
+COPY --from=prepare-coaching --chmod=0444 /tmp/prepared-demo-coaching.json /app/prepared-demo-coaching.json
+RUN --network=none python -c "from pathlib import Path; import json; from strokesense.llm_feedback import load_prepared_demo_coaching; load_prepared_demo_coaching('/app/prepared-demo-coaching.json', json.loads(Path('/app/prepared-demo/metrics.json').read_text())); print('Verified prepared Qwen coaching bundle')"
 
 CMD ["python", "-m", "aws_app.worker"]

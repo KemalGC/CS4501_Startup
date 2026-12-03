@@ -374,7 +374,7 @@ executions" value (`L-B99A9384`) is raised, set the variables (for example
    discover -s aws_app -p 'test_*.py'`, and build a local Lambda ZIP from the
    repo root using `bash infra/aws/build_lambda.sh`, or on Windows PowerShell
    using `./infra/aws/build_lambda.ps1`.
-   The `aws-dev` GitHub Actions workflow also checks backend tests, frontend
+   The StrokeSense AWS CI workflow (on `main` and the legacy `aws-dev` mirror) also checks backend tests, frontend
    tests/build and Terraform formatting/validation without AWS credentials.
 5. In `infra/aws`, run `terraform fmt -check -recursive`, `terraform init
    -backend=false`, and `terraform validate`. Review `terraform plan` only

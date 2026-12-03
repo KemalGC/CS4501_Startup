@@ -166,16 +166,20 @@ def decorate_report(path, metrics, validation):
         rows.append('<tr><td>'+html.escape(str(rower.get('seat','?')))+'</td><td>'
             +str(tracking.get('observed_frames',0))+' / '+str(validation['sampled_frames'])+'</td><td>'
             +str(cycles)+'</td><td>'+status+'</td></tr>')
-    block=('<section style="max-width:1160px;margin:20px auto;padding:24px;border:1px solid #b4c9c2;background:#f2faf7;border-radius:14px">'
-        '<h2>Analyzed crew and validation</h2><p>The largest, clearest aligned group of pose-model detections was selected automatically. '
+    # Classes and the hidden toggle only take effect at phone width (report.py CSS),
+    # where method detail and the per-track table fold behind a tap.
+    block=('<section class="crew-validation" style="max-width:1160px;margin:20px auto;padding:24px;border:1px solid #b4c9c2;background:#f2faf7;border-radius:14px">'
+        '<h2>Analyzed crew and validation</h2><input type="checkbox" class="cv-toggle" id="cv-toggle" style="display:none" '
+        'aria-label="Show crew selection method and per-track evidence"><p class="cv-detail">The largest, clearest aligned group of pose-model detections was selected automatically. '
         'A continuity gate excludes other crews; losses and camera changes remain gaps instead of recruiting replacement people. '
         'This is not a trained boat detector or independently verified identity tracking.</p>'
         f'<p>Selected crew visible in {scope.get("frames_with_group",0)} / {validation["sampled_frames"]} sampled frames. '
         f'{scope.get("excluded_detections",0)} other or ambiguous person detections were excluded.</p>'
         '<p><strong>Automated consistency checks passed:</strong> finite values, unique track IDs, stroke order/time bounds, cycle counts and joint-observation denominators. '
         '<strong>This does not validate the truth of every prediction.</strong> Technical accuracy and technique findings still require human review.</p>'
-        '<table style="width:100%;text-align:left"><thead><tr><th>Model ID</th><th>Observed / sampled</th><th>Usable cycles</th><th>Evidence status</th></tr></thead>'
-        '<tbody>'+''.join(rows)+'</tbody></table><p>IDs indicate model tracks, not verified seat numbers. '
+        '<label class="cv-more" for="cv-toggle" aria-hidden="true" style="display:none">How the crew was selected, and per-track evidence</label>'
+        '<table class="cv-detail" style="width:100%;text-align:left"><thead><tr><th>Model ID</th><th>Observed / sampled</th><th>Usable cycles</th><th>Evidence status</th></tr></thead>'
+        '<tbody>'+''.join(rows)+'</tbody></table><p class="cv-detail">IDs indicate model tracks, not verified seat numbers. '
         'Rates and phases below are body-motion estimates, not verified blade-entry measurements. '
         'Unobserved joints, unsupported rates and missing timing values remain unavailable. No measurements were inserted to fill the form.</p></section>')
     page=p.read_text(encoding='utf-8')

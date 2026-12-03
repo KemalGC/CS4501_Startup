@@ -829,6 +829,8 @@
       url.searchParams.set('scope', 'openid email profile');
       url.searchParams.set('redirect_uri', redirectUri);
       url.searchParams.set('identity_provider', 'Google');
+      // Managed login forwards this to Google; classic Hosted UI ignores it.
+      url.searchParams.set('prompt', 'select_account');
       url.searchParams.set('code_challenge_method', 'S256');
       url.searchParams.set('code_challenge', challenge);
       url.searchParams.set('state', state);
@@ -1497,6 +1499,7 @@
     ui.progress.hidden = true;
     signInFeedback('Signed out. Your saved analyses remain in your account.');
     render();
+    window.StrokeSenseSession?.endHostedSession?.();
   }
   ui.logout.addEventListener('click', signOut);
   window.StrokeSenseAuthActions = Object.freeze({ signIn, signOut });

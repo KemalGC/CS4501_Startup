@@ -328,7 +328,8 @@
   async function deleteAnalysis(job, button) {
     if (!job || !JOB_ID.test(job.job_id) || loading || button.disabled) return;
     const status = String(job.status || '').toLowerCase();
-    if (!['succeeded', 'failed', 'aborted'].includes(status)) return;
+    const unfinished = ['uploading', 'uploaded'].includes(status);
+    if (!unfinished && !['succeeded', 'failed', 'aborted'].includes(status)) return;
     if (!window.confirm(
       'Permanently delete "' + displayFilename(job.filename) + '"? This removes the original upload, annotated video, coaching report, and library entry. It also unpublishes any shared copy. This cannot be undone. Deleting a completed analysis does not return the allowance it used. Previously downloaded copies cannot be recalled.'
     )) return;
@@ -341,6 +342,38 @@
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
     try {
+      // Cancel only the owner-authorized, unsubmitted upload before permanent
+      // deletion. A concurrent submission returns 409 and must not be removed.
+      if (unfinished) {
+        const aborted = await fetch(apiBase + '/uploads/abort', {
+          method: 'POST', credentials: 'omit', cache: 'no-store',
+          headers: { Authorization: 'Bearer ' + auth.accessToken, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ video_id: job.job_id }), signal: controller.signal
+        });
+        if (!sameAccount(auth)) return;
+        if (aborted.status === 401) {
+          try { sessionStorage.removeItem(AUTH_KEY); } catch (_) {}
+          window.StrokeSenseSession?.invalidate(auth.accessToken);
+          signedOut('Your sign-in expired. Sign in again to manage your library.');
+          return;
+        }
+        if (aborted.status === 404) {
+          await loadHistory(true);
+          return;
+        }
+        if (!aborted.ok) {
+          if (aborted.status === 409) {
+            await loadHistory(true);
+            throw Error('This upload has already moved to analysis. No deletion was performed.');
+          }
+          throw Error('The unfinished upload could not be cancelled. No deletion was performed. Refresh and try again.');
+        }
+        const result = await aborted.json();
+        if (!sameAccount(auth)) return;
+        if (!result || result.video_id !== job.job_id || !['aborted', 'failed'].includes(result.status)) {
+          throw Error('Upload cancellation could not be verified. Refresh and try again.');
+        }
+      }
       const response = await fetch(apiBase + '/analysis/jobs/' + encodeURIComponent(job.job_id) + '/delete', {
         method: 'POST', credentials: 'omit', cache: 'no-store',
         headers: { Authorization: 'Bearer ' + auth.accessToken }, signal: controller.signal
@@ -434,7 +467,7 @@
           : state === 'aborted' ? 'This upload was cancelled or expired before analysis, so no report was created.'
             : 'No available report for this analysis.'));
     }
-    if (job.video_available === false) {
+    if (job.video_available === false && !['uploading', 'uploaded'].includes(state)) {
       actions.appendChild(node('span', 'library-action-note', 'Original video no longer available.'));
     }
     if (job.allow_admin_review === true) {
@@ -446,7 +479,7 @@
       actions.appendChild(note);
       actions.appendChild(button);
     }
-    if (['succeeded', 'failed', 'aborted'].includes(state)) {
+    if (['uploading', 'uploaded', 'succeeded', 'failed', 'aborted'].includes(state)) {
       const erase = node('button', 'library-delete-button', 'Delete analysis');
       erase.type = 'button';
       erase.addEventListener('click', () => deleteAnalysis(job, erase));
@@ -532,7 +565,32 @@
       if (!sameAccount(auth)) return;
       if (!payload || !Array.isArray(payload.jobs)) throw Error('The analysis service returned an unexpected response.');
 
-      for (const job of payload.jobs) {
+      // The history index stores submitted even after Batch terminates. Refresh
+      // only those canonical records using the existing owner-only status route.
+      // Bound concurrency and fall back to the stored status on transient errors.
+      const jobs = payload.jobs.slice();
+      const submitted = jobs.map((job, index) => ({ job, index }))
+        .filter(({ job }) => job && job.status === 'submitted' && JOB_ID.test(job.job_id));
+      for (let offset = 0; offset < submitted.length; offset += 3) {
+        if (controller.signal.aborted || !sameAccount(auth)) break;
+        await Promise.all(submitted.slice(offset, offset + 3).map(async ({ job, index }) => {
+          try {
+            const current = await fetch(apiBase + '/analysis/jobs/' + encodeURIComponent(job.job_id), {
+              method: 'GET', credentials: 'omit', cache: 'no-store',
+              headers: { Authorization: 'Bearer ' + auth.accessToken }, signal: controller.signal
+            });
+            if (!sameAccount(auth)) return;
+            if (current.status === 404) { jobs[index] = null; return; }
+            if (!current.ok) return;
+            const detail = await current.json();
+            if (detail?.job_id === job.job_id && typeof detail.status === 'string') {
+              jobs[index] = { ...job, ...detail };
+            }
+          } catch (_) { /* Keep the stored card and its manual status link. */ }
+        }));
+      }
+      if (!sameAccount(auth)) return;
+      for (const job of jobs) {
         if (!job || typeof job.job_id !== 'string' || !JOB_ID.test(job.job_id) || renderedIds.has(job.job_id)) continue;
         renderedIds.add(job.job_id);
         ui.list.appendChild(jobCard(job));

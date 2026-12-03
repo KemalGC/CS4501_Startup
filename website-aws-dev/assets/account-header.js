@@ -82,7 +82,7 @@
   signOut.addEventListener('click', () => {
     if (busy) return;
     if (window.StrokeSenseAuthActions) window.StrokeSenseAuthActions.signOut();
-    else session.clear();
+    else session.signOut();
   });
   name.addEventListener('click', () => {
     if (!session.get() || !dialog?.showModal || dialog.open || !profileInput || !profileNotice) return;

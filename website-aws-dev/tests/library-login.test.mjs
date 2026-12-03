@@ -78,6 +78,7 @@ test('Library sign-in starts OAuth automatically and returns to the Library afte
   assert.equal(login.origin, COGNITO);
   assert.equal(login.searchParams.get('redirect_uri'), SITE + '/demos/');
   assert.equal(login.searchParams.get('identity_provider'), 'Google');
+  assert.equal(login.searchParams.get('prompt'), 'select_account');
   const pending = JSON.parse(storage.get(PKCE_KEY));
   assert.equal(pending.returnTo, '/library/');
   assert.equal(pending.state, login.searchParams.get('state'));

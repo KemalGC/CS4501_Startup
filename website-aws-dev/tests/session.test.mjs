@@ -26,12 +26,16 @@ function browser({ local = new Map(), tab = new Map(), fetcher = async () => { t
   const listeners = new Map();
   const events = [];
   const calls = [];
+  const navigation = [];
   const localStorage = blocked ? {
     getItem() { throw Error('Blocked storage'); }, setItem() { throw Error('Blocked storage'); }, removeItem() { throw Error('Blocked storage'); }
   } : storage(local);
   const window = {
     STROKESENSE_AWS_CONFIG: { cognitoDomain: domain, cognitoClientId: 'public-client' },
-    localStorage, navigator: { locks }, location: { pathname: '/feedback/' },
+    localStorage, navigator: { locks }, location: {
+      pathname: '/feedback/', origin: 'https://strokesense-review.vercel.app',
+      replace(value) { navigation.push(value); }
+    },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);
@@ -48,11 +52,44 @@ function browser({ local = new Map(), tab = new Map(), fetcher = async () => { t
   };
   runInNewContext(source, context);
   return {
-    session: window.StrokeSenseSession, window, local, tab, calls, events, context,
+    session: window.StrokeSenseSession, window, local, tab, calls, events, context, navigation,
     advance(ms) { now += ms; },
     storageEvent(newValue) { window.dispatchEvent({ type: 'storage', key: AUTH_KEY, newValue }); }
   };
 }
+
+test('explicit logout clears local state and ends the hosted session without starting OAuth again', async () => {
+  const page = browser();
+  await page.session.ready;
+  page.session.saveTokens({ access_token: 'access-one', id_token: idToken, refresh_token: 'refresh-one', expires_in: 3600 });
+  page.tab.set('strokesense-aws-dev-pkce', 'pending');
+  page.session.signOut();
+  assert.equal(page.session.get(), null);
+  assert.equal(page.local.has(AUTH_KEY), false);
+  assert.equal(page.tab.has(AUTH_KEY), false);
+  assert.equal(page.tab.has('strokesense-aws-dev-pkce'), false);
+  assert.equal(page.navigation.length, 1);
+  const logout = new URL(page.navigation[0]);
+  assert.equal(logout.origin, domain);
+  assert.equal(logout.pathname, '/logout');
+  assert.equal(logout.searchParams.get('client_id'), 'public-client');
+  assert.equal(logout.searchParams.get('logout_uri'), 'https://strokesense-review.vercel.app/');
+  assert.equal(logout.searchParams.has('redirect_uri'), false);
+  const reload = browser({ local: page.local, tab: page.tab });
+  await reload.session.ready;
+  assert.equal(reload.session.get(), null);
+  assert.equal(reload.calls.length, 0);
+  assert.equal(reload.navigation.length, 0);
+});
+
+test('automatic session invalidation does not redirect', async () => {
+  const page = browser();
+  await page.session.ready;
+  page.session.saveTokens({ access_token: 'access-one', id_token: idToken, expires_in: 3600 });
+  page.session.invalidate('access-one');
+  assert.equal(page.session.get(), null);
+  assert.equal(page.navigation.length, 0);
+});
 
 test('a remembered account survives a reload or a new tab without a Google redirect or token request', async () => {
   const first = browser();

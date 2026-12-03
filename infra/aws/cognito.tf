@@ -2,9 +2,9 @@ resource "aws_cognito_user_pool" "users" {
   name                     = "${local.prefix}-users"
   auto_verified_attributes = ["email"]
   username_attributes      = ["email"]
-  # Google federation is available in Lite. The classic hosted UI avoids
-  # enabling paid Essentials managed-login functionality by accident.
-  user_pool_tier = "LITE"
+  # Managed login forwards prompt=select_account to Google. Classic Hosted
+  # UI ignores it. Review the Essentials MAU pricing before applying.
+  user_pool_tier = "ESSENTIALS"
 
   account_recovery_setting {
     recovery_mechanism {
@@ -88,7 +88,17 @@ resource "aws_cognito_user_pool_client" "web" {
 resource "aws_cognito_user_pool_domain" "login" {
   domain                = "${var.cognito_domain_prefix}-${data.aws_caller_identity.current.account_id}"
   user_pool_id          = aws_cognito_user_pool.users.id
-  managed_login_version = 1
+  managed_login_version = 2
+}
+
+# App clients created through Terraform/API do not receive managed-login
+# branding automatically. Keep the same client, pool, and Google provider.
+resource "aws_cognito_managed_login_branding" "web" {
+  client_id                   = aws_cognito_user_pool_client.web.id
+  user_pool_id                = aws_cognito_user_pool.users.id
+  use_cognito_provided_values = true
+
+  depends_on = [aws_cognito_user_pool_domain.login]
 }
 
 # Provisioning the group does not grant access. A verified operator must

@@ -21,6 +21,8 @@ GUEST_MONTHLY_LIMIT = 250
 SAMPLE_BYTES = 7_773_815
 SAMPLE_SHA = "05f0e673576a0ceb1f37eb83ca4a31ab9a0645f3535dc8432f0b56cb4a74186b"
 SAMPLE_PATH = Path(__file__).with_name("public_sample.mp4")
+# Longer than the API Lambda timeout (25 s), so retries never race the first copy.
+STALLED_UPLOAD_GRACE_SECONDS = 60
 
 
 def _identity(token):
@@ -121,6 +123,43 @@ def _view(service, owner, job_id):
     return response
 
 
+def _stalled_upload(service, record):
+    """An "uploading" guest job no in-flight request can still be finishing.
+
+    The API Lambda times out well inside the grace period, so a retry never
+    overlaps the request that reserved the job. Expired jobs are left to the
+    reconciler, which aborts them.
+    """
+    expires = record.get("expires_at")
+    if record.get("status") != "uploading" or type(expires) is not int:
+        return False
+    now = service._now()
+    return expires - UPLOAD_TTL_SECONDS + STALLED_UPLOAD_GRACE_SECONDS <= now < expires
+
+
+def _store_sample(service, owner, job_id, data=None):
+    """Copy the fixed sample and mark the reserved job uploaded; safe to repeat."""
+    data = _sample_bytes() if data is None else data
+    source, _report = _keys(owner, job_id)
+    try:
+        service.s3.put_object(Bucket=service.cfg.bucket, Key=source, Body=data,
+                              ContentType="video/mp4", ServerSideEncryption="AES256")
+        service.ddb.update_item(
+            TableName=service.cfg.jobs_table, Key={"job_id": _s(job_id)},
+            UpdateExpression="SET #state = :uploaded, updated_at = :updated, uploaded_at = :updated, video_expires_at = :video_expiry",
+            ConditionExpression="user_id = :uid AND #state = :uploading",
+            ExpressionAttributeNames={"#state": "status"},
+            ExpressionAttributeValues={
+                ":uploaded": _s("uploaded"), ":updated": _s(_utc_now()),
+                ":video_expiry": _n(service._now() + service.cfg.raw_upload_ttl_seconds),
+                ":uid": _s(owner), ":uploading": _s("uploading"),
+            })
+    except Exception as exc:
+        if _is_conditional(exc):
+            return  # A concurrent request for this token already finished it.
+        raise ApiError(503, "guest_demo_unavailable", "Your demo is being prepared; check again shortly") from None
+
+
 def sample_demo(service, *, token=None, start=False):
     if not _enabled(service):
         raise ApiError(503, "guest_demo_unavailable", "The free sample is temporarily unavailable")
@@ -132,7 +171,9 @@ def sample_demo(service, *, token=None, start=False):
     record = _record(service, owner, job_id)
     if not start:
         return _view(service, owner, job_id)
+    data = None
     if record is None:
+        # Verify the bundled sample before spending a shared guest slot.
         data = _sample_bytes()
         source, report = _keys(owner, job_id)
         now = service._now()
@@ -158,21 +199,11 @@ def sample_demo(service, *, token=None, start=False):
                 return _view(service, owner, job_id)
             raise ApiError(429, "guest_demo_limit_reached",
                            "The free demo has reached its daily or monthly limit. Please try again later.") from None
-        try:
-            service.s3.put_object(Bucket=service.cfg.bucket, Key=source, Body=data,
-                                  ContentType="video/mp4", ServerSideEncryption="AES256")
-            service.ddb.update_item(
-                TableName=service.cfg.jobs_table, Key={"job_id": _s(job_id)},
-                UpdateExpression="SET #state = :uploaded, updated_at = :updated, uploaded_at = :updated, video_expires_at = :video_expiry",
-                ConditionExpression="user_id = :uid AND #state = :uploading",
-                ExpressionAttributeNames={"#state": "status"},
-                ExpressionAttributeValues={
-                    ":uploaded": _s("uploaded"), ":updated": _s(_utc_now()),
-                    ":video_expiry": _n(now + service.cfg.raw_upload_ttl_seconds),
-                    ":uid": _s(owner), ":uploading": _s("uploading"),
-                })
-        except Exception:
-            raise ApiError(503, "guest_demo_unavailable", "Your demo is being prepared; check again shortly") from None
+    if data is not None or _stalled_upload(service, record):
+        # Also resumes a run whose earlier copy or state update failed after
+        # its slot was reserved. Without this the visitor would poll an
+        # "uploading" job until the reconciler aborted it about an hour later.
+        _store_sample(service, owner, job_id, data)
         record = _record(service, owner, job_id)
     if record and record["status"] == "uploaded":
         # Existing atomic uploaded -> submitting transition prevents duplicate

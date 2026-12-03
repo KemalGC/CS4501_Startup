@@ -14,7 +14,11 @@ const response = (body = {}, status = 200) => ({
   headers: { get: name => name === 'ETag' ? '"part-etag"' : null }
 });
 
-function page({ signedIn = true, savedJob = '', request = async () => response({}) } = {}) {
+// Compress the client's retry backoff (1, 3, 8, 20 s) so tests exercise it quickly.
+const RETRY_DELAYS = new Set([1000, 3000, 8000, 20000]);
+const fastTimers = (callback, delay) => setTimeout(callback, RETRY_DELAYS.has(delay) ? 0 : delay);
+
+function page({ signedIn = true, savedJob = '', request = async () => response({}), fastRetries = false } = {}) {
   const elements = new Map();
   const handlers = new Map();
   const storage = new Map();
@@ -57,7 +61,8 @@ function page({ signedIn = true, savedJob = '', request = async () => response({
       if (url.startsWith(apiBase + '/analysis/jobs?')) return response({ jobs: [], next_cursor: null });
       return request(url, options);
     },
-    URL: TestURL, URLSearchParams, AbortController, Blob, Date, Promise, setTimeout, clearTimeout
+    URL: TestURL, URLSearchParams, AbortController, Blob, Date, Promise,
+    setTimeout: fastRetries ? fastTimers : setTimeout, clearTimeout
   });
   return {
     element, handlers, storage, requests, objectUrls, mediaRenders, window,
@@ -114,14 +119,16 @@ test('keyboard file selection works and signing-in after selection explains why 
 });
 
 test('a paused submitted analysis can be checked without reuploading or submitting a duplicate', async () => {
+  // Status checks keep failing through every automatic retry, so polling pauses.
+  const outage = 5;
   let checks = 0;
-  const app = page({ request: async (url, options) => {
+  const app = page({ fastRetries: true, request: async (url, options) => {
     if (url.endsWith('/uploads/start')) return response({ video_id: jobId, part_size_bytes: 5 * 1024 * 1024, part_count: 1 });
     if (url.endsWith('/uploads/part')) return response({ url: 'https://media.example.test/upload' });
     if (url.endsWith('/analysis/jobs') && options.method === 'POST') return response({ job_id: jobId });
     if (url.endsWith('/analysis/jobs/' + jobId)) {
       checks += 1;
-      return checks === 1 ? response({ error: { code: 'internal_error', message: 'AWS CPU backend diagnostic' } }, 503)
+      return checks <= outage ? response({ error: { code: 'internal_error', message: 'AWS CPU backend diagnostic' } }, 503)
         : response({ job_id: jobId, status: 'succeeded' });
     }
     if (url.endsWith('/reports/' + jobId)) return response({ download_url: 'https://media.example.test/report.json' });
@@ -142,9 +149,59 @@ test('a paused submitted analysis can be checked without reuploading or submitti
   await app.click('resume-analysis');
   assert.equal(uploads(), 1);
   assert.equal(submissions(), 1);
-  assert.equal(checks, 2);
+  assert.equal(checks, outage + 1);
   assert.equal(app.element('analysis-result').hidden, false);
   assert.equal(app.element('resume-analysis').hidden, true);
+});
+
+test('a brief connection drop is retried automatically instead of pausing or restarting the upload', async () => {
+  let partAttempts = 0;
+  let checks = 0;
+  const app = page({ fastRetries: true, request: async (url, options) => {
+    if (url.endsWith('/uploads/start')) return response({ video_id: jobId, part_size_bytes: 5 * 1024 * 1024, part_count: 1 });
+    if (url.endsWith('/uploads/part')) return response({ url: 'https://media.example.test/upload' });
+    if (url === 'https://media.example.test/upload') {
+      partAttempts += 1;
+      if (partAttempts === 1) throw new TypeError('Failed to fetch');
+      return response({});
+    }
+    if (url.endsWith('/analysis/jobs') && options.method === 'POST') return response({ job_id: jobId });
+    if (url.endsWith('/analysis/jobs/' + jobId)) {
+      checks += 1;
+      if (checks === 1) throw new TypeError('Failed to fetch');
+      return response({ job_id: jobId, status: 'succeeded' });
+    }
+    if (url.endsWith('/reports/' + jobId)) return response({ download_url: 'https://media.example.test/report.json' });
+    if (url.endsWith('/report.json')) return response({ schema_version: 'strokesense-free-report-v1', job_id: jobId, report_html: '<p>Report</p>' });
+    return response({});
+  } });
+  await app.settle();
+  app.select(video());
+  await app.click('run-analysis');
+  assert.equal(partAttempts, 2, 'the dropped part is re-sent');
+  assert.equal(app.requests.filter(item => item.url.endsWith('/uploads/part')).length, 2, 'each attempt is freshly signed');
+  assert.equal(app.requests.filter(item => item.url.endsWith('/uploads/abort')).length, 0, 'the upload is not discarded');
+  assert.equal(app.requests.filter(item => item.url.endsWith('/analysis/jobs') && item.options.method === 'POST').length, 1);
+  assert.equal(checks, 2, 'the dropped status check is retried');
+  assert.equal(app.element('analysis-result').hidden, false);
+  assert.equal(app.element('resume-analysis').hidden, true, 'no manual reconnect is needed');
+});
+
+test('a submission failure is never retried automatically', async () => {
+  let submissions = 0;
+  const app = page({ fastRetries: true, request: async (url, options) => {
+    if (url.endsWith('/uploads/start')) return response({ video_id: jobId, part_size_bytes: 5 * 1024 * 1024, part_count: 1 });
+    if (url.endsWith('/uploads/part')) return response({ url: 'https://media.example.test/upload' });
+    if (url.endsWith('/analysis/jobs') && options.method === 'POST') {
+      submissions += 1;
+      return response({ error: { code: 'service_unavailable' } }, 503);
+    }
+    return response({});
+  } });
+  await app.settle();
+  app.select(video());
+  await app.click('run-analysis');
+  assert.equal(submissions, 1);
 });
 
 test('busy uploads keep authentication and the submitted review choice stable', async () => {

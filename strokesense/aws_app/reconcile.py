@@ -10,6 +10,7 @@ conditional DynamoDB transactions as the request path.
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Any
 
 from .core import ApiError, AwsBackend, Settings, _decode, _n, _s
@@ -19,6 +20,20 @@ from .deletion import finish_deletion
 LOGGER = logging.getLogger(__name__)
 PENDING_STATES = ("uploading", "uploaded", "submitted", "submitting", "deleting")
 DEFAULT_PER_STATE_LIMIT = 25
+# DescribeJobs can briefly lag a fresh SubmitJob; only after this long does a
+# missing Batch job mean the record can no longer settle on its own.
+MISSING_BATCH_JOB_GRACE_SECONDS = 60 * 60
+
+
+def _submitted_long_ago(record: dict[str, Any], now: int) -> bool:
+    """True when the submission is old, or its timestamp is unusable."""
+    try:
+        submitted = datetime.fromisoformat(str(record.get("submitted_at")))
+        if submitted.tzinfo is None:
+            return True
+        return now - submitted.timestamp() >= MISSING_BATCH_JOB_GRACE_SECONDS
+    except ValueError:
+        return True
 
 
 def reconcile_due(service: AwsBackend, *, per_state_limit: int = DEFAULT_PER_STATE_LIMIT) -> dict[str, int]:
@@ -94,13 +109,25 @@ def reconcile_due(service: AwsBackend, *, per_state_limit: int = DEFAULT_PER_STA
                             counts["manual_review"] += 1
                             LOGGER.warning("Submitted job has no Batch ID: job_id=%s", job_id)
                             continue
-                        batch_state = service._batch_status(record)
+                        detail = service._batch_job(record)
+                        if detail is None:
+                            if _submitted_long_ago(record, now):
+                                # Batch no longer knows this job (wrong ID or
+                                # past its history window). Polling can never
+                                # settle it, so surface it instead of counting
+                                # it as pending forever with quota reserved.
+                                counts["manual_review"] += 1
+                                LOGGER.warning("Submitted job is unknown to AWS Batch: job_id=%s", job_id)
+                            else:
+                                counts["pending"] += 1
+                            continue
+                        batch_state = str(detail.get("status", "SUBMITTED"))
                         if batch_state == "FAILED":
-                            service._settle(record, succeeded=False)
+                            service._settle(record, succeeded=False, batch_detail=detail)
                             counts["failed"] += 1
                         elif batch_state == "SUCCEEDED":
                             report_exists = service._report_exists(record)
-                            service._settle(record, succeeded=report_exists)
+                            service._settle(record, succeeded=report_exists, batch_detail=detail)
                             counts["succeeded" if report_exists else "failed"] += 1
                         else:
                             # Includes RUNNING and the conservative case where

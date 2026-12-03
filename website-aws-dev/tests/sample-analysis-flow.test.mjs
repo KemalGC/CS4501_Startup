@@ -50,7 +50,7 @@ async function eventually(check, message = 'Expected browser state did not arriv
 }
 
 function page({ signedIn = true, storage = new Map(), search = '', preview = false,
-  allowance = initialAllowance(), admission = initialAdmission(), intercept = () => undefined, states = ['runnable', 'running', 'succeeded'], now, guestDemo = null } = {}) {
+  allowance = initialAllowance(), admission = initialAdmission(), intercept = () => undefined, states = ['runnable', 'running', 'succeeded'], now, guestDemo = null, session = null } = {}) {
   if (signedIn && !storage.has(authKey)) storage.set(authKey, auth(now));
   const PageDate = now === undefined ? Date : class extends Date {
     constructor(...args) { super(...(args.length ? args : [now])); }
@@ -102,6 +102,7 @@ function page({ signedIn = true, storage = new Map(), search = '', preview = fal
     crypto: webcrypto, addEventListener(name, callback) { events.set(name, callback); },
     StrokeSenseAllowance: { isWeekly: true },
     ...(guestDemo ? { StrokeSenseGuestDemo: guestDemo } : {}),
+    ...(session ? { StrokeSenseSession: session } : {}),
     StrokeSenseMediaViewer: { clear() {}, render: (...args) => mediaRenders.push(args) },
     StrokeSenseRecentAnalyses: {
       refresh() {}, signedOut() {},
@@ -1217,7 +1218,14 @@ test('a private-storage network failure preserves the name and local file withou
   app.choose(new File(['local footage'], 'rowing.mp4', { type: 'video/mp4' }));
   app.element('analysis-name').value = 'My next session';
   app.element('analysis-name').listeners.get('input')();
-  await app.click('run-analysis');
+  const run = app.click('run-analysis');
+  // A persistent failure is retried with backoff before the upload is abandoned.
+  await eventually(() => {
+    for (const delay of [1000, 3000, 8000, 20000]) app.expireTimeouts(delay);
+    return /interrupted/i.test(app.element('upload-feedback').textContent);
+  }, 'The upload never gave up after its retries');
+  await run;
+  assert.equal(app.requests.filter(item => item.options.method === 'PUT').length, 5, 'one attempt plus four retries');
   assert.match(app.element('upload-feedback').textContent, /connection to private video storage was interrupted/i);
   assert.doesNotMatch(app.element('upload-feedback').textContent, /already exists|duplicate|rename/i);
   assert.equal(app.element('analysis-name').value, 'My next session');
@@ -1242,3 +1250,56 @@ test('the sole demo action is independent from the authenticated personal upload
   assert.equal(starts, 0, 'the personal upload action cannot call the guest path');
   assert.equal(app.posts().length, 0, 'personal upload requires sign-in');
 });
+
+test('a video accepted by extension uploads with its supported type even when the browser reports none', async () => {
+  for (const [name, reported, expected] of [
+    ['windows-clip.MOV', '', 'video/quicktime'],
+    ['phone-clip.mp4', 'video/x-m4v', 'video/mp4'],
+    ['screen.webm', '', 'video/webm'],
+    ['normal.mov', 'video/quicktime', 'video/quicktime']
+  ]) {
+    const app = page();
+    await app.ready();
+    app.choose(new File(['private footage'], name, { type: reported }));
+    await app.click('run-analysis');
+    const start = app.requests.find(item => item.url === apiBase + '/uploads/start');
+    assert.equal(JSON.parse(start.options.body).content_type, expected, name);
+  }
+});
+
+// A shared session whose access token can rotate for the same account, as a
+// routine refresh (expiry, window focus or another tab) does.
+function rotatingSession() {
+  let current = { accessToken: 'token-1', expiresAt: Date.now() + 600_000 };
+  let rotate = () => {};
+  return {
+    session: { get: () => current, ensure: async () => current, invalidate() {},
+      identity: auth => auth ? 'https://issuer.example.test/owner-1' : '' },
+    bind(app) { rotate = () => {
+      current = { accessToken: 'token-' + (Number(current.accessToken.split('-')[1]) + 1), expiresAt: Date.now() + 600_000 };
+      app.events.get('strokesense:auth-changed')?.({ detail: { reason: 'refresh' } });
+    }; },
+    rotate: () => rotate()
+  };
+}
+
+for (const [moment, matches] of [
+  ['during the account check', url => url === apiBase + '/account'],
+  ['during the analysis-name check', url => url.startsWith(apiBase + '/analysis/jobs?')]
+]) {
+  test('a routine token refresh ' + moment + ' still starts the upload for the same account', async () => {
+    const auth = rotatingSession();
+    let armed = false;
+    const app = page({ session: auth.session, intercept: url => {
+      if (armed && matches(url)) { armed = false; auth.rotate(); }
+    } });
+    auth.bind(app);
+    await app.ready();
+    app.choose(new File(['private footage'], 'rowing.mp4', { type: 'video/mp4' }));
+    armed = true;
+    await app.click('run-analysis');
+    assert.equal(armed, false, 'the token rotated mid-flow');
+    assert.ok(app.requests.some(item => item.url === apiBase + '/uploads/start'), 'the upload started');
+    assert.doesNotMatch(app.element('upload-feedback').textContent, /sign-in changed/i);
+  });
+}

@@ -215,3 +215,60 @@ test('refresh cannot submit an unfinished or missing job', async () => {
     assert.equal(storage.has('strokesense.guest-demo.pending.v1'),state!=='expired');
   }
 });
+
+test('a stalled server-side sample copy is resumed by POST instead of polled read-only for an hour', async () => {
+  const ids = new Map();
+  const document = {getElementById(id) {
+    if (!ids.has(id)) ids.set(id, {hidden: true, disabled: false, textContent: '',
+      addEventListener() {}, pause() {}, load() {}, removeAttribute(key) { delete this[key]; }});
+    return ids.get(id);
+  }, dispatchEvent() {}};
+  const storage = new Map();
+  const window = {STROKESENSE_AWS_CONFIG: {apiBaseUrl: apiBase, cpuAnalysisEnabled: true}, addEventListener() {},
+    crypto: webcrypto, sessionStorage: {getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k)}};
+  const job = 'a'.repeat(32);
+  const calls = [];
+  let state = 'uploading';
+  const fetch = async (url, options) => {
+    calls.push(options.method);
+    if (options.method === 'POST') state = 'failed';
+    return {ok: true, headers: {get: () => null},
+      json: async () => ({sample: 'rowing-20s-v1', mode: 'per-visitor-v1', job_id: job, status: state})};
+  };
+  vm.runInNewContext(source, {window, document, fetch, URL, AbortController, Event, setTimeout, clearTimeout});
+  await window.StrokeSenseGuestDemo.start();
+  assert.deepEqual(calls, ['GET', 'POST']);
+  assert.match(ids.get('guest-demo-status').textContent, /no longer available/);
+});
+
+test('a dropped connection while the demo is processing reconnects automatically', async () => {
+  const ids = new Map();
+  const document = {getElementById(id) {
+    if (!ids.has(id)) ids.set(id, {hidden: true, disabled: false, textContent: '',
+      addEventListener() {}, pause() {}, load() {}, removeAttribute(key) { delete this[key]; }});
+    return ids.get(id);
+  }, dispatchEvent() {}};
+  const storage = new Map();
+  const window = {STROKESENSE_AWS_CONFIG: {apiBaseUrl: apiBase, cpuAnalysisEnabled: true}, addEventListener() {},
+    crypto: webcrypto, sessionStorage: {getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k)}};
+  const job = 'a'.repeat(32);
+  const calls = [];
+  let gets = 0;
+  const fetch = async (url, options) => {
+    calls.push(options.method);
+    if (options.method === 'GET') {
+      gets += 1;
+      if (gets === 2) throw new TypeError('Failed to fetch');
+      if (gets === 3) return {ok: false, status: 503, headers: {get: () => null}, json: async () => ({})};
+      if (gets >= 4) return {ok: true, headers: {get: () => null},
+        json: async () => ({sample: 'rowing-20s-v1', mode: 'per-visitor-v1', job_id: job, status: 'failed'})};
+    }
+    return {ok: true, headers: {get: () => null},
+      json: async () => ({sample: 'rowing-20s-v1', mode: 'per-visitor-v1', job_id: job, status: gets === 1 && options.method === 'GET' ? 'ready' : 'running'})};
+  };
+  const immediate = callback => setTimeout(callback, 0);
+  vm.runInNewContext(source, {window, document, fetch, URL, AbortController, Event, setTimeout: immediate, clearTimeout});
+  await window.StrokeSenseGuestDemo.start();
+  assert.equal(gets, 4, 'both transient failures were retried');
+  assert.match(ids.get('guest-demo-status').textContent, /no longer available/, 'the run reached its real final state');
+});

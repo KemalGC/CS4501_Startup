@@ -87,8 +87,11 @@
     return { name: validDisplayName(window.localStorage.getItem(legacyProfileKey(key))) || null, changedAt: null };
   }
   function remainingCooldown(record, now = Date.now()) {
+    // Cap at one cooldown: if the device clock moved backwards after a change,
+    // the stored timestamp is in the future and would otherwise lock editing
+    // for hours or days instead of ten minutes.
     return record.changedAt === null ? 0 :
-      Math.max(0, record.changedAt + DISPLAY_NAME_COOLDOWN_MS - now);
+      Math.min(DISPLAY_NAME_COOLDOWN_MS, Math.max(0, record.changedAt + DISPLAY_NAME_COOLDOWN_MS - now));
   }
   function displayNameCooldownMs() {
     try { return remainingCooldown(profileRecord(profileKey())); } catch (_) { return 0; }

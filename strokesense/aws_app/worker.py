@@ -195,6 +195,9 @@ def _enrich_coaching(results: Path, timeout: int, *, prepared_sample: bool = Fal
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             if completed.returncode != 0:
+                # Child output is discarded (it may echo report text), so the
+                # exit code is the only clue left for operators.
+                LOGGER.warning("Qwen coaching process exited with code %s", completed.returncode)
                 return {"state": "unavailable", "reason": "generation_failed"}
             sidecar = json.loads(_bounded_file(
                 candidate.with_name(llm_feedback.SIDECAR_NAME), Path(scratch), 256 * 1024))
@@ -228,7 +231,9 @@ def _enrich_coaching(results: Path, timeout: int, *, prepared_sample: bool = Fal
                     "report_sha256": status["report_sha256"], **prepared_meta}
     except subprocess.TimeoutExpired:
         return {"state": "unavailable", "reason": "time_budget"}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, WorkerError, ImportError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, WorkerError, ImportError) as exc:
+        # Category only: messages can contain temporary paths or report text.
+        LOGGER.warning("Qwen coaching validation raised %s", type(exc).__name__)
         return {"state": "unavailable", "reason": "validation_failed"}
 
 
@@ -455,7 +460,7 @@ def run_job(
         if config.get("STROKESENSE_LLM_FEEDBACK") == "1":
             remaining = timeout - int(math.ceil(coaching_start - pipeline_start))
             coaching = _enrich_coaching(results, remaining, prepared_sample=prepared_sample)
-            LOGGER.info("Qwen coaching state: %s", coaching["state"])
+            LOGGER.info("Qwen coaching state: %s (reason: %s)", coaching["state"], coaching.get("reason", "none"))
         coaching_wall_ms = int(round((time.perf_counter() - coaching_start) * 1000))
         analysis_wall_ms = int(round((time.perf_counter() - pipeline_start) * 1000))
         cpu_time_ms = max(0, int(round((_child_cpu_seconds() - child_cpu_start) * 1000)))

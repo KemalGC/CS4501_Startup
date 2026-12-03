@@ -145,7 +145,7 @@ test('uploaded and completed jobs appear immediately even before history index c
   browser.window.StrokeSenseRecentAnalyses.notifySubmitted(JOB, 'morning-eight.mp4', 'uploading');
   let card = browser.elements.get('recent-analyses-list').children[0];
   assert.match(card.textContent, /morning-eight\.mp4/);
-  assert.match(card.textContent, /Processing/);
+  assert.match(card.textContent, /Uploading/);
   await browser.settle();
   browser.window.StrokeSenseRecentAnalyses.notifyCompleted(JOB);
   card = browser.elements.get('recent-analyses-list').children[0];
@@ -195,4 +195,24 @@ test('paid history previews require matching private path, stored tier, and repo
     assert.equal(frame.attributes.get('sandbox'), 'allow-same-origin');
     assert.ok(browser.requests.every(request => request.options.credentials === 'omit'));
   }
+});
+
+test('the server status replaces an optimistic entry, so an expired upload never shows as processing', async () => {
+  const browser = page({ responses: [
+    { body: { jobs: [], next_cursor: null } },
+    { body: { jobs: [{ job_id: JOB, filename: 'waiting.mp4', status: 'uploaded', created_at: 1795046400 }], next_cursor: null } },
+    { body: { jobs: [{ job_id: JOB, filename: 'waiting.mp4', status: 'aborted', created_at: 1795046400 }], next_cursor: null } }
+  ] });
+  await browser.settle();
+  browser.window.StrokeSenseRecentAnalyses.notifySubmitted(JOB, 'waiting.mp4', 'uploading');
+  await browser.settle();
+  let card = browser.elements.get('recent-analyses-list').children[0];
+  assert.match(card.textContent, /Ready to analyze/);
+  const links = walk(card).filter(node => node.tagName === 'a');
+  assert.deepEqual(links.map(node => [node.textContent, node.href]), [['Continue analysis', '/demos/?job=' + JOB]]);
+  await browser.window.StrokeSenseRecentAnalyses.refresh();
+  card = browser.elements.get('recent-analyses-list').children[0];
+  assert.match(card.textContent, /Not analyzed/);
+  assert.doesNotMatch(card.textContent, /Processing/);
+  assert.match(card.textContent, /not analyzed\./);
 });

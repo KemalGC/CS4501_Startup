@@ -273,6 +273,26 @@ test('a rejected Premium continuation retains the owned upload for status or dis
   assert.equal(page.requests.filter(request => request.method === 'POST').length, 1);
 });
 
+test('an uploaded video shows when it will be removed and an expired one is not blamed on account limits', async () => {
+  let status = 'uploaded';
+  const expires = Math.floor(Date.now() / 1000) + 1800;
+  const storage = saved();
+  const page = loadPage(storage, { intercept: url => {
+    if (url === `${apiBase}/analysis/jobs/${jobId}`) {
+      return response({ job_id: jobId, status, filename: 'Waiting.mp4', upload_expires_at: expires });
+    }
+  } });
+  await page.settle();
+  assert.match(page.elements.get('current-analysis-detail').textContent, /Start it by .+ removed/);
+  status = 'aborted';
+  await page.handlers.get('current-analysis-continue:click')();
+  assert.ok(page.requests.every(request => request.method === 'GET'), 'an expired upload is never submitted');
+  const message = page.elements.get('upload-feedback').textContent;
+  assert.match(message, /expired before its analysis started/);
+  assert.doesNotMatch(message, /daily|monthly|allowance/);
+  assert.equal(storage.has(jobKey), false);
+});
+
 test('a transient status failure retains the same saved ID while inaccessible jobs are forgotten', async () => {
   for (const status of [503, 403, 404, 410]) {
     const storage = saved();

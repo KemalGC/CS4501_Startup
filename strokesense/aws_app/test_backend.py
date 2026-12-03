@@ -728,6 +728,60 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(self.ddb.accounts["alice"]["free_available_bytes"], 300_000_000)
         self.assertEqual(reconcile_due(self.backend)["failed"], 0)
 
+    def test_background_alarms_on_submitted_job_batch_no_longer_knows(self):
+        old = self.backend.start_upload("alice", self.free_body)["video_id"]
+        self._complete(old)
+        self.backend.submit_analysis("alice", {"video_id": old})
+        self.batch.describe_jobs = lambda **kwargs: {"jobs": []}
+        self.now += UPLOAD_TTL_SECONDS + 1
+        # Fresh submissions may briefly be missing from DescribeJobs.
+        with patch("aws_app.reconcile.datetime") as clock:
+            clock.fromisoformat.return_value = datetime.fromtimestamp(self.now - 60, timezone.utc)
+            fresh = reconcile_due(self.backend)
+        self.assertEqual((fresh["pending"], fresh["manual_review"]), (1, 0))
+        stale = reconcile_due(self.backend)
+        self.assertEqual((stale["pending"], stale["manual_review"]), (0, 1))
+        self.assertEqual(self.ddb.jobs[old]["status"], "submitted", "never guessed as failed or succeeded")
+
+    def test_report_and_video_expiry_never_outlive_s3_object_age(self):
+        video = self.backend.start_upload("alice", self.free_body)["video_id"]
+        started = self.now
+        self.now += 600  # the upload takes ten minutes
+        original_head = self.s3.head_object
+        created = {}
+
+        def head(**kwargs):
+            result = dict(original_head(**kwargs))
+            if kwargs["Key"] in created:
+                result["LastModified"] = datetime.fromtimestamp(created[kwargs["Key"]], timezone.utc)
+            return result
+
+        self.s3.head_object = head
+        created[self.ddb.jobs[video]["s3_key"]] = started  # S3 dates multipart objects from initiation
+        self._complete(video)
+        self.assertEqual(self.ddb.jobs[video]["video_expires_at"], started + self.cfg.raw_upload_ttl_seconds)
+        self.backend.submit_analysis("alice", {"video_id": video})
+        report_key = self.ddb.jobs[video]["report_key"]
+        self.s3.objects[report_key] = 1024
+        written = self.now + 300
+        created[report_key] = written
+        self.batch.status = "SUCCEEDED"
+        self.now = written + 15 * 60  # settled by the reconciler fifteen minutes later
+        self.now += UPLOAD_TTL_SECONDS
+        reconcile_due(self.backend)
+        self.assertEqual(self.ddb.jobs[video]["status"], "succeeded")
+        self.assertEqual(self.ddb.jobs[video]["report_expires_at"], written + self.cfg.free_report_ttl)
+
+    def test_missing_object_timestamps_fall_back_to_settlement_time(self):
+        video = self.backend.start_upload("alice", self.free_body)["video_id"]
+        self._complete(video)
+        self.assertEqual(self.ddb.jobs[video]["video_expires_at"], self.now + self.cfg.raw_upload_ttl_seconds)
+        self.backend.submit_analysis("alice", {"video_id": video})
+        self.s3.objects[self.ddb.jobs[video]["report_key"]] = 1024
+        self.batch.status = "SUCCEEDED"
+        self.assertEqual(self.backend.job_status("alice", video)["status"], "succeeded")
+        self.assertEqual(self.ddb.jobs[video]["report_expires_at"], self.now + self.cfg.free_report_ttl)
+
     def test_background_consumes_only_verified_success(self):
         old = self.backend.start_upload("alice", self.free_body)["video_id"]
         self._complete(old)

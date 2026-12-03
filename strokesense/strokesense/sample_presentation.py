@@ -27,7 +27,7 @@ MAX_TOTAL_BYTES = 80 * 1024 * 1024
 MAX_MANIFEST_BYTES = 256 * 1024
 VIDEO_NAME = "annotated.mp4"
 PHOTO = re.compile(r"(?:crew_catch|seat_R[0-9]{1,2}_(?:catch|finish)|fault_[0-9]{1,2}_[a-z_]+)\.jpg")
-CHART = re.compile(r"chart_(?:(?:sequence|trunk)_[0-9]{1,2}|sync)(?:_phone)?\.png")
+CHART = re.compile(r"chart_(?:(?:sequence|trunk)_[0-9]{1,2}|sync)\.png")
 
 
 def _allowed(name):

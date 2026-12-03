@@ -25,20 +25,6 @@ plt.rcParams.update({"font.size": 10, "axes.edgecolor": GRID, "axes.labelcolor":
                      "axes.spines.right": False, "font.family": "DejaVu Sans"})
 
 
-PHONE_CHART_WIDTH = 3.9  # inches; legible text when scaled to a ~300px phone card
-
-
-def _below_legend(ax, ncol):
-    """Phone charts: legend under the axes so it never covers data."""
-    ax.legend(frameon=False, loc='upper left', bbox_to_anchor=(0, -0.24), ncol=ncol,
-              fontsize=9, handlelength=1.4, columnspacing=1.0, borderaxespad=0)
-
-
-def _wrapped_title(ax, text):
-    import textwrap
-    ax.set_title('\n'.join(textwrap.wrap(text, 40)), fontsize=10.5, color=INK, loc='left')
-
-
 def _png(fig) -> str:
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
@@ -80,9 +66,9 @@ def sequencing_curves(rower, n=50):
     return {key: value['median'] for key, value in sequencing_summary(rower, n).items()}
 
 
-def chart_sequencing(rower, phone=False):
+def chart_sequencing(rower):
     summary = sequencing_summary(rower)
-    fig, ax = plt.subplots(figsize=(PHONE_CHART_WIDTH, 2.6) if phone else (5.2, 2.8))
+    fig, ax = plt.subplots(figsize=(5.2, 2.8))
     x = np.linspace(0, 100, 50)
     for key, col, label in (('legs', C_LEGS, 'Legs'), ('body', C_BODY, 'Body swing'), ('arms', C_ARMS, 'Arms')):
         item = summary[key]
@@ -95,29 +81,23 @@ def chart_sequencing(rower, phone=False):
     missing = [key for key, item in summary.items() if not item['count']]
     if missing:
         ax.text(.02, .98, 'Unavailable: '+', '.join(missing), transform=ax.transAxes,
-                va='top', fontsize=9 if phone else 8, color=MUTED)
+                va='top', fontsize=8, color=MUTED)
     ax.set_xlabel('% of drive (catch → finish)')
     ax.set_ylabel('Measured progress (%)')
     ax.set_xlim(0, 100)
     ax.grid(axis='y', color=GRID, lw=.8)
     if any(item['count'] for item in summary.values()):
-        if phone:
-            _below_legend(ax, 2)
-        else:
-            ax.legend(frameon=False, loc='lower right', fontsize=8)
-    if phone:
-        _wrapped_title(ax, 'Supported drives: median and middle 50%')
-    else:
-        ax.set_title('Supported drives: median and middle 50%', fontsize=10, color=INK, loc='left')
+        ax.legend(frameon=False, loc='lower right', fontsize=8)
+    ax.set_title('Supported drives: median and middle 50%', fontsize=10, color=INK, loc='left')
     return _png(fig)
 
 
-def chart_trunk(rower, start_seconds=0.0, phone=False):
+def chart_trunk(rower, start_seconds=0.0):
     k = rower.k
     t = start_seconds + np.arange(k.n)/k.fps
     tr = k.angles['trunk']
     observed = measurement.observed_mask(k, 'trunk') & np.isfinite(tr)
-    fig, ax = plt.subplots(figsize=(PHONE_CHART_WIDTH, 2.4) if phone else (5.2, 2.6))
+    fig, ax = plt.subplots(figsize=(5.2, 2.6))
     ax.plot(t, np.where(observed, tr, np.nan), color=INK, lw=1.3, label='Observed chain')
     estimated = ~observed & np.isfinite(tr)
     if estimated.any():
@@ -128,26 +108,21 @@ def chart_trunk(rower, start_seconds=0.0, phone=False):
                 label='Catch' if i == 0 else '_nolegend_')
         ax.plot(start_seconds+stroke.finish/k.fps, tr[stroke.finish], 's', color=C_BODY, ms=5,
                 label='Finish' if i == 0 else '_nolegend_')
-    if not phone:
-        ax.legend(frameon=False, loc='upper right', fontsize=8)
+    ax.legend(frameon=False, loc='upper right', fontsize=8)
     ax.axhline(0, color=GRID, lw=1)
     ax.set_xlabel('Source video time (s)'); ax.set_ylabel('Projected body angle (°)')
-    if phone:
-        _below_legend(ax, 2 if estimated.any() else 3)
-        _wrapped_title(ax, 'Canonical 2D angle — no assumed camera detrending')
-    else:
-        ax.set_title('Canonical 2D angle — no assumed camera detrending', fontsize=9, color=INK, loc='left')
+    ax.set_title('Canonical 2D angle — no assumed camera detrending', fontsize=9, color=INK, loc='left')
     return _png(fig)
 
 
-def chart_sync(sync, rowers, phone=False):
+def chart_sync(sync, rowers):
     per = sync.get("per_seat", {})
     seats = [r.seat for r in rowers if r.seat in per]
     if not seats:
         return None
     vals = [per[s]["mean_ms"] for s in seats]
     sds = [per[s]["sd_ms"] for s in seats]
-    fig, ax = plt.subplots(figsize=(4.6, 0.3 * len(seats) + 1.0) if phone else (7, 0.32 * len(seats) + 1.0))
+    fig, ax = plt.subplots(figsize=(7, 0.32 * len(seats) + 1.0))
     cols = ["#d64545" if abs(v) > 60 else ("#e0a52a" if abs(v) > 30 else "#2aa876") for v in vals]
     y = np.arange(len(seats))
     ax.barh(y, vals, xerr=sds, color=cols, height=0.6, error_kw=dict(ecolor=MUTED, lw=1, capsize=3))
@@ -156,8 +131,7 @@ def chart_sync(sync, rowers, phone=False):
     ax.axvline(0, color=INK, lw=1)
     lim = max(80, max(abs(v) + s for v, s in zip(vals, sds)) * 1.15)
     ax.set_xlim(-lim, lim)
-    ax.set_xlabel("catch timing vs crew (ms)\n← early | late →" if phone
-                  else "catch timing vs crew (ms)   ← early | late →")
+    ax.set_xlabel("catch timing vs crew (ms)   ← early | late →")
     ax.grid(axis="x", color=GRID, lw=0.8)
     return _png(fig)
 
@@ -250,15 +224,6 @@ def build_html(video_name, pose, rowers, sync, snaps, out_path, *, start_seconds
     glance = []
     offsets = [abs(r.sync_ms) for r in rowers if r.sync_ms is not None]
     timing_scale = max([80.0] + [v * 1.15 for v in offsets])
-
-    def phone_chart(name, generate):
-        """Desktop keeps the original image; phones swap in a narrower, larger-text chart."""
-        desktop = chart(f'{name}.png', lambda: generate(False))
-        phone = chart(f'{name}_phone.png', lambda: generate(True))
-        if not phone:
-            return f'<img src="{desktop}">'
-        return (f'<picture><source media="(max-width:600px)" srcset="{phone}">'
-                f'<img src="{desktop}"></picture>')
 
     for r in rowers:
         s = r.summary
@@ -354,19 +319,18 @@ def build_html(video_name, pose, rowers, sync, snaps, out_path, *, start_seconds
   <div class="shots">{shots}</div>
   {fault_gallery}
   {stroke_table}
-  <div class="charts">{phone_chart(f'chart_sequence_{r.tid}', lambda phone: chart_sequencing(r, phone=phone))}{phone_chart(f'chart_trunk_{r.tid}', lambda phone: chart_trunk(r, start_seconds, phone=phone))}</div>
+  <div class="charts"><img src="{chart(f'chart_sequence_{r.tid}.png', lambda: chart_sequencing(r))}"><img src="{chart(f'chart_trunk_{r.tid}.png', lambda: chart_trunk(r, start_seconds))}"></div>
 </section>""")
 
     sync_block = ""
     if crew:
         img = chart("chart_sync.png", lambda: chart_sync(sync, rowers))
-        sync_img = phone_chart("chart_sync", lambda phone: chart_sync(sync, rowers, phone=phone)) if img else ''
         if img:
             spread = sync.get("crew_spread_ms")
             sync_block = f"""<section class="card wide"><header><h2>Crew timing at the catch</h2></header>
 <p class="lede">How far each seat's catch lands from the crew's median catch, averaged over the piece
 (bars = mean, whiskers = stroke-to-stroke spread). Average absolute offset: <b>{spread:.0f} ms</b>.</p>
-<div class="sync">{sync_img}</div></section>"""
+<img class="sync" src="{img}"></section>"""
 
     glance_block = ''
     if crew and glance:
@@ -401,7 +365,7 @@ main{{max-width:1100px;margin:0 auto;padding:20px 16px;display:grid;gap:18px;gri
 .rate-diagnostics{{margin-top:16px}} .card details summary{{cursor:pointer;font-weight:600}} .card table{{border-collapse:collapse;width:100%;font-size:14px}} .card th,.card td{{padding:8px;text-align:left;border-bottom:1px solid var(--line)}}
 .charts img{{width:100%;margin-top:10px}} .sync{{width:100%;max-width:720px;display:block;margin:10px auto 0}} .lede{{color:#3d4b5c;margin:6px 0 0}}
 footer{{text-align:center;color:var(--muted);font-size:12px;padding:20px}}
-.phone-only,.rower-sub,.rower-tap,.rower-toggle,.cv-toggle,.cv-more{{display:none}} .sync img{{width:100%;display:block}} .sync picture{{display:block}}
+.phone-only,.rower-sub,.rower-tap,.rower-toggle,.cv-toggle,.cv-more{{display:none}}
 @media (max-width:600px){{
 .phone-only{{display:block}} .per-card-note{{display:none}} [aria-label="Tracking coverage"]{{order:1}} .note{{order:2}}
 .top{{padding:18px 16px}} .top h1{{font-size:21px}} .top p{{font-size:13px;overflow-wrap:anywhere}}

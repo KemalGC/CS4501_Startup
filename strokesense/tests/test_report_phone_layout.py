@@ -1,4 +1,4 @@
-"""Phone layout is additive: desktop markup, coaching hooks and charts stay as they were.
+"""Phone layout is CSS/markup only: desktop markup, coaching hooks and charts stay as they were.
 
 Standard library only, so it runs in the offline-quality CI job (no bs4 there).
 """
@@ -69,7 +69,8 @@ class Tree(HTMLParser):
 
 
 def _chart(kind):
-    return lambda *args, phone=False, **kwargs: f"data:image/png;base64,{kind}{'PHONE' if phone else 'DESK'}"
+    # Strict signature: any new chart variant or argument fails loudly.
+    return lambda *args: f"data:image/png;base64,{kind}"
 
 
 class PhoneLayoutTests(unittest.TestCase):
@@ -120,14 +121,12 @@ class PhoneLayoutTests(unittest.TestCase):
         self.assertIn('checked', tree.find('input', cls='rower-toggle')[0].attrs)
         self.assertFalse(tree.find(cls='glance'))
 
-    def test_desktop_keeps_original_charts_and_phones_get_narrow_variants(self):
-        pictures = Tree(self.build().read_text()).find('picture')
-        self.assertEqual(len(pictures), 8 * 2 + 1)
-        for picture in pictures:
-            self.assertTrue(picture.kids('img')[0].attrs['src'].endswith('DESK'))
-            source = picture.kids('source')[0].attrs
-            self.assertEqual(source['media'], '(max-width:600px)')
-            self.assertTrue(source['srcset'].endswith('PHONE'))
+    def test_charts_are_the_original_images_with_no_extra_variants(self):
+        tree = Tree(self.build().read_text())
+        self.assertFalse(tree.find('picture') or tree.find('source'))
+        srcs = [n.attrs['src'] for n in tree.find('img') if n.attrs.get('src', '').startswith('data:image/png')]
+        self.assertEqual(sorted(srcs), sorted(['data:image/png;base64,SEQ', 'data:image/png;base64,TRUNK'] * 8
+                                              + ['data:image/png;base64,SYNC']))
 
     def test_validation_block_keeps_every_line_and_hides_its_phone_toggle(self):
         out = self.build()

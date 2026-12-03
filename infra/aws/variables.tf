@@ -37,6 +37,7 @@ variable "allowed_origins" {
   type = list(string)
   default = [
     "https://strokesense-aws-dev.vercel.app",
+    "https://strokesense-review.vercel.app",
     "http://localhost:8000",
     "http://localhost:3000",
     "http://localhost:5173",

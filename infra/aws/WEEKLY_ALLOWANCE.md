@@ -17,24 +17,24 @@ Both functions receive the **same verified ZIP**. After verifying their code has
 
 The website displays the weekly plan as active only after `/health` advertises the matching policy. Publishing the website or merging this code alone does not activate the allowance in the running backend.
 
-## 1. Open the updated `aws-dev` source
+## 1. Open the updated `main` source
 
-Use the `aws-dev` checkout containing this change. If your existing IntelliJ project is still on the old GPU branch, create a separate worktree to preserve that branch and its local files. Run this block in IntelliJ's PowerShell terminal; choose another unused destination if this folder already exists:
+Use the `main` checkout containing this change. If your existing IntelliJ project is still on the old GPU branch, create a separate worktree to preserve that branch and its local files. Run this block in IntelliJ's PowerShell terminal; choose another unused destination if this folder already exists:
 
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
     Set-Location 'C:\Users\kemal\IdeaProjects\CS4501_StartupAws'
 
-    git fetch origin aws-dev
+    git fetch origin main
     if ($LASTEXITCODE -ne 0) { throw 'Git fetch failed.' }
 
-    git worktree add --detach '..\CS4501_StartupAws_Weekly' origin/aws-dev
+    git worktree add --detach '..\CS4501_StartupAws_Weekly' origin/main
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the separate checkout. Keep the existing folder and choose an unused destination.' }
 }
 ```
 
-This checks out the remote `aws-dev` source without resetting or deleting the GPU project. Run the remaining commands in the new directory.
+This checks out the remote `main` source without resetting or deleting the GPU project. Run the remaining commands in the new directory.
 
 ## 2. Build, test, and deploy
 
@@ -131,7 +131,7 @@ If activation succeeds but health verification fails, the helper restores the pr
 
 An earlier helper could stop with `changed after this rollout's update; activation was stopped` even when the intended code update completed under a different final revision. That message alone does not establish that another operator changed the function. The corrected helper verifies the intended final contents and settings, retains revision guards on writes, and uses the settled revision for later checks.
 
-Pull the corrected helper into your `aws-dev` checkout and **keep the existing ZIP**. This correction changes deployment tooling, tests, and this guide; it does not change the packaged `strokesense/aws_app` source, so a ZIP built from `c9426c8` remains usable. The helper still checks every packaged source byte before any upload.
+Pull the corrected helper into your `main` checkout and **keep the existing ZIP**. This correction changes deployment tooling, tests, and this guide; it does not change the packaged `strokesense/aws_app` source, so a ZIP built from `c9426c8` remains usable. The helper still checks every packaged source byte before any upload.
 
 From the repository root, inspect the existing package and current function readiness:
 

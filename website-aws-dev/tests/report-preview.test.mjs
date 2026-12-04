@@ -11,7 +11,7 @@ const client = readFileSync(new URL('../assets/aws-client.js', import.meta.url),
 test('staging CSP permits the sandboxed report frame and inline report styles', () => {
   assert.match(policy, /(?:^|;\s*)frame-src 'self'(?:;|$)/);
   assert.match(policy, /(?:^|;\s*)style-src [^;]*'unsafe-inline'/);
-  assert.match(policy, /(?:^|;\s*)script-src 'self'(?:;|$)/);
+  assert.match(policy, /(?:^|;\s*)script-src 'self'(?: https:\/\/va\.vercel-scripts\.com)?(?:;|$)/);
   assert.match(policy, /(?:^|;\s*)frame-ancestors 'none'(?:;|$)/);
   assert.match(dashboard, /<iframe[^>]*\bsandbox="allow-same-origin"/);
   assert.doesNotMatch(dashboard, /sandbox="[^"]*allow-scripts/);

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --check assets/site.js && node --check assets/aws-client.js && node --check assets/library.js && node --check assets/admin.js && node --check assets/feedback.js && node --check assets/report-media.js && node --check assets/report-media-model.mjs && node --check assets/sample-video.js && node --check assets/guest-demo-cache.js && node --check assets/guest-demo.js && node --check assets/allowance.js && node --check build.mjs && node --test tests/*.test.mjs"
+    "test": "node --check assets/site.js && node --check assets/aws-client.js && node --check assets/library.js && node --check assets/admin.js && node --check assets/feedback.js && node --check assets/report-media.js && node --check assets/report-media-model.mjs && node --check assets/sample-video.js && node --check assets/guest-demo-cache.js && node --check assets/guest-demo.js && node --check assets/allowance.js && node --check assets/analytics.js && node --check build.mjs && node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@vercel/analytics": "^2.0.1"

@@ -1,10 +1,15 @@
 # Independent anonymous demo analyses
 
 Each visitor can start an individual analysis of the fixed 20-second public
-sample. Once the nineteen-second worker rollout in SAMPLE_WORKER.md is
-complete, the first 19 seconds use verified prepared pose detections and the
-last second is freshly detected by that worker. All tracking,
-stroke measurements, annotation and the full report are generated together.
+sample. The current worker prepares the full 20-second clip (200 sampled
+frames), measured report and media during its verified Docker build. Six
+rowers' Qwen responses are prepared with those measurements; each new job
+generates the remaining two rower responses and the crew summary. The worker
+checks the exact sample identity and artifact hashes before reuse, and records
+the prepared/live provenance in the report. See [SAMPLE_WORKER.md](SAMPLE_WORKER.md).
+The older 19-second pose-prefix cache remains a separately tested legacy CLI
+optimization; it does not describe the fully prepared guest demo path or
+recover an invalid prepared worker bundle.
 
 A random 256-bit browser token is retained in sessionStorage for the pending
 run and the most recently completed run. Refresh and saved-result reopen are

@@ -1,5 +1,11 @@
 # Prepared sample pose data
 
+> **Scope: pose-prefix cache and historical fixture.** This document covers the
+> CLI's 19-second detector optimization. The production guest demo instead uses
+> a fully prepared 20-second presentation with live Qwen coaching, described in
+> [SAMPLE_WORKER.md](../../../infra/aws/SAMPLE_WORKER.md). An invalid prepared
+> worker bundle fails verification; the legacy prefix is not its recovery path.
+
 The checked-in files contain the historical genuine 16-second pose-detection
 fixture for the fixed 20-second rowing sample. It is kept for integrity tests;
 the 19-second runtime rejects it as incomplete. The multi-stage CPU worker

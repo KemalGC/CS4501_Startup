@@ -3,6 +3,9 @@ on:
   push:
     branches: ['main', 'dev/**', 'dev-consolidated']
     paths: ['render.yaml', 'strokesense/**', '.github/workflows/strokesense-hosted.yml']
+  pull_request:
+    branches: ['main', 'dev-consolidated']
+    paths: ['render.yaml', 'strokesense/**', '.github/workflows/strokesense-hosted.yml']
   workflow_dispatch:
 permissions:
   contents: read

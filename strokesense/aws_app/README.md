@@ -1,18 +1,25 @@
 # StrokeSense AWS API
 
-This module is a Python Lambda HTTP API v2.0 handler for an isolated AWS-dev
-environment, used by the separate AWS website. The
+This module is the Python Lambda HTTP API v2.0 handler for the AWS-backed
+[StrokeSense website](https://strokesense-review.vercel.app/). Source is promoted
+from `dev-consolidated` to `main`; AWS resource names retain development suffixes. The
 Batch CPU adapter in `worker.py` streams a bounded S3 upload, executes the
 existing analysis command, and verifies the real HTML/metrics output before
 publishing a private `report.json`. The operator-only 2-vCPU Fargate smoke
-test completed successfully on November 19, 2026; public compute stays gated
-until server-side admissions and public-user flows have been reviewed.
+test completed successfully on November 19, 2026. Runtime flags still gate
+compute, private previews and paid paths independently. The fixed public demo
+uses prepared measurements plus live Qwen generation as described in
+[SAMPLE_WORKER.md](../../infra/aws/SAMPLE_WORKER.md); personal uploads use the
+full analysis pipeline.
 
 ## Identity and authorization
 
 Configure an API Gateway HTTP API JWT authorizer with the intended Cognito user
 pool issuer, audience, and JWT scopes as appropriate. Authenticate **every**
-user-data route. Only `GET /health` is public; feedback also requires sign-in.
+user-data route. `GET /health` and `GET/POST /public/sample` are public.
+Sample jobs use an opaque guest token and independent shared guest budgets;
+they cannot upload arbitrary files or read another visitor's job. Feedback
+requires sign-in.
 Lambda uses the verified
 `requestContext.authorizer.jwt.claims.sub` as the account key; it does not trust
 user IDs from incoming JSON. Do not expose this Lambda directly via a public
@@ -22,11 +29,14 @@ provides credentials to boto3; never ship AWS keys to Vercel or the browser.
 ## API contract
 
 Send `Authorization: Bearer <Cognito JWT>` and JSON to API Gateway for each
-route below (other than health). The `video_id` and `job_id` are the same
+personal route below. Health and the fixed-sample endpoints do not use a
+Cognito JWT. The `video_id` and `job_id` are the same
 opaque 32-hex ID, and all record lookups require the matching Cognito owner.
 
 | HTTP route | Request JSON | Success response |
 | --- | --- | --- |
+| `GET /public/sample` | None; optional guest token header | Sample availability, or the current token-scoped guest job/report |
+| `POST /public/sample` | Fixed public sample only; guest token header | One idempotent, visitor-scoped sample job under guest admission limits |
 | `GET /account` | None | `200 {capabilities:{premium_cpu_preview},admission:{policy_version:"account-v1",scope:"account",allowed,daily:{limit,used,remaining,resets_at},monthly:{limit,used,remaining,resets_at}},allowance:{policy_version,limit_bytes,remaining_bytes,reserved_bytes,used_bytes,period_seconds,period_start,period_end}}` |
 | `POST /uploads/start` | `{ "size_bytes": 100000000, "content_type": "video/mp4", "tier": "free", "compute_mode":"standard", "filename":"eights.mp4", "allow_admin_review":false }` | `201 {video_id, part_size_bytes, part_count, expires_at, tier,compute_mode,filename,allow_admin_review}` |
 | `POST /uploads/part` | `{ "video_id": "...", "part_number": 1 }` | `200 {url, method:"PUT", part_number, required_size_bytes, expires_in}` |
@@ -63,7 +73,7 @@ for every 1-based part, `PUT`s each blob to the returned S3 URL and captures
 the `ETag` response header. It completes with the ordered part/ETag list.
 The presigned upload part includes the **exact expected Content-Length** for
 that part (browser Blob uploads supply this header automatically). Configure
-S3 bucket CORS to allow the AWS-dev frontend origin's PUTs and expose `ETag`.
+S3 bucket CORS to allow the production frontend origin's PUTs and expose `ETag`.
 The frontend should call `/uploads/abort` after cancellations and recoverable
 upload failures to restore the reservation. S3 lifecycle should abort stale
 multipart uploads as a backstop.

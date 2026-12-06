@@ -1,73 +1,129 @@
-# Selected Startup: StrokeSense — Verified rowing technique feedback
+# Selected startup: StrokeSense — rowing technique feedback
 
-**Product concept:** StrokeSense helps rowers and coaches turn ordinary rowing footage into interpretable technique feedback: recurring faults, stroke sequencing, and—when a crew is visible—catch-timing differences by seat.
+**Current summary: December 6, 2026.** StrokeSense helps rowers and coaches turn
+ordinary rowing footage into interpretable technique feedback: candidate
+recurring faults, stroke sequencing, and crew catch-timing differences.
+Measurements and generated advice remain subject to the limitations below.
 
-**Y Combinator inspiration:** [HYBRD (YC Fall 2024)](https://www.ycombinator.com/companies/hybrd) applies adaptive AI coaching to athlete training data. StrokeSense adapts the broader AI-coaching concept to **rowing-specific video biomechanics and evidence-backed corrections**. We do not claim HYBRD offers this rowing video feature.
+**Y Combinator inspiration:** [HYBRD (YC Fall 2024)](https://www.ycombinator.com/companies/hybrd)
+applies adaptive AI coaching to athlete training data. StrokeSense adapts that
+broader concept to rowing video analysis. We do not claim HYBRD offers this
+rowing video feature.
 
-## Existing prototype and website-report example
+Open the [production application](https://strokesense-review.vercel.app/) or
+[public sample demo](https://strokesense-review.vercel.app/demos/).
+`main` is the canonical source. The [project status and evidence map](../docs/PROJECT_STATUS.md)
+links implementation, tests, observed verification, and remaining requirements.
+This page maps the eight criteria from the original proposal; the official
+final grading rubric is not included in the repository.
 
-The team currently has a working **Python CLI technique analyzer** in [strokesense/](../strokesense/). It uses markerless pose estimation, stroke segmentation, heuristic fault detection, and creates a browser-viewable HTML coaching report, annotated video, and structured JSON metrics.
+The [original proposal](history/readme-startupSelected-original.md) is preserved
+separately. Its old “not yet implemented” statements and synthetic mock preview
+describe that historical checkpoint, not the current application.
 
-![Illustrative StrokeSense HTML technique-report preview with a crew example](../docs/strokesense-report-preview.svg)
+## 1. Solve one specific problem well
 
-*This is a mock preview using synthetic values; it is not a real video-analysis screenshot.*
+The workflow focuses on reviewing recurring technique and synchronization
+patterns in short rowing videos. The [analysis pipeline](../strokesense/strokesense/cli.py)
+produces annotated video, measured JSON, and HTML reports; the web application
+makes analysis and saved results accessible without a local Python setup.
+Whether this saves review time while preserving useful coaching detail must be
+established with actual user measurements.
 
-**Concrete rowing example:** Consider a short, side-on recording of an eight-person crew. Suppose the stroke seat has 10 usable strokes at 22 spm, early arm bend appears in 4 strokes, and the mean catch offset is +42 ms relative to the crew's median. StrokeSense can organize this kind of analysis into per-seat summaries, sequencing charts, footage annotations, and crew timing charts. A coach decides whether the flagged pattern warrants correction. These example values are illustrative.
+## 2. Know or reach the target customers
 
-## How we address the eight project requirements
+The target users are rowers and coaches. A [review site](https://strokesense-review.kemalgcortuk.chatgpt.site/)
+and [seven-reviewer Alpha plan](../docs/ALPHA_7_ROWERS_VALIDATION.md) support
+feedback collection. A recruitment plan, clip count, or synthetic test session
+does not establish completed independent customer validation. Claims about
+usefulness, demand, repeat use, or willingness to pay need consent-cleared
+responses and stated denominators.
 
-### 1. Solves one specific problem well
+## 3. Know the infrastructure
 
-Rowers and coaches need a faster way to find **recurring technique and synchronization issues** in practice footage without manually inspecting every stroke. The first product focuses on short side-on erg and crew videos, not an all-purpose fitness tracker or injury diagnosis.
+The implementation uses Python, NumPy, SciPy, OpenCV, ONNX Runtime, and
+Matplotlib for video analysis; YOLO11-pose supplies joint detections.
+The [AWS backend](../strokesense/aws_app/) and [infrastructure](../infra/aws/)
+support account authentication, private uploads, queued CPU processing, and
+stored results. The [Vercel frontend](../website-aws-dev/) provides the public
+application. These source components have separate offline and deployment
+verification scopes.
 
-### 2. We know or can access target customers
+## 4. Reimagine the review workflow
 
-Initial audiences are individual erg users, rowing clubs, collegiate crews, and coaches. The team can recruit volunteers from rowing communities for consented pilot clips and seek coaches' feedback. We still need to validate demand, repeat use, and willingness to pay.
+The application combines per-rower measurements, candidate findings,
+video-linked evidence, crew timing, and generated explanations in a report.
+Saved analyses can be reopened for review. This supports a focused review
+workflow, while comparative value and adoption still require customer evidence.
+Rowing video-analysis competitors exist; this project does not claim to be the
+first AI rowing coach.
 
-### 3. Familiarity with the infrastructure
+## 5. Make a generative model core to the product
 
-The existing tool uses Python, NumPy, SciPy, OpenCV, ONNX Runtime, and Matplotlib. A YOLO11-pose network provides joints; deterministic tracking, kinematics, and fault rules generate reports. A deployable product could add a Python API, a video-upload web frontend, a processing queue, cloud object storage, and an LLM service.
+Local [Qwen2.5-1.5B](../strokesense/strokesense/local_llm.py) generates coaching
+prose from saved measurements through [llm_feedback.py](../strokesense/strokesense/llm_feedback.py)
+and the [AWS worker](../strokesense/aws_app/worker.py). The generated prose is
+identified separately from measured flags and deterministic fallback cues.
 
-### 4. Reimagines the problem
+The fixed public sample reuses prepared measurements and six prepared rower
+responses. Each new run generates feedback for the remaining two rowers and
+the crew summary. It does not rerun pose inference for that sample.
+[Sample provenance](../infra/aws/SAMPLE_WORKER.md) explains the exact boundary.
+Ordinary uploaded videos use the analysis pipeline.
 
-The current tool highlights recurring stroke-pattern evidence, per-seat findings, and crew timing instead of relying entirely on manual frame-by-frame review. The proposed product takes the next step: explain a measured issue, suggest a coach-approved correction, and let athletes compare subsequent recordings.
+## 6. Validate generated output before release
 
-Rowing video-analysis competitors already exist, so differentiation must be demonstrated through trustworthy evidence-linked feedback and actual customer adoption, not claims of being the first AI rowing coach.
+Production checks response structure, allowed rower/finding references,
+text constraints, model identity, and report/measurement binding before
+replacing report prose. [Regression tests](../strokesense/tests/test_llm_feedback.py)
+exercise rejected responses and artifact integrity.
 
-### 5. A generative model is core to the proposed product
+These checks do not establish that every free-form recommendation is correct.
+The original proposal's independently reviewed measurements, authenticated
+coach-approved cue library, and semantic validation of recommendations remain
+partly unfulfilled. The [optional saved-evidence CLI](../strokesense/COACHING_CLI.md)
+has a stricter structural approval contract; synthetic review assertions in its
+tests are not real coach approval or the production authorization process.
 
-**Not yet implemented:** An LLM would read validated stroke measurements and a selected coach-approved drill library, then generate a personalized coaching explanation referencing the actual stroke and issue. It would choose the relevant cue and explain the sequence without fabricating measurements or diagnosing injuries.
+## 7. Correct invalid output automatically
 
-**Current status:** The prototype uses computer vision and deterministic heuristics, **not an LLM**. Building the coaching generation layer is required to fully meet this assignment criterion.
+The production generator allows one corrective retry per response, for at
+most two attempts. If coaching fails validation or cannot complete, the
+[worker](../strokesense/aws_app/worker.py) preserves the measured report with
+an explicit coaching status. [Worker tests](../strokesense/aws_app/test_qwen_worker.py)
+exercise rejection, timeout, and fallback behavior.
 
-### 6. Independent validation before generated output is released
+The separate saved-evidence CLI permits at most three total attempts and
+returns `published=false`. Neither passing synthetic correction tests nor
+a generated response establishes an empirical coaching-correction success rate.
 
-**Proposed guardrail:** Require a structured output containing seat ID, stroke indices, fault codes, quantitative claims, and drill/cue identifiers. A separate validator checks that references exist, numeric claims match saved metrics, the recommended cue is approved for the given fault, and there is enough tracking evidence for an interpretable statement. Unverifiable feedback is withheld.
+## 8. Provide a deployable MVP
 
-The existing synthetic unit tests check some detector behavior. They **do not yet implement this LLM-output release gate** or establish diagnostic accuracy on real footage.
+The production workflow supports a public sample, account uploads, queued
+analysis, saved results, deletion, and feedback. The [README](../README.md)
+documents the current offering, upload limits, retention, and deployment
+entry points. Premium/GPU functionality and broader validation remain limited
+as described there.
 
-### 7. Automatic self-correction
+A working deployment is evidence of an available workflow. Technique accuracy,
+professional coaching approval, and the original customer hypothesis require
+separate evaluation.
 
-**Proposed loop:** If a generated explanation cites a nonexistent stroke, misstates a measured percentage, or chooses an unsupported cue, the validator returns a precise machine-readable error. The LLM revises the candidate and is rechecked for at most three attempts. It cannot modify measurements, allowed rules, or validators. Persistent failures go to coach review without releasing unverified feedback.
+## Demonstration and evaluation
 
-**Current status:** This LLM retry loop is future work.
+Open the public sample, inspect its measured report and annotated media, and
+check the report's coaching provenance. Explain the prepared-sample boundary
+and any unavailable or fallback state. An ordinary user upload demonstrates a
+different processing path and requires suitable footage and consent.
 
-### 8. Deployable MVP
+The optional CLI's reject/correct/withhold demonstration is an explicitly
+synthetic software check; it must not be presented as a completed human
+approval or live provider validation study. See the [dated verification record](../docs/PROJECT_STATUS.md)
+for test scope and measured coverage.
 
-**What works today:** The local CLI creates annotated video, HTML reports, and JSON metrics. It is runnable with supported Python dependencies and suitable footage.
-
-**Next deployment steps:** Build a consent-based video upload interface, queue jobs for video analysis, store clips privately, show report results, and implement the validated LLM coaching loop. Start with a bounded processing size and clear limitations before widening support to varied camera angles.
-
-## Suggested live demo
-
-1. Run the analyzer on a short side-on erg or crew recording from the strokesense directory.
-2. Open the resulting report.html in a browser; show the per-seat findings, catch/finish snapshots, and graphs.
-3. Show the annotated video and any crew timing offsets.
-4. Run the synthetic fault tests using the commands in the [technical README](../strokesense/README.md).
-5. **Planned LLM demo:** Intentionally create a coaching candidate with a wrong stroke reference or percentage, reject it, retry, and show only a valid corrected explanation.
-
-## Metrics and safeguards
-
-**Validation metrics:** Coach agreement on technique labels, false positives/negatives across camera angles, agreement on catch timing, percentage of generated coaching statements that pass independent checks, retry success rate, and time saved reviewing clips.
-
-**Limitations:** Side-view 2D poses, occlusion, low frame rates, and heuristic thresholds can distort measurement. Test with real consented footage and expert labels before making performance or safety claims. The prototype does not establish injury prevention or guarantee better rowing performance.
+Useful evaluation measures include paired manual/assisted review time,
+preserved coaching detail, independently labelled fault and catch-timing
+agreement, and the rate at which generated advice passes meaningful review.
+Side-view 2D poses, occlusion, low frame rates, and heuristic thresholds can
+distort measurements. The project does not establish injury prevention or
+guarantee improved rowing performance.

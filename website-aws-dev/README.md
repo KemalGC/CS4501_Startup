@@ -1,7 +1,10 @@
-# StrokeSense AWS development website
+# StrokeSense production website
 
-This is the AWS-backed StrokeSense website for the `aws-dev` branch, deployed
-to the separate `strokesense-aws-dev` Vercel project. The analyzer uses Cognito
+This directory is the AWS-backed StrokeSense website. Verified `main` source
+is the release source for the `strokesense-review` Vercel project at
+[strokesense-review.vercel.app](https://strokesense-review.vercel.app/).
+The directory name is retained from the original AWS development work;
+`aws-dev` is a legacy branch. The analyzer uses Cognito
 sign-in, private S3 multipart uploads, and the AWS CPU analysis API. Without
 that configuration it allows local video previews and explains why analysis
 is unavailable. When real CPU analysis completes, it displays the self-contained HTML technique report
@@ -65,14 +68,15 @@ fixed public sample without signing in. A pending session reconnects rather
 than submitting a duplicate; a later deliberate run uses a new job.
 Personal uploads still require Google sign-in.
 
-The worker built from this source generates verified pose detections for the
-first 19 seconds (95%) of this exact sample. The final second always runs
-fresh inference; tracking, measurements, annotated playback and the report
-cover the full 20-second clip. Source/model/runtime mismatches use normal
-inference. The multi-stage Docker build verifies the expanded cache locally,
-and the deployment helper validates the complete report before publishing
-the new worker. See [sample worker rollout](../infra/aws/SAMPLE_WORKER.md).
-Publishing website files alone does not activate the new boundary.
+The current CPU image prepares all 200 sampled frames of this exact 20-second
+clip, its measurements, annotated video, report skeleton, and hash-bound Qwen
+responses for six rowers at build time. Each new guest job verifies the sample
+and artifact hashes, then generates Qwen responses for the remaining two rowers
+and the crew summary. The report records prepared and live-generation
+provenance. Other videos run through the normal analysis pipeline; an invalid
+prepared bundle cannot be accepted as a successful cached result. See
+[sample worker rollout](../infra/aws/SAMPLE_WORKER.md) for the complete contract.
+Publishing website files alone does not update the worker image.
 
 The authenticated `GET /account` response supplies the primary **Daily analyses**
 panel: remaining submissions, the actual daily limit, and a timezone-labeled
@@ -150,9 +154,12 @@ a very short-lived signed S3 URL only when the annotated MP4 was published.
 The browser checks its signature and exact dev bucket, then places it in a
 native video player; no raw upload is substituted when annotated media is
 missing or expired.
-No video is permanently archived: original uploads are short-lived (currently
-about 1 day), reports expire separately (currently 3 days), and the retained
-history metadata also expires on its own schedule (currently about 10 days).
+No video is permanently archived. Original-upload retention is configured by
+`raw_upload_ttl_days` (seven days in Terraform defaults); incomplete multipart
+uploads are cleaned up after one day. Free reports expire after three days,
+and successful-job metadata expires seven days after the report period
+(ten days after success). S3 lifecycle deletion is asynchronous; API access
+checks enforce expiry separately. Deployment overrides can shorten retention.
 Until the backend owner-scoped history route is deployed, the page shows a
 one-time rollout notice for HTTP 404 rather than retrying in a loop.
 If an owner has voluntarily permitted staff video review for a particular
@@ -172,18 +179,26 @@ owner consent on every request; the static page's URL is not an access control.
 The signed S3 playback URL lasts no longer than about 60 seconds and is not
 printed in messages or persisted. No public navigation advertises `/admin/`.
 
-## Separate Vercel project
+## Vercel deployment
 
-- Project: `strokesense-aws-dev` (separate from `strokesense-review`)
+- Production project: `strokesense-review`
+- Public website: <https://strokesense-review.vercel.app/>
 - Repository: `KemalGC/CS4501_Startup`
 - Root directory: `website-aws-dev`
-- Branch to test: `aws-dev`
+- Release source: verified `main`; integration branch: `dev-consolidated`
 - Framework: Other / static
 - Build command: `npm run build`
 - Output directory: `dist`
 
-Set the following environment variables **on the AWS development Vercel
-project only**, using Preview scope for branch previews. The build writes
+Releases are explicit. The repository's test workflows do not publish a Vercel
+deployment or update the AWS worker. Check the production deployment's source
+commit and assigned domain after releasing; a merged PR alone is not evidence
+that the public site has changed. See the dated
+[deployment snapshot](../docs/PROJECT_STATUS.md).
+
+Set the following environment variables on the corresponding Vercel project,
+using Production scope for the live site and Preview scope for branch previews.
+The build writes
 public coordinates into `dist/assets/aws-config.js`.
 
 | Variable | Example | Purpose |
@@ -203,16 +218,16 @@ to match the actual URL of this site ending in `/demos/`; the Google OAuth
 client's authorized redirect is Cognito's `/oauth2/idpresponse`, **not** the
 Vercel URL. The browser uses Authorization Code + PKCE and AWS verifies JWTs
 server-side. Preview branch URLs may differ between deployments, so prefer a
-stable `strokesense-aws-dev.vercel.app` domain once established.
+stable `strokesense-review.vercel.app` production domain.
 
 ### Troubleshoot Google login
 
-1. Test first at `https://strokesense-aws-dev.vercel.app/demos/`, not a
+1. Test first at `https://strokesense-review.vercel.app/demos/`, not a
    temporary Vercel preview deployment. Preview deployments can require a
    separate Vercel login, and each preview hostname needs its **own** exact
    Cognito callback URL if you want to test Cognito there.
 2. The Cognito app client must allow the full callback URL
-   `https://strokesense-aws-dev.vercel.app/demos/`, including the trailing slash.
+   `https://strokesense-review.vercel.app/demos/`, including the trailing slash.
    The Google Cloud OAuth **Web** client must authorize Cognito's redirect URL
    `https://strokesense-dev-851226124502.auth.us-east-1.amazoncognito.com/oauth2/idpresponse`.
 3. With an AWS profile authorized for read-only Cognito calls, inspect **only**
@@ -262,8 +277,9 @@ stable `strokesense-aws-dev.vercel.app` domain once established.
   not guarantee a proportional reduction in analysis time.
 - A submitted job's identifier is held in per-tab session storage so returning
   to the same tab after a refresh can resume checking its report status.
-- The 750 MB upload path uses S3 presigned multipart PUT URLs. Videos never
-  pass through Vercel or API Gateway request bodies.
+- Uploads use S3 presigned multipart PUT URLs. Videos never pass through
+  Vercel or API Gateway request bodies. The 750 MB paid code path is gated;
+  the public Free limit is 100 MB per video.
 
 ## Remembered sign-in and account controls
 
@@ -288,10 +304,13 @@ validation and ownership checks; decoded ID-token fields are display-only.
 
 ## API contract
 
-The client expects an authenticated AWS HTTP API:
+The client uses an AWS HTTP API. Personal routes require authentication;
+the fixed public sample uses an independent opaque guest token:
 
 | Route | Description |
 | --- | --- |
+| `GET /public/sample` | Public sample availability, or the token-scoped current guest job; read-only |
+| `POST /public/sample` | Admit one independent fixed-sample guest job under shared guest limits |
 | `GET /account` | Read the signed-in user's Free allowance/renewal, individual admission counts/reset times, and private preview capability |
 | `POST /uploads/start` | Reserve quota and authorize the compute mode; return `video_id`, `part_size_bytes`, `part_count` |
 | `POST /uploads/part` | Sign the PUT for an upload part |
@@ -322,7 +341,8 @@ The [API-only updater](../infra/aws/API_UPDATE.md) accepts a downloaded,
 source-verified Lambda ZIP to deploy allowance/admission changes independently
 of the worker-image push. The sample optimization requires the updated worker.
 Additional infrastructure, paid billing, GPU work, or capacity changes require
-their own authorization. Preserve the active weekly Free policy during updates.
+their own authorization. Preserve the active per-video Free policy and the
+legacy ledgers needed to settle previously admitted uploads during updates.
 
 ### Browser profile and free demo recovery
 

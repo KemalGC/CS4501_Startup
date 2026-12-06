@@ -22,7 +22,7 @@ Topic `dev/2026-11-01-1631-resilient-results` starts at inspected integration `1
 
 `cadence.py` retains all original strokes/summaries. Per-rower median rates with >=2 finite in-range cycles and bounded within-rower dispersion can support a shared estimate; boats of >=3 need at least3 agreeing eligible rowers and a strict majority of eligible observations. Agreement tolerance is max(2spm,10% centre). Output includes supporting rower/cycle denominators and low-sample/unstable/outlier/no-cycle labels. A one-cycle45spm estimate is retained as raw and marked unconfirmed, not overwritten to34. Consensus is a heuristic, not a common-timebase measurement, proof of synchronization, corrected segmentation, or empirical accuracy improvement. Different observation windows/rate changes remain a limitation. Existing heuristic technique scores were not newly validated or replaced.
 
-CLI/report show this distinction and preserve no-cycle/coverage states. No production web.py, registry schema, tracking, source permissions or generator validators were changed. Existing reports are not rewritten; new analysis is needed. Guide: [strokesense/RESULT_RELIABILITY.md](strokesense/RESULT_RELIABILITY.md).
+CLI/report show this distinction and preserve no-cycle/coverage states. No production web.py, registry schema, tracking, source permissions or generator validators were changed. Existing reports are not rewritten; new analysis is needed. Guide: [strokesense/RESULT_RELIABILITY.md](../../strokesense/RESULT_RELIABILITY.md).
 
 ### Observed tests and failures
 

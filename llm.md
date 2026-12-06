@@ -1,8 +1,28 @@
-# StrokeSense current handoff
+# StrokeSense AI-assisted development log
+## Current: 2026-12-06 — repository quality review
 
-Previous root is preserved byte-for-byte in [llm-history-2026-11-04-render-preparation.md](llm-history-2026-11-04-render-preparation.md), original blob7c139d1985d292629eb5309196af383c93ce4553. Earlier histories remain linked. Expired October schedules are not resumed.
+This cleanup used multiple AI agents for frontend tests, backend/pipeline tests,
+and proposal/evidence review. The [current project-status page](docs/PROJECT_STATUS.md)
+records implemented features, source/test evidence, and outstanding human
+validation. The final course rubric was not available in this repository;
+proposal criteria are not a substitute for that rubric.
 
-## Current: 2026-11-04 — shared boat cadence, simpler review and email entry (#115)
+The cleanup fixes the frontend analytics bootstrap blocked by CSP, corrects
+stale production URLs and demo descriptions, enables existing full checks on
+pull requests, and makes the test instructions reproducible from the repository
+root. The [dated AI logs](docs/ai-history/README.md) were organized into an archive
+with their historical content retained. Read the dated verification record
+for actual test scope and environment limits; automated tests do not establish
+coach approval, real-world accuracy, or completed participant sessions.
+
+The November handoff below is historical context. Its branch, release and
+hosting instructions are superseded by the current repository README.
+
+---
+
+Previous root is preserved byte-for-byte in [llm-history-2026-11-04-render-preparation.md](docs/ai-history/llm-history-2026-11-04-render-preparation.md), original blob7c139d1985d292629eb5309196af383c93ce4553. Earlier histories remain linked. Expired October schedules are not resumed.
+
+## Historical: 2026-11-04 — shared boat cadence, simpler review and email entry (#115)
 
 The current topic is `dev/2026-11-04-boat-cadence-trend`, based on the merged
 PR116 integration head `3183f8e2f4ec662a0c80f375e7de3d8eb7726ddf`.

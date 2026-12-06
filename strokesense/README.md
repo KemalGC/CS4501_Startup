@@ -1,5 +1,9 @@
 # StrokeSense — markerless rowing technique analysis
 
+For the public AWS/Vercel product and its current evidence, start with the
+[repository overview](../README.md) and [project status](../docs/PROJECT_STATUS.md).
+This document covers the Python CLI and retained local/hosted study tools.
+
 Drop in ordinary side-on video (erg or launch footage of a full crew). StrokeSense finds every rower,
 maps their joints with a pretrained pose model (no markers, no sensors), splits the footage into
 strokes, and flags technique faults with coaching cues. For crews it also measures **who is early or
@@ -16,12 +20,10 @@ Outputs (by default in `results/<video stem>--<source-path hash>/`):
 
 ## Setup (Windows, PowerShell)
 
-Everything stays on Z:.
+From a checkout of this repository:
 
 ```powershell
-cd Z:\
-# copy/unzip the strokesense folder to Z:\strokesense first
-cd Z:\strokesense
+cd path\to\CS4501_Startup\strokesense
 py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
@@ -30,8 +32,11 @@ pip install -r requirements.txt
 No PyTorch or GPU needed — the pose network runs through onnxruntime on the CPU. The model file is in
 `models/` (it is downloaded automatically if missing).
 
-For browser-playable output video, have `ffmpeg` on PATH (`winget install Gyan.FFmpeg`); without it the
-video is written as `.webm`, which Chrome/Edge also play.
+For browser-playable output video, install `ffmpeg` and put it on PATH
+(`winget install Gyan.FFmpeg` on Windows). The renderer checks the encoded
+output before publishing it. If a browser-compatible encoder is unavailable,
+it preserves the intermediate for recovery and reports the problem; it does
+not label an unchecked file as playable MP4/WebM.
 
 ## Run
 
@@ -56,9 +61,11 @@ finite positive seconds when supplied (omit it for a whole-clip run), and
 negative time, or zero FPS fail with an argparse error (exit code 2)
 instead of invoking inference. Valid fractional rates/times remain supported.
 
-Speed: pose detection is the slow step — about 7 minutes for a 37 s 1080p clip of a full eight on a
-2-core CPU (faster with more cores). It is cached in `detections.npz`, so re-running the analysis or
-re-rendering takes ~2 minutes.
+Runtime depends on clip duration, sampling rate, camera view, model and CPU.
+Compatible pose detections are cached in `detections.npz`; `--fresh` forces
+inference. The [dated benchmark in the repository overview](../README.md#benchmark)
+records its hardware, sample scope and limitations. Prepared-demo timing does
+not predict the cost of analyzing a new personal video.
 
 ## Private local video registry (Alpha)
 

@@ -34,6 +34,6 @@ Engineering motion floors, short-gap limits and event-matching tolerances requir
 
 ### Closeout and next action
 
-Guide: [strokesense/MEASUREMENT_QUALITY.md](strokesense/MEASUREMENT_QUALITY.md). After guarded integration, restart library launcher and reanalyze the saved permitted clip; old reports are not rewritten and prior cached base detections are intentionally recomputed. No database deletion/re-upload required. Preserve local edits if git switch/pull refuses.
+Guide: [strokesense/MEASUREMENT_QUALITY.md](../../strokesense/MEASUREMENT_QUALITY.md). After guarded integration, restart library launcher and reanalyze the saved permitted clip; old reports are not rewritten and prior cached base detections are intentionally recomputed. No database deletion/re-upload required. Preserve local edits if git switch/pull refuses.
 
 Activity2 story/acceptance and Activity3 observed red/green are recorded in105. Proposal criteria1/3/4/8 gain measurement/report reliability; remaining empirical customer/LLM/coach criteria are not claimed by fixtures. Communication remains PENDING until confirmed in105 closeout; no private recipient or mailbox identifier in repository. Explicit next action: annotate catch/finish/visibility/identity on a longer permitted recording, then compare actual SPM/event errors and tracking errors before adjusting thresholds or claiming accuracy.

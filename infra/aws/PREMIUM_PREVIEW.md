@@ -134,7 +134,7 @@ authenticated browser analysis has been run.
 
 ## Verify in the website
 
-Open the registered stable URL, `https://strokesense-aws-dev.vercel.app/demos/`,
+Open the registered stable URL, `https://strokesense-review.vercel.app/demos/`,
 and sign in to the intended Google account. The allowance card should show
 remaining, used, and reserved bytes, and the actual renewal time. A new account
 has no renewal date until its first upload reservation starts a period.

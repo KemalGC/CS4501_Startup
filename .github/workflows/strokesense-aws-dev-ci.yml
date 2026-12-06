@@ -1,4 +1,4 @@
-name: StrokeSense AWS Development Checks
+name: StrokeSense AWS checks
 
 on:
   push:
@@ -33,7 +33,7 @@ jobs:
       - name: Check AWS frontend syntax
         working-directory: website-aws-dev
         run: npm run test
-      - name: Build the separate AWS preview
+      - name: Build the production website
         working-directory: website-aws-dev
         run: npm run build
 

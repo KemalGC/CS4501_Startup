@@ -1,5 +1,12 @@
 # Send one reviewer link to the five alpha testers
 
+> **Historical Render documentation.** This file describes the earlier Render
+> service or reviewer-study workflow. The current public analyzer runs on AWS
+> and Vercel at [strokesense-review.vercel.app](https://strokesense-review.vercel.app/).
+> Use [current project status](docs/PROJECT_STATUS.md) and the
+> [AWS deployment documentation](infra/aws/README.md) for current product guidance.
+> The instructions and status below are retained as historical context.
+
 This feature requires a deployed HTTPS service and the complete private study.
 There is no working public URL until those are actually provisioned. A passing
 GitHub workflow is not a Render deployment. See RENDER_DEPLOY.md for setup.

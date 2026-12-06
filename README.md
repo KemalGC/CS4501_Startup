@@ -41,7 +41,7 @@
 <div align="center">
   <img src="docs/readme/annotated-crew.gif" alt="StrokeSense annotated video. Eight rowers have the labels R1 to R8. Each rower has a skeleton and a phase label." width="92%">
   <br>
-  <sub><b>This is live output. It is not a mock-up.</b> These five seconds of annotated video come from the public demo. StrokeSense selects the eight rowers and gives them the model IDs <code>R1</code> to <code>R8</code>. The video shows the body angles and the drive and recovery labels. It also shows the catch offset of each seat from the crew median.</sub>
+  <p><b>Actual analyzer output from the public sample.</b> These five seconds of annotated video come from the prepared public demo. StrokeSense selects the eight rowers and gives them the model IDs <code>R1</code> to <code>R8</code>. The video shows the body angles and the drive and recovery labels. It also shows the catch offset of each seat from the crew median.</p>
 </div>
 
 <br>
@@ -371,7 +371,7 @@ xychart-beta
 
 </div>
 
-<sub>The processing cost of the two tools uses the same rate of $0.09874 each hour. These are local test results. They are not AWS bills or cloud latency. They do not show the precision of the tracking or the value of the coaching. We did this test before the December changes to the guest demo and before the Qwen worker. Do not use these results as a benchmark of the pipeline with Qwen.</sub>
+The processing cost of the two tools uses the same rate of $0.09874 each hour. These are local test results. They are not AWS bills or cloud latency. They do not show the precision of the tracking or the value of the coaching. We did this test before the December changes to the guest demo and before the Qwen worker. Do not use these results as a benchmark of the pipeline with Qwen.
 
 ---
 
@@ -413,23 +413,48 @@ python -m strokesense.cli "C:\path\to\crew.mp4" --start 5 --duration 30
 
 </details>
 
-StrokeSense puts the results in a folder with the same name as the input video. Open `report.html` from that folder in a browser.
+By default, StrokeSense writes results under `strokesense/results/<video-stem>--<source-path-hash>/` when run from the `strokesense/` directory. Open `report.html` in that result directory.
 
 ### Tests
 
-```bash
-# Detector tests with synthetic pose sequences
-cd strokesense && python3 tests/test_analysis.py
+Run these commands from the repository root, with a Python virtual environment active:
 
-# Website unit tests and browser tests
-cd website-aws-dev && npm test
+```bash
+# Install the same analysis/hosting dependencies and detector pins as CI.
+python3 -m pip install -r strokesense/requirements-demo-hosted.txt -c strokesense/constraints-aws-cpu.txt boto3==1.44.13
+
+# Analysis regressions, including synthetic detector checks
+python3 strokesense/quality.py
+
+# AWS API/worker contracts and deployment helpers, with fake cloud clients
+(cd strokesense && python3 -m unittest discover -s aws_app -p 'test_*.py' -q)
+python3 -m unittest discover -s infra/aws -p 'test_deploy_*.py' -q
+
+# Local hosted integration checks
+python3 -m unittest discover -s strokesense/hosting_tests -p 'test_*.py' -v
+
+# Static website's Node tests and build
+npm --prefix website-aws-dev ci --ignore-scripts
+npm --prefix website-aws-dev test
+npm --prefix website-aws-dev run build
 ```
 
-<sub>The detector tests put known technique faults into **synthetic** pose sequences. These tests show that the rules operate as specified. They do not show the precision of the analysis on typical rowing videos.</sub>
+The [GitHub Actions workflows](.github/workflows) also run the native Chrome
+browser scripts, scoped Python coverage and Terraform validation. Those checks
+run on relevant pull requests to `dev-consolidated` and `main` before promotion.
+The Node tests above check frontend contracts; native browser checks are a
+separate suite. See [project status and verification](docs/PROJECT_STATUS.md)
+for dated results and the remaining validation work.
+
+The detector tests put known technique faults into **synthetic** pose sequences. These tests show that the rules operate as specified. They do not show the precision of the analysis on typical rowing videos.
 
 ---
 
 ## Repository map
+
+Start with [current project status and evidence](docs/PROJECT_STATUS.md). The
+[AI-assisted development log](llm.md) links the dated history; historical Alpha
+and Render documents are retained with their scope labeled.
 
 ```text
 stroke-sense/
@@ -437,9 +462,10 @@ stroke-sense/
 ├── strokesense/
 │   ├── strokesense/        CV pipeline: pose, crew tracking, strokes, kinematics, report, LLM
 │   ├── aws_app/            Lambda API, limits, guest demo, Batch worker, reconciliation
-│   └── tests/              Detector tests
+│   └── tests/              Analysis and application regression tests
 ├── infra/aws/              Terraform and deployment and verification tools
-├── docs/                   Evaluation documents and README images
+├── docs/                   Project status, evaluation evidence and README images
+│   └── ai-history/         Dated AI-assisted development logs
 └── README-startups/        Startup proposals and project criteria
 ```
 
@@ -476,11 +502,11 @@ The reviewer study is a different project. We keep the previous Render code and 
 - [x] Local LLM cues from measured data, with rule-based cues if the LLM does not operate
 - [x] Sign-in, uploads, limits, a list of analyses and a free demo on AWS
 - [ ] A library of cues with approval from coaches
-- [ ] A text validator. It will examine the seat IDs, stroke IDs, measured values and cue IDs before StrokeSense shows a report.
+- [ ] Full semantic validation of seat IDs, stroke IDs, measured values and coach-approved cue IDs, beyond the current schema and evidence checks.
 - [ ] Validation on typical video with labels from coaches ([study template](docs/ALPHA_7_ROWERS_VALIDATION.md))
 - [ ] Premium with faster results
 
-The open items are not in the live service. For the eight project criteria, refer to the [selected startup proposal](README-startups/readme-startupSelected.md).
+The open items are not in the live service. For implementation evidence against the eight proposal criteria, see [current project status](docs/PROJECT_STATUS.md) and the [selected startup proposal](README-startups/readme-startupSelected.md).
 
 ---
 
@@ -499,6 +525,6 @@ The open items are not in the live service. For the eight project criteria, refe
 
 **[Try the free demo](https://strokesense-review.vercel.app/demos/)**
 
-<sub>We made StrokeSense for rowers and for the coaches who monitor them. The rowing photos on the website come from Unsplash. All the analysis images in this README come from the public 20-second demo clip.</sub>
+We made StrokeSense for rowers and for the coaches who monitor them. The rowing photos on the website come from Unsplash. All the analysis images in this README come from the public 20-second demo clip.
 
 </div>

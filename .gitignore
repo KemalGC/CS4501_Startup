@@ -12,3 +12,18 @@
 **/*.tfstate.*
 **/__pycache__/
 **/*.pyc
+
+# Local environments, credentials, test output, and editor/OS files.
+**/.venv/
+**/venv/
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.*.example
+**/.coverage
+**/.coverage.*
+**/coverage.json
+**/htmlcov/
+**/.pytest_cache/
+**/.DS_Store
+**/Thumbs.db

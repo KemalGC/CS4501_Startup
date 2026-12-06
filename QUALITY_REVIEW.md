@@ -1,5 +1,15 @@
 # Five quality questions for the alpha review
 
+**Historical study design.** This document records the earlier ten-clip,
+five-reviewer plan and the original five-question quality form. Its statements
+about planned sessions and undeployed hosting belong to that checkpoint; they
+are not a current participant count or deployment status. The subsequent
+[seven-eights study](EIGHTS_STUDY.md) and separately hosted
+[review site](https://strokesense-review.kemalgcortuk.chatgpt.site/) superseded that
+plan. See the [current project status](docs/PROJECT_STATUS.md) for the production
+application and evidence boundaries. Historical questionnaire versions and
+responses remain valid records of their own revision.
+
 The review website now keeps the six existing aspect-level usefulness/perceived-accuracy ratings and adds exactly five **overall report-quality** questions. Answer them once per recording/report revision, after inspecting the applicable aspects.
 
 1. **Clarity:** How clear and easy to understand is this report?

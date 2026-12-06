@@ -10,6 +10,12 @@ on:
       - 'strokesense/**'
       - 'llm.md'
       - '.github/workflows/strokesense-quality.yml'
+  pull_request:
+    branches: ['main', 'dev-consolidated']
+    paths:
+      - 'strokesense/**'
+      - 'llm.md'
+      - '.github/workflows/strokesense-quality.yml'
   workflow_dispatch:
 
 permissions:

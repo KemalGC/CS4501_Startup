@@ -24,6 +24,18 @@ current public website. The Python review app, older Render deployment guides,
 and optional saved-evidence coaching CLI remain separate tools. They should not
 be substituted for the current production deployment in a demonstration.
 
+### Deployment snapshot — December 6, 2026
+
+Read-only requests to the production homepage and `/demos/` returned HTTP 200.
+The Vercel production record was `READY` at source commit
+[`bafc53be`](https://github.com/KemalGC/CS4501_Startup/commit/bafc53beb7a8990ebebf81a5b9a33146a1add922),
+created December 3 with `aws-dev` in its historical Git metadata. That commit
+is also an ancestor of current `main`. The production project is released
+explicitly; these repository test workflows do not deploy it. Therefore this
+cleanup's source changes, including the analytics fix, are not established as
+live by a merge alone. This check did not start an analysis or inspect private
+AWS settings, videos or participant records.
+
 ## Proposal criteria and current evidence
 
 | Proposal criterion | Current implementation evidence | Remaining evidence or limitation |
@@ -96,8 +108,9 @@ These are execution counts, not a deduplicated inventory of unique tests or
 an issue-to-test mapping. Offline suites use simulated services and synthetic
 fixtures where specified by the tests. No new cloud inference, athlete
 validation, or paid job is represented by these results. Local native-browser
-execution was unavailable; native-browser and remote CI results were still
-pending at this checkpoint.
+execution was unavailable. Native-browser execution and the other remote
+environments are recorded separately in the
+[cleanup pull request checks](https://github.com/KemalGC/CS4501_Startup/pull/208/checks).
 
 Coverage was measured separately with `coverage==7.10.7`, from `strokesense/`:
 

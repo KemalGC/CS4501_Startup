@@ -481,7 +481,12 @@ stroke-sense/
 | `aws-dev` | Previous mirror of `main`. Do not use this branch for development or deployment. |
 | `strokesense-render-live` | Configuration for the previous Render analysis service |
 
-The public Vercel project `strokesense-review` deploys `website-aws-dev/` from `main`. Open feature pull requests against `dev-consolidated`. CI operates on the two branches.
+The public Vercel project `strokesense-review` serves `website-aws-dev/`.
+Release the verified `main` source explicitly; these GitHub workflows do not
+deploy Vercel or the AWS worker. Confirm the production alias and source commit
+after a release. Open feature pull requests against `dev-consolidated`.
+CI operates on both branches. See the dated deployment snapshot in
+[project status](docs/PROJECT_STATUS.md).
 
 The reviewer study is a different project. We keep the previous Render code and blueprints for their services. The public analyzer does not use Render. A branch sync does not move videos, reports or reviewer data.
 

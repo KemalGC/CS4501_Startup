@@ -1,7 +1,7 @@
 # StrokeSense production website
 
-This directory is the AWS-backed StrokeSense website deployed from `main`
-to the `strokesense-review` Vercel project at
+This directory is the AWS-backed StrokeSense website. Verified `main` source
+is the release source for the `strokesense-review` Vercel project at
 [strokesense-review.vercel.app](https://strokesense-review.vercel.app/).
 The directory name is retained from the original AWS development work;
 `aws-dev` is a legacy branch. The analyzer uses Cognito
@@ -185,10 +185,16 @@ printed in messages or persisted. No public navigation advertises `/admin/`.
 - Public website: <https://strokesense-review.vercel.app/>
 - Repository: `KemalGC/CS4501_Startup`
 - Root directory: `website-aws-dev`
-- Production branch: `main`; integration branch: `dev-consolidated`
+- Release source: verified `main`; integration branch: `dev-consolidated`
 - Framework: Other / static
 - Build command: `npm run build`
 - Output directory: `dist`
+
+Releases are explicit. The repository's test workflows do not publish a Vercel
+deployment or update the AWS worker. Check the production deployment's source
+commit and assigned domain after releasing; a merged PR alone is not evidence
+that the public site has changed. See the dated
+[deployment snapshot](../docs/PROJECT_STATUS.md).
 
 Set the following environment variables on the corresponding Vercel project,
 using Production scope for the live site and Preview scope for branch previews.

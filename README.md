@@ -10,7 +10,7 @@
 
 ### Rowing technique analysis with no markers on the athletes.
 **Record a crew. In approximately two minutes, StrokeSense gives you an annotated video and a coaching report.**<br>
-**The report shows the stroke rate and the catch timing of each seat.**
+**The report combines measured stroke metrics with Qwen-generated coaching feedback for each rower and the crew.**
 
 <br>
 
@@ -29,6 +29,7 @@
 [**Functions**](#the-functions-of-strokesense) ·
 [**Example**](#a-typical-analysis-from-start-to-end) ·
 [**How it operates**](#how-strokesense-operates) ·
+[**Qwen coaching**](#qwen-coaching-feedback-generation) ·
 [**Architecture**](#architecture) ·
 [**Benchmark**](#benchmark) ·
 [**Local use**](#use-strokesense-on-your-computer) ·
@@ -69,8 +70,8 @@ StrokeSense divides the body movement into strokes: **catch, drive, finish, reco
 </td>
 <td width="33%" valign="top">
 
-### Give coaching cues
-Ten fault rules find possible technique faults. The report shows the frames that caused each flag. A small **local** LLM (Qwen2.5-1.5B-Instruct through llama.cpp) changes these measured values into short coaching cues.
+### Generate coaching feedback with Qwen
+**Qwen2.5-1.5B-Instruct**, running locally through llama.cpp in the analysis worker, generates a short observation and coaching cue for each rower, plus a crew summary, from technique findings derived from the measured analysis.
 
 </td>
 </tr>
@@ -106,7 +107,7 @@ Click a seat to see the frames of that rower. You can see the catch, the finish 
 
 ### 4. Read the report
 
-The HTML report is one file. It starts with the primary values and an LLM summary for the crew. Then it shows the boat rhythm, the tracking coverage and the crew timing.
+The HTML report is one file. It starts with the primary values and a Qwen-generated coaching summary for the crew. Then it shows the boat rhythm, the tracking coverage and the crew timing.
 
 <div align="center"><img src="docs/readme/report-summary.jpg" alt="The report header: 8 rowers, 6 strokes, 22.4 spm and a 20 s clip. Below it is the LLM coaching summary." width="80%"></div>
 
@@ -146,7 +147,7 @@ The HTML report is one file. It starts with the primary values and an LLM summar
 
 A value less than 0 is before the crew median. A value more than 0 is after the crew median. `R1` to `R8` are model track IDs. They are not seat numbers that a person examined.
 
-For this demo, StrokeSense uses stored measured values for all 200 frames of the clip. It does no pose analysis during a demo. Qwen makes new coaching text for each new demo. The demo also uses stored coaching text for six of the eight rowers. Your videos always get a full pose analysis. Refer to the [guest demo contract](infra/aws/GUEST_DEMO.md) and the [sample worker deployment](infra/aws/SAMPLE_WORKER.md).
+For this demo, StrokeSense uses prepared measurements for all 200 sampled frames and prepared Qwen responses for six of the eight rowers. Each new run generates coaching for the remaining two rowers and the crew summary. Other videos follow the full analysis pipeline; a byte-identical copy of the public sample can reuse its prepared bundle. Refer to the [guest demo contract](infra/aws/GUEST_DEMO.md) and the [sample worker deployment](infra/aws/SAMPLE_WORKER.md).
 
 </details>
 
@@ -196,11 +197,15 @@ flowchart TB
     style OUT fill:#E6394614,stroke:#E63946
 ```
 
-**Measure first, then speak.** The LLM gets only labels from the measured values. It does not make new values. StrokeSense does not give the rule-based cues to the LLM.
+### Qwen coaching feedback generation
 
-Qwen does not examine the video and does not calculate values. Before the report shows the Qwen feedback, the worker examines its structure, the rower IDs and the related values. No external LLM service gets the video or the prompts.
+StrokeSense runs **Qwen2.5-1.5B-Instruct (Q4_K_M)** through **llama.cpp** inside the CPU analysis worker. It supplies technique flags and sample context derived from saved measurements, then generates **per-rower observations, actionable coaching cues, and a crew summary** for the downloadable HTML report. The analysis pipeline produces the numerical measurements, charts, and annotated video; Qwen produces the explanatory text. Generation runs locally in the worker, without sending the video or prompts to an external LLM service.
 
-If the LLM does not operate, the report shows the rule-based cues. If StrokeSense cannot see a joint or find a rate, the report shows the value as not available. StrokeSense does not add data to make the report look complete.
+Each rower receives a separate generation request to keep that rower's findings together. Responses are checked for the required structure, valid finding references, text constraints, and matching report provenance. A response that fails validation gets **one corrective retry**. If generation fails or times out, the report retains the measured results and rule-based cues. Missing measurements remain unavailable.
+
+For the fixed **20-second public demo**, all measurements and **six rower responses** are prepared in advance. Each new run generates coaching for the **remaining two rowers and the crew summary**. Other videos follow the full analysis pipeline. The [sample worker documentation](infra/aws/SAMPLE_WORKER.md) explains how prepared and live generation are recorded.
+
+**Implementation:** [local Qwen runtime](strokesense/strokesense/local_llm.py) · [feedback generation and validation](strokesense/strokesense/llm_feedback.py) · [AWS worker integration](strokesense/aws_app/worker.py).
 
 ### The ten fault rules
 
@@ -504,7 +509,7 @@ The reviewer study is a different project. We keep the previous Render code and 
 - [x] Pose tracking for many rowers, with automatic crew selection
 - [x] Stroke segmentation, one stroke rate for the boat, and the catch timing of each seat
 - [x] Annotated video, a frame gallery for each rower, and an HTML report in one file
-- [x] Local LLM cues from measured data, with rule-based cues if the LLM does not operate
+- [x] Qwen-generated per-rower coaching feedback and crew summaries, with measured-report fallback
 - [x] Sign-in, uploads, limits, a list of analyses and a free demo on AWS
 - [ ] A library of cues with approval from coaches
 - [ ] Full semantic validation of seat IDs, stroke IDs, measured values and coach-approved cue IDs, beyond the current schema and evidence checks.

@@ -41,7 +41,7 @@ No fresh public-video inference, real per-event precision/recall, catch timing e
 
 ### Evidence, operator guide and next action
 
-[strokesense/BLADE_MODEL.md](strokesense/BLADE_MODEL.md) documents launch, limits, prerequisites and official API sources. New mode is one-blade entry timing only; arithmetic is external to the model and no body-rule fallback is allowed. Existing data/reports preserved; no re-upload necessary. Keep accurate permission metadata.
+[strokesense/BLADE_MODEL.md](../../strokesense/BLADE_MODEL.md) documents launch, limits, prerequisites and official API sources. New mode is one-blade entry timing only; arithmetic is external to the model and no body-rule fallback is allowed. Existing data/reports preserved; no re-upload necessary. Keep accurate permission metadata.
 
 Activity2 story/criteria and Activity3 observed test-first checks are in106. Proposal criteria1/3/4/8 gain a local rate-only workflow; model configuration/interfaces do not prove the remaining live/customer/coach criteria. No hidden AI-checker directive observed; legitimate hidden form fields are not instructions. Communication remains pending until one deduplicated authorized update is confirmed. Do not store private recipient/scheduling identifiers here.
 

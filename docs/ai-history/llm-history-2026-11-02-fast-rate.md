@@ -43,7 +43,7 @@ Actual private source MP4:12 samples at0.0,0.1,...1.1seconds decoded from30fps i
 
 ### Documentation and next action
 
-See [strokesense/BLADE_QUICK.md](strokesense/BLADE_QUICK.md) for default quick-mode behavior and reproducible commands. The prior [BLADE_MODEL.md](strokesense/BLADE_MODEL.md) remains the local runtime setup reference; its historical full-window/five-cycle discussion is superseded by BLADE_QUICK for production v3 jobs. New analyses are required; old reports/data are preserved, no deletion/reupload needed. Model-only blade mode must be selected explicitly; this increment does not make the legacy pose analyzer faster.
+See [strokesense/BLADE_QUICK.md](../../strokesense/BLADE_QUICK.md) for default quick-mode behavior and reproducible commands. The prior [BLADE_MODEL.md](../../strokesense/BLADE_MODEL.md) remains the local runtime setup reference; its historical full-window/five-cycle discussion is superseded by BLADE_QUICK for production v3 jobs. New analyses are required; old reports/data are preserved, no deletion/reupload needed. Model-only blade mode must be selected explicitly; this increment does not make the legacy pose analyzer faster.
 
 Primary API documentation consulted: official Ollama api/chat and structured-output docs (keep_alive, image input, timing fields). These establish the API contract, not model accuracy. No suspicious hidden AI-checker directive observed; legitimate hidden CSRF/reference form fields are not instructions.
 

@@ -1,8 +1,10 @@
-# StrokeSense AWS development infrastructure (Terraform)
+# StrokeSense AWS infrastructure (Terraform)
 
-This directory manages the existing isolated `aws-dev` environment in
-`us-east-1`. The existing Vercel/Render production deployment must remain
-untouched. **Do not run an unreviewed `terraform apply`.** Review the saved
+This directory manages the existing AWS stack in `us-east-1` used by the
+public [StrokeSense website](https://strokesense-review.vercel.app/).
+AWS resource names retain their original development suffixes; the canonical
+source is now `main`, with `dev-consolidated` for integration. The previous
+Render service is separate. **Do not run an unreviewed `terraform apply`.** Review the saved
 plan, expected billing, CPU admission controls, and the exact remote-state
 backend before changing the deployed stack.
 
@@ -16,7 +18,7 @@ described in [PREMIUM_PREVIEW.md](PREMIUM_PREVIEW.md).
 
 ## Architecture
 
-1. **Vercel** (separate `strokesense-aws-dev.vercel.app` project): static SPA;
+1. **Vercel** (`strokesense-review.vercel.app`, project `strokesense-review`): static website;
    users sign in with Google via **Amazon Cognito User Pools**, OAuth 2.0
    authorization code with PKCE, then present a Cognito JWT to API Gateway.
 2. **API Gateway HTTP API** validates Cognito JWTs for all user operations;
@@ -26,8 +28,8 @@ described in [PREMIUM_PREVIEW.md](PREMIUM_PREVIEW.md).
    optional comments with an atomic seven-day account cooldown in a separate
    private DynamoDB table.
 3. The browser uploads directly to a private **S3** bucket with multipart PUTs.
-   This avoids API Gateway's 10 MB request-body limitation and makes 750 MB
-   paid videos possible without proxying through Lambda or Vercel.
+   This avoids proxying video bodies through Lambda or Vercel. Public Free
+   uploads are limited to 100 MB each; the prepared 750 MB paid path is gated.
 4. **DynamoDB** on-demand stores per-user counters and each job's owner,
    upload reservation, completion state and report expiration. The API uses
    conditional/transactional writes to enforce each account's allowance and
@@ -55,7 +57,7 @@ required model benchmarks and EC2/ECS scheduling risks.
 
 ## Current feature safety gates
 
-| Rule | Deployment value | Enforcement |
+| Rule | Source policy/default | Enforcement |
 | --- | --- | --- |
 | Free submissions | 15/account/UTC day and 50/account/UTC month | Independent DynamoDB atomic admission counters |
 | Free aggregate upload bytes | No aggregate byte cap after the per-video rollout | New jobs use `per-video-v1`; previous byte-ledger jobs still settle against their original policy |
@@ -67,7 +69,11 @@ required model benchmarks and EC2/ECS scheduling risks.
 | Raw uploaded videos | Temporary | S3 lifecycle delete after 7 days; incomplete multipart after 1 day |
 | Paid credits and GPU processing | Disabled | `PAID_BILLING_ENABLED=false`, `PAID_GPU_ENABLED=false` |
 
-### My Analyses, consent and metrics (development only)
+These are source defaults and supported policies, not a fresh read of deployed
+Terraform state. Check configured overrides before making retention or capacity
+claims about a particular deployment.
+
+### My Analyses, consent and metrics
 
 The owner JWT protects `GET /analysis/jobs?limit=20&cursor=...` and
 `GET /analysis/jobs/{id}`. The library queries `user_id-created_at-index`
@@ -252,10 +258,15 @@ fresh `terraform plan -out` against the current remote state before any apply.
 
 All video, account, analysis and report routes require Cognito JWT authorization
 at API Gateway *and* server-side ownership checks in Lambda. Feedback also
-requires sign-in; only `GET /health` is public:
+requires sign-in. `GET /health` and the fixed-sample guest endpoints are public;
+guest job access is isolated by an opaque visitor token:
 
 | Method | Route | Purpose |
 | --- | --- | --- |
+| GET | `/public/sample` | Read sample availability or the token-scoped current guest job |
+| POST | `/public/sample` | Admit one fixed-sample guest analysis under separate guest budgets |
+| GET | `/account` | Read account-scoped limits, remaining submissions and preview capability |
+| GET | `/analysis/jobs` | Paginated owner-only analysis history |
 | POST | `/uploads/start` | Validate quota and content size; reserve bytes; start S3 multipart |
 | POST | `/uploads/part` | Authorize one multipart part; return short-lived S3 PUT URL |
 | POST | `/uploads/complete` | Validate all signed parts and finalize object |
@@ -263,6 +274,7 @@ requires sign-in; only `GET /health` is public:
 | POST | `/analysis/jobs` | Submit one idempotent CPU Batch job |
 | GET | `/analysis/jobs/{id}` | Fetch own job state and reconcile Batch completion/failure |
 | GET | `/reports/{id}` | Return short-lived link only for own unexpired report |
+| GET | `/reports/{id}/artifacts` | Owner-only short-lived report media URLs |
 | GET | `/health` | Public no-user-data liveness check |
 | GET | `/feedback` | Signed-in account's review eligibility and next available date |
 | POST | `/feedback` | Signed-in 1–5 usability rating, optional ≤1000-character comment; one accepted review per seven days |
@@ -286,7 +298,7 @@ appropriate frontend *public* environment settings:
   if the OAuth client requires them.
 
 The website build uses `STROKESENSE_ENABLE_CPU_ANALYSIS=false` as a separate
-browser-side safety gate. Set it to `true` and redeploy the AWS-dev Vercel
+browser-side safety gate. Set it to `true` and redeploy the production Vercel
 project **only after** AWS compute is enabled and verified. Public Premium remains
 Coming soon. A server-allowlisted private preview can use the higher CPU profile
 while retaining the Free quota and storage tier; see
@@ -295,7 +307,7 @@ inference threads, while Free retains 2 vCPUs / 4 GiB / two threads. The paid
 compute gate defaults off and cannot enable billing or grant account credits.
 See [PAID_CPU.md](PAID_CPU.md) for deployment order and local benchmarking.
 The current
-AWS-dev frontend completes Google sign-in on `/demos/`; all callback URLs above
+AWS-backed frontend completes Google sign-in on `/demos/`; all callback URLs above
 are exact `/demos/` paths, not the root domain.
 
 Use **exact** development and localhost origins for S3 and API CORS; preview
@@ -345,8 +357,9 @@ to unreserved (`-1`):
 
 While unreserved, requests are rate-limited by the HTTP API stage
 (20 req/s, burst 40), plus a stricter feedback-only route limit
-(1 req/s, burst 4). JWT authorization protects every route except
-`GET /health`. These limits reduce abuse but are
+(1 req/s, burst 4). JWT authorization protects personal and staff routes.
+`GET /health` and `GET/POST /public/sample` are public; sample routes also have
+dedicated throttles and atomic guest admission budgets. These limits reduce abuse but are
 not account spending caps. Check the quota with
 `aws lambda get-account-settings`. Once the Service Quotas "Concurrent
 executions" value (`L-B99A9384`) is raised, set the variables (for example
@@ -374,7 +387,7 @@ executions" value (`L-B99A9384`) is raised, set the variables (for example
    discover -s aws_app -p 'test_*.py'`, and build a local Lambda ZIP from the
    repo root using `bash infra/aws/build_lambda.sh`, or on Windows PowerShell
    using `./infra/aws/build_lambda.ps1`.
-   The StrokeSense AWS CI workflow (on `main` and the legacy `aws-dev` mirror) also checks backend tests, frontend
+   The StrokeSense AWS CI workflow (on `main` and `dev-consolidated`) also checks backend tests, frontend
    tests/build and Terraform formatting/validation without AWS credentials.
 5. In `infra/aws`, run `terraform fmt -check -recursive`, `terraform init
    -backend=false`, and `terraform validate`. Review `terraform plan` only
@@ -402,9 +415,11 @@ secure state procedure above before any actual deployment.
   runtime; duration, frame count, decoding and AI model complexity do.
 - Default 10 max vCPUs permits **up to five parallel 2-vCPU workers** (if AWS
   Fargate account quotas permit). This caps concurrent CPU capacity, not total
-  monthly cost. DynamoDB admission limits separately bound all public CPU
-  submissions to 5 per UTC day and 50 per UTC month; the 1-hour per-attempt
-  timeout is a backstop, not a dollar cap.
+  monthly cost. DynamoDB admission limits separately bound personal submissions
+  to 15 per UTC day and 50 per UTC month for each account. Guest sample jobs
+  share a distinct budget of 50 per UTC day and 250 per UTC month across all
+  visitors. Neither is an account-wide dollar cap; job timeouts are a separate
+  backstop.
 - Both account-wide budgets use gross cost (before credits), with
   `daily_budget_usd = 3` and `monthly_budget_usd = 30`. The email recipient
   is required, but alerts remain delayed and do not enforce a hard spend cap.
@@ -415,12 +430,18 @@ secure state procedure above before any actual deployment.
   uploads incur storage until aborted or cleaned up. Explicitly handle upload
   failures/browser tab closure and stale quota reservations.
 
-## Production acceptance checklist
+## Rollout acceptance checklist
+
+Use this checklist for each deployment and retain its evidence privately.
+Unchecked template items are verification tasks, not claims that the
+corresponding feature is absent from the current product.
 
 - [ ] Actual model pipeline produces a valid distinct report for uploaded
       user-owned clips and never reports success without output.
-- [ ] Free 300 MB lifetime limit works with concurrent browser sessions;
-      failed/aborted/expired uploads and failed jobs refund deterministically.
+- [ ] Free 100 MB per-video validation and account admission work with
+      concurrent browser sessions. Failed/aborted legacy byte-ledger uploads
+      settle against their original policy; new jobs do not acquire an
+      aggregate byte quota.
 - [ ] Per-account analysis limits reject a 16th submission on the same UTC day
       and a 51st in the same UTC month for that account. Another Cognito account
       retains its own 15/day and 50/month allowance. The separate 10-vCPU
@@ -431,7 +452,7 @@ secure state procedure above before any actual deployment.
       other users' job IDs never grant access to another report.
 - [ ] 750 MB paid uploads and paid-credit ledger are implemented and tested;
       paid route stays closed until billing is truly connected.
-- [ ] Separate AWS-dev Vercel project uses PKCE, exact redirect URIs, no
+- [ ] Production `strokesense-review` Vercel project uses PKCE, exact redirect URIs, no
       shared/cross-user data, and strict CORS.
 - [ ] Real video benchmarking, Fargate network/S3 transfer, load/concurrency,
       container CPU/memory limits, retry behavior and cost alerts are tested.

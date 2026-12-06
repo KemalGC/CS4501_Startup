@@ -1,5 +1,16 @@
 # StrokeSense Project Alpha — seven-form-reviewer validation and engineering evidence
 
+**Historical Alpha checkpoint — November 4–5, 2026.** The branch instructions,
+open-work statuses, test counts, and incomplete human-validation statements below
+are retained as evidence of that checkpoint. They are not the December release
+status. `main` is now the canonical source; current implementation and remaining
+requirements are mapped in [PROJECT_STATUS.md](PROJECT_STATUS.md).
+The [production application](https://strokesense-review.vercel.app/) and the
+[separate review study](https://strokesense-review.kemalgcortuk.chatgpt.site/) serve
+different purposes. Later issue closure alone does not establish that an
+acceptance criterion or human study was completed. No historical result is
+retroactively changed by this status note.
+
 **Due:** Nov 5, 2026, 11 a.m. Eastern. **Repository:** https://github.com/KemalGC/CS4501_Startup. **Review Site:** https://strokesense-review.kemalgcortuk.chatgpt.site. Working source is on \`dev-consolidated\`; do not assume \`main\` has the latest Alpha.
 
 ## Activity 1 — MVP hypothesis check

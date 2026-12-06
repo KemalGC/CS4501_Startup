@@ -1,5 +1,12 @@
 # Deploy the existing StrokeSense review study on Render
 
+> **Historical Render documentation.** This file describes the earlier Render
+> service or reviewer-study workflow. The current public analyzer runs on AWS
+> and Vercel at [strokesense-review.vercel.app](https://strokesense-review.vercel.app/).
+> Use [current project status](docs/PROJECT_STATUS.md) and the
+> [AWS deployment documentation](infra/aws/README.md) for current product guidance.
+> The instructions and status below are retained as historical context.
+
 Status: code/configuration prepared. A connected Render account, actual service
 creation, private study transfer and post-restart live verification are still
 required. A GitHub commit or green test is not a live public website.

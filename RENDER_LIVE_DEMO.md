@@ -1,5 +1,12 @@
 # StrokeSense — deploy the real-analysis demo on Render
 
+> **Historical Render documentation.** This file describes the earlier Render
+> service or reviewer-study workflow. The current public analyzer runs on AWS
+> and Vercel at [strokesense-review.vercel.app](https://strokesense-review.vercel.app/).
+> Use [current project status](docs/PROJECT_STATUS.md) and the
+> [AWS deployment documentation](infra/aws/README.md) for current product guidance.
+> The instructions and status below are retained as historical context.
+
 This **dedicated deployment branch** contains a single-service Render Blueprint.
 It does not deploy the separate seven-clip study, touch `main`, or change survey data.
 
